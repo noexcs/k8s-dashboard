@@ -2,7 +2,7 @@
 // 任意注册表 kind：watch 实时 + 名称过滤 + 行点击进详情。
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { Copy, FileSearch, FileText, HardDriveUpload, Loader2, Lock, PackageOpen, Plus, RotateCcw, ScrollText, Search, SearchX, Trash2, X } from 'lucide-react'
+import { AlertTriangle, Copy, FileSearch, FileText, HardDriveUpload, Loader2, Lock, PackageOpen, Plus, RotateCcw, ScrollText, Search, SearchX, Trash2, X } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { deleteObject, list, podsPath } from '@/api/client'
@@ -18,7 +18,7 @@ import { useCrds } from '@/resources/crds'
 import { findWorkloadPods, RESTARTABLE, restartWorkloadRollout, ROLLOUT_RESTARTABLE } from './WorkloadActions'
 import { GatedButton } from '@/components/GatedButton'
 import { Button } from '@/components/ui/button'
-import { NodeUsageContext } from '@/components/UsageCell'
+import { NodeUsageContext, type NodeUsageState } from '@/components/UsageCell'
 import { NsStatsContext, useNsStats } from '@/components/NsStatsCell'
 import { CreateResourceDialog, stripForClone, useDefMap } from './CreateResourceDialog'
 import { WorkloadLogsDialog } from './WorkloadLogsDialog'
@@ -218,13 +218,21 @@ function ListBody({
     def.kind in RESTARTABLE && (ROLLOUT_RESTARTABLE[def.kind] ? can(checks[4]) : can(checks[5]))
   // 行级聚合日志入口（Job 首批）：checks[6] 只在 kind=Job 时存在（见上方条件 spread）
   const canRowLogs = def.kind === 'Job' && can(checks[6])
-  // Node 列表:注入 metrics-server 用量(registry 列经 NodeUsageContext 读取)
+  // Node 列表:注入 metrics-server 用量(registry 列经 NodeUsageContext 读取)。
+  // 拉取失败(404/503/超时)→ map 置空(服务断了不留旧数), '-' 徽章 title 带原因;
+  // react-query 的 error 态只被成功重置:说明条出现一次不反复弹, 下个轮询成功即隐。
   const isNode = def.kind === 'Node'
   const nodeMetrics = useNodeMetrics(cluster, isNode && canList)
-  const usageMap = useMemo(() => {
-    if (!isNode || !nodeMetrics.data) return null
-    return new Map(nodeMetrics.data.map(m => [m.metadata.name, m]))
-  }, [isNode, nodeMetrics.data])
+  const nodeUsage = useMemo<NodeUsageState | null>(
+    () =>
+      isNode
+        ? {
+            map: new Map((nodeMetrics.isError ? [] : nodeMetrics.data ?? []).map(m => [m.metadata.name, m])),
+            unavailable: nodeMetrics.isError ? t('sys:metricsUnavailable') : undefined,
+          }
+        : null,
+    [isNode, nodeMetrics.isError, nodeMetrics.data, t],
+  )
   // NS 列表「Pod 数/配额水位」两列（T2）：页级 LIST pods + resourcequotas 各一次，
   // registry 列组件经 NsStatsContext 读取（NodeUsageContext 同款通道）；失败 → 列 '-'
   const isNs = def.kind === 'Namespace'
@@ -492,7 +500,7 @@ function ListBody({
 
   return (
     <NsStatsContext.Provider value={isNs ? nsStats : null}>
-    <NodeUsageContext.Provider value={usageMap}>
+    <NodeUsageContext.Provider value={nodeUsage}>
     <div className="flex h-full flex-col">
       {lost && (
         <Alert className="mb-3 text-[13px]">
@@ -509,6 +517,12 @@ function ListBody({
               <X className="size-3.5" />
             </Button>
           </AlertAction>
+        </Alert>
+      )}
+      {isNode && nodeMetrics.isError && (
+        <Alert className="mb-3 border-caution/40 bg-caution/10 text-[13px] text-caution *:[svg]:text-caution">
+          <AlertTriangle className="size-4" />
+          <AlertDescription className="text-caution">{t('sys:metricsDownBanner')}</AlertDescription>
         </Alert>
       )}
       <div className="mb-3 flex flex-wrap items-center gap-3">

@@ -39,6 +39,10 @@ export const STRINGS_SYS: Record<string, Entry> = {
   'sys:allNodes': { zh: '全部节点', en: 'all nodes' },
   'sys:noPods': { zh: '暂无 Pod', en: 'No Pods' },
   'sys:metricsUnavailable': { zh: 'metrics.k8s.io 不可用', en: 'metrics.k8s.io unavailable' },
+  'sys:metricsDownBanner': {
+    zh: '指标服务不可用，用量暂不可见；下个刷新周期成功后自动恢复',
+    en: 'Metrics service unavailable; usage is hidden for now and returns on the next successful refresh',
+  },
   'sys:tabMonitor': { zh: '监控', en: 'Metrics' },
   'sys:promNoData': { zh: '区间内无数据（查询或指标名不匹配）', en: 'No data in range (query or metric names mismatch)' },
   'sys:promFailed': { zh: 'Prometheus 查询失败：检查 Prometheus 配置与可达性', en: 'Prometheus query failed: check Prometheus config and reachability' },

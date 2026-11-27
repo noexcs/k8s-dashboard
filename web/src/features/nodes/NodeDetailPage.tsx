@@ -372,8 +372,8 @@ export function NodeDetailPage() {
                     </tr>
                   </thead>
                   <tbody className="font-mono text-xs">
-                    <ResourceRow label="CPU" cap={node.status?.capacity?.cpu} alloc={node.status?.allocatable?.cpu} cpu usage={usage.data?.usage?.cpu} />
-                    <ResourceRow label={t('sys:mem')} cap={node.status?.capacity?.memory} alloc={node.status?.allocatable?.memory} usage={usage.data?.usage?.memory} />
+                    <ResourceRow label="CPU" cap={node.status?.capacity?.cpu} alloc={node.status?.allocatable?.cpu} cpu usage={usage.data?.usage?.cpu} reason={usage.isError ? t('sys:metricsUnavailable') : undefined} />
+                    <ResourceRow label={t('sys:mem')} cap={node.status?.capacity?.memory} alloc={node.status?.allocatable?.memory} usage={usage.data?.usage?.memory} reason={usage.isError ? t('sys:metricsUnavailable') : undefined} />
                     <ResourceRow label={t('sys:ephemeralStorage')} cap={node.status?.capacity?.['ephemeral-storage']} alloc={node.status?.allocatable?.['ephemeral-storage']} />
                     <ResourceRow label="Pods" cap={node.status?.capacity?.pods} alloc={node.status?.allocatable?.pods} />
                   </tbody>
@@ -695,7 +695,7 @@ function Info({ k, v, mono }: { k: string; v?: string; mono?: boolean }) {
   )
 }
 
-function ResourceRow({ label, cap, alloc, cpu, usage }: { label: string; cap?: string; alloc?: string; cpu?: boolean; usage?: string }) {
+function ResourceRow({ label, cap, alloc, cpu, usage, reason }: { label: string; cap?: string; alloc?: string; cpu?: boolean; usage?: string; reason?: string }) {
   const fmt = (v?: string) => (v == null ? '-' : cpu ? cpuDisplay(v) : v)
   return (
     <tr className="border-t border-border/50">
@@ -703,7 +703,7 @@ function ResourceRow({ label, cap, alloc, cpu, usage }: { label: string; cap?: s
       <td className="py-1.5 text-right">{fmt(cap)}</td>
       <td className="py-1.5 text-right">{fmt(alloc)}</td>
       <td className="py-1.5 text-right">
-        <UsageCell usage={usage} capacity={cap} cpu={cpu} />
+        <UsageCell usage={usage} capacity={cap} cpu={cpu} reason={reason} />
       </td>
     </tr>
   )
