@@ -19,6 +19,7 @@ import { STRINGS_SHELL } from './strings.shell'
 import { STRINGS_SYS } from './strings.sys'
 import { STRINGS_TOPO } from './strings.topo'
 import { STRINGS_UI } from './strings.ui'
+import { STRINGS_NET } from './strings.net'
 import { STRINGS_NETPOL } from './strings.netpol'
 import { STRINGS_NSQ } from './strings.nsq'
 import { STRINGS_PVC } from './strings.pvc'
@@ -49,6 +50,7 @@ export const STRINGS: Record<string, Entry> = {
   ...STRINGS_SHELL,
   ...STRINGS_SYS,
   ...STRINGS_TOPO,
+  ...STRINGS_NET,
   ...STRINGS_NETPOL,
   ...STRINGS_NSQ,
   ...STRINGS_PVC,

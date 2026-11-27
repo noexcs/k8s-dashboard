@@ -6,7 +6,9 @@
  */
 export type Tone = 'positive' | 'caution' | 'negative' | 'muted'
 
-const NEGATIVE_KEYS = ['crash', 'error', 'oomkilled', 'fail']
+// 'notready' 必须在 NEGATIVE 先命中:POSITIVE 的 'ready' 子串会吞掉 'notready'
+// 把宕机节点涂成绿色(#15 子串陷阱,tone.test.ts 回归钉死判定顺序)。
+const NEGATIVE_KEYS = ['crash', 'error', 'oomkilled', 'fail', 'notready']
 // 'backoff'=重试进行中(ImagePullBackOff 类)→caution(Main 裁决);CrashLoopBackOff 先命中 'crash' 仍 negative
 const CAUTION_KEYS = ['pending', 'containercreating', 'waiting', 'terminating', 'backoff', 'initializing']
 const POSITIVE_KEYS = ['succeeded', 'ready', 'running', 'complete', 'true']

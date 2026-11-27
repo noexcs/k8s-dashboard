@@ -86,7 +86,8 @@ export function ResourceDetailPage() {
   }, [kind, def, isFetched])
   if (!def || !ns || !name || !cluster) {
     return isFetched ? (
-      <NotFoundState title={t('res:unknownKindTitle')} desc={tf('res:unknownKindDesc', { kind: kind ?? '-' })} />
+      // #11 死屏补出口：未知 kind 也要能一步回到该集群可落地页（/r/Pod 由列表页重定向到专用 Pods 列表）
+      <NotFoundState title={t('res:unknownKindTitle')} desc={tf('res:unknownKindDesc', { kind: kind ?? '-' })} to={cluster ? listRoute(RESOURCE_MAP.Pod, cluster) : undefined} />
     ) : (
       // 发现等待位：骨架而非纯文案（发现完成后本组件直接渲染实例，无需刷新）
       <div className="p-4">

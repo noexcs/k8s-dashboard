@@ -28,6 +28,7 @@ import {
   Lock,
   LockKeyhole,
   MapPin,
+  Network,
   Radio,
   Scale,
   Server,
@@ -164,10 +165,10 @@ const SC_DEFAULT_KEYS = [
 const isDefaultSc = (o: StorageClass): boolean =>
   SC_DEFAULT_KEYS.some(k => o.metadata.annotations?.[k] === 'true')
 
-// PV phase tone 口径:Bound=真实绑定(positive);Released=PVC 已删而卷仍挂着 claimRef,
-// 常需管理员介入清理→caution(severityTone 不认识该词, muted 兜底会漏报);
-// Available=空闲中性、Pending/Failed 交 severityTone 查表。
-const pvPhaseTone = (phase: string | undefined): Tone =>
+// PV/PVC 共用 phase tone 口径(#8 拉齐两表):Bound=真实绑定(positive,severityTone 不
+// 认识该词必须显式);Released=PVC 已删而卷仍挂着 claimRef,常需管理员介入清理→caution;
+// Available=空闲中性、Pending/Failed/Lost 交 severityTone 查表。
+const phaseTone = (phase: string | undefined): Tone =>
   phase === 'Bound' ? 'positive' : phase === 'Released' ? 'caution' : severityTone(phase)
 
 // PV 列表 claim 列单元:claimRef → PVC 详情链。Released 行照链——claimRef 仍是该卷
@@ -295,7 +296,8 @@ const jobCols: Col<Job>[] = [
   { key: 'name', label: 'res:colName', value: o => o.metadata.name, filter: 'text', render: o => <span className="min-w-0 truncate font-medium" title={o.metadata.name}>{o.metadata.name}</span> },
   { key: 'ns', label: 'res:colNs', width: '100px', value: o => o.metadata.namespace, filter: 'select', render: o => cell(o.metadata.namespace, 'text-muted-foreground') },
   { key: 'done', label: 'res:colSucceeded', width: '70px', render: o => cell(readyRatio(o.status?.succeeded, o.spec?.completions ?? 1)) },
-  { key: 'failed', label: 'res:colFailed', width: '48px', align: 'right', value: o => o.status?.failed ?? 0, filter: 'select', render: o => cell(o.status?.failed ?? 0, 'font-mono text-xs') },
+  // #14:计数列复选漏斗=对每个数字勾一遍,零信息;降级 text 子串输入
+  { key: 'failed', label: 'res:colFailed', width: '48px', align: 'right', value: o => o.status?.failed ?? 0, filter: 'text', render: o => cell(o.status?.failed ?? 0, 'font-mono text-xs') },
   { key: 'age', label: 'res:colAge', width: '60px', align: 'right', value: o => o.metadata.creationTimestamp, render: o => cell(age(o.metadata.creationTimestamp), 'text-xs text-muted-foreground') },
 ]
 const cronJobCols: Col<CronJob>[] = [
@@ -351,20 +353,87 @@ const networkPolicyCols: Col<NetworkPolicy>[] = [
 const endpointsCols: Col<Endpoints>[] = [
   { key: 'name', label: 'res:colName', value: o => o.metadata.name, filter: 'text', render: o => <span className="min-w-0 truncate font-medium" title={o.metadata.name}>{o.metadata.name}</span> },
   { key: 'ns', label: 'res:colNs', width: '100px', value: o => o.metadata.namespace, filter: 'select', render: o => cell(o.metadata.namespace, 'text-muted-foreground') },
-  { key: 'addrs', label: 'res:colAddrCount', width: '60px', align: 'right', value: o => o.subsets?.[0]?.addresses?.length ?? 0, filter: 'select', render: o => cell(o.subsets?.[0]?.addresses?.length ?? 0, 'font-mono text-xs') },
+  { key: 'addrs', label: 'res:colAddrCount', width: '60px', align: 'right', value: o => o.subsets?.[0]?.addresses?.length ?? 0, filter: 'text', render: o => cell(o.subsets?.[0]?.addresses?.length ?? 0, 'font-mono text-xs') },
+  { key: 'age', label: 'res:colAge', width: '60px', align: 'right', value: o => o.metadata.creationTimestamp, render: o => cell(age(o.metadata.creationTimestamp), 'text-xs text-muted-foreground') },
+]
+
+// ---------- EndpointSlice(#1:Endpoints 的分片后继,侧栏网络分区与其并列) ----------
+
+// types.ts 无 EndpointSlice 字段面,就地声明窄视图类型(BindingDoc/QuotaDoc 同款口径)。
+// slice 由 endpoint controller 以 Service 为 owner 生成,ownerReferences[kind=Service]
+// 是列表侧唯一的「这块后端属于哪个 Service」线索。
+interface EndpointSliceDoc extends K8sObject {
+  addressType?: string
+  endpoints?: { addresses?: string[]; conditions?: { ready?: boolean } }[]
+  ports?: { name?: string; protocol?: string; port?: number }[]
+}
+
+// 端点计数聚合(全 endpoints 条目合并):总数=addresses 求和;就绪=ready≠false。
+// ready 省略=k8s API 文档明示的未知态、消费者应按就绪处理——按未就绪算会把
+// 健康端点少报成事故,诚实原则双向适用。
+const epsCounts = (o: EndpointSliceDoc) => {
+  let total = 0
+  let ready = 0
+  for (const e of o.endpoints ?? []) {
+    const n = e.addresses?.length ?? 0
+    total += n
+    if (e.conditions?.ready !== false) ready += n
+  }
+  return { total, ready }
+}
+
+// 端口摘要:与详情页 epsPortLabel 同式——name:port,协议 TCP 省略不噪。
+const epsPortsText = (o: EndpointSliceDoc) =>
+  (o.ports ?? [])
+    .map(p => `${p.name ? `${p.name}:` : ''}${p.port ?? '?'}${p.protocol && p.protocol !== 'TCP' ? `/${p.protocol}` : ''}`)
+    .join(' ')
+
+// 所属 Service → Service 详情链(PvClaimCell 同款:行有 onClick 导航,列内链 stopPropagation)。
+// 非 Service 生成的 slice(外部管理器直写)= 真·无主,'-' 不硬拼死链。
+function EpsServiceCell({ ns, name }: { ns: string; name: string }) {
+  const { cluster } = useParams()
+  return (
+    <RouterLink
+      to={detailRoute(RESOURCE_MAP.Service, cluster ?? '', ns, name)}
+      onClick={e => e.stopPropagation()}
+      title={`Service/${name}`}
+      className="block min-w-0 truncate rounded font-mono text-xs hover:underline"
+    >
+      {name}
+    </RouterLink>
+  )
+}
+
+const endpointSliceCols: Col<EndpointSliceDoc>[] = [
+  { key: 'name', label: 'res:colName', value: o => o.metadata.name, filter: 'text', render: o => <span className="min-w-0 truncate font-medium" title={o.metadata.name}>{o.metadata.name}</span> },
+  { key: 'ns', label: 'res:colNs', width: '100px', value: o => o.metadata.namespace, filter: 'select', render: o => cell(o.metadata.namespace, 'text-muted-foreground') },
+  {
+    key: 'svc', label: 'net:colSvc', width: '130px',
+    value: o => o.metadata.ownerReferences?.find(r => r.kind === 'Service')?.name,
+    filter: 'text',
+    render: o => {
+      const svc = o.metadata.ownerReferences?.find(r => r.kind === 'Service')
+      return svc ? <EpsServiceCell ns={o.metadata.namespace ?? ''} name={svc.name} /> : cell(undefined)
+    },
+  },
+  // #14:计数列漏斗一律 text(数字取值复选零信息)
+  { key: 'addrs', label: 'net:colEndpointCount', width: '64px', align: 'right', value: o => epsCounts(o).total, filter: 'text', render: o => cell(epsCounts(o).total, 'font-mono text-xs') },
+  { key: 'ready', label: 'net:colReadyCount', width: '64px', align: 'right', value: o => epsCounts(o).ready, filter: 'text', render: o => cell(epsCounts(o).ready, 'font-mono text-xs') },
+  { key: 'ports', label: 'res:colPorts', width: '130px', value: epsPortsText, filter: 'text', render: o => cell(epsPortsText(o), 'font-mono text-xs') },
   { key: 'age', label: 'res:colAge', width: '60px', align: 'right', value: o => o.metadata.creationTimestamp, render: o => cell(age(o.metadata.creationTimestamp), 'text-xs text-muted-foreground') },
 ]
 const pvcCols: Col<PersistentVolumeClaim>[] = [
   { key: 'name', label: 'res:colName', value: o => o.metadata.name, filter: 'text', render: o => <span className="min-w-0 truncate font-medium" title={o.metadata.name}>{o.metadata.name}</span> },
   { key: 'ns', label: 'res:colNs', width: '100px', value: o => o.metadata.namespace, filter: 'select', render: o => cell(o.metadata.namespace, 'text-muted-foreground') },
-  { key: 'phase', label: 'res:colPhase', width: '80px', value: o => o.status?.phase, filter: 'select', render: o => cell(o.status?.phase) },
+  // #8 与 PV 表同色:Bound 绿 / Pending 琥珀 / Lost 兜底(同 phaseTone 口径)
+  { key: 'phase', label: 'res:colPhase', width: '80px', value: o => o.status?.phase, filter: 'select', render: o => cell(o.status?.phase, toneText[phaseTone(o.status?.phase)]) },
   { key: 'cap', label: 'res:colCapacity', width: '70px', align: 'right', value: o => o.status?.capacity?.storage, filter: 'text', render: o => cell(o.status?.capacity?.storage, 'font-mono text-xs') },
   { key: 'sc', label: 'res:colStorageClass', width: '130px', value: o => o.spec?.storageClassName, filter: 'text', render: o => cell(o.spec?.storageClassName, 'font-mono text-xs') },
   { key: 'age', label: 'res:colAge', width: '60px', align: 'right', value: o => o.metadata.creationTimestamp, render: o => cell(age(o.metadata.creationTimestamp), 'text-xs text-muted-foreground') },
 ]
 const pvCols: Col<PersistentVolume>[] = [
   { key: 'name', label: 'res:colName', value: o => o.metadata.name, filter: 'text', render: o => <span className="min-w-0 truncate font-medium" title={o.metadata.name}>{o.metadata.name}</span> },
-  { key: 'phase', label: 'res:colPhase', width: '90px', value: o => o.status?.phase, filter: 'select', render: o => cell(o.status?.phase, toneText[pvPhaseTone(o.status?.phase)]) },
+  { key: 'phase', label: 'res:colPhase', width: '90px', value: o => o.status?.phase, filter: 'select', render: o => cell(o.status?.phase, toneText[phaseTone(o.status?.phase)]) },
   { key: 'cap', label: 'res:colCapacity', width: '70px', align: 'right', value: o => o.spec?.capacity?.storage, filter: 'text', render: o => cell(o.spec?.capacity?.storage, 'font-mono text-xs') },
   // 「这块盘是谁的」= PV 最重要的事实(存储报告 ③-6),紧邻容量/状态; Released 也链得到
   {
@@ -401,11 +470,14 @@ const nodeCols: Col<Node>[] = [
   { key: 'name', label: 'res:colName', value: o => o.metadata.name, filter: 'text', render: o => <span className="min-w-0 truncate font-medium" title={o.metadata.name}>{o.metadata.name}</span> },
   {
     key: 'status', label: 'res:colStatus', width: '80px',
-    value: o => (o.status?.conditions?.find(c => c.type === 'Ready')?.status === 'True' ? 'ready' : 'notready'),
+    value: o => (o.status?.conditions?.find(c => c.type === 'Ready')?.status === 'True' ? 'Ready' : 'NotReady'),
     filter: 'select',
+    // #3 两页同红:详情页 NotReady=destructive 徽章,列表同族红走 severityTone→negative
+    // (曾为 text-caution 琥珀,把宕机读成「注意点」)。取值含 ready 子串陷阱已由
+    // tone.ts NEGATIVE 前置判定修复,tone.test.ts 回归钉死。
     render: o => {
-      const ready = o.status?.conditions?.find(c => c.type === 'Ready')
-      return ready?.status === 'True' ? <span className="text-positive">Ready</span> : <span className="text-caution">NotReady</span>
+      const s = o.status?.conditions?.find(c => c.type === 'Ready')?.status === 'True' ? 'Ready' : 'NotReady'
+      return <span className={toneText[severityTone(s)]}>{s}</span>
     },
   },
   {
@@ -441,13 +513,20 @@ const namespaceCols: Col<Namespace>[] = [
 const configMapCols: Col<ConfigMap>[] = [
   { key: 'name', label: 'res:colName', value: o => o.metadata.name, filter: 'text', render: o => <span className="min-w-0 truncate font-medium" title={o.metadata.name}>{o.metadata.name}</span> },
   { key: 'ns', label: 'res:colNs', width: '100px', value: o => o.metadata.namespace, filter: 'select', render: o => cell(o.metadata.namespace, 'text-muted-foreground') },
-  { key: 'keys', label: 'res:colKeys', width: '60px', align: 'right', value: o => Object.keys(o.data ?? {}).length, filter: 'select', render: o => cell(Object.keys(o.data ?? {}).length, 'font-mono text-xs') },
+  // #14:计数列漏斗 text(复选数字零信息);Secret 键数列与本列同键同宽同式
+  { key: 'keys', label: 'res:colKeys', width: '60px', align: 'right', value: o => Object.keys(o.data ?? {}).length, filter: 'text', render: o => cell(Object.keys(o.data ?? {}).length, 'font-mono text-xs') },
   { key: 'age', label: 'res:colAge', width: '60px', align: 'right', value: o => o.metadata.creationTimestamp, render: o => cell(age(o.metadata.creationTimestamp), 'text-xs text-muted-foreground') },
 ]
-const secretCols: Col<Secret>[] = [
+// types.ts 的 Secret 窄类型只有 type 字段;键数列要 data,就地扩视图(同 BindingDoc 口径)。
+interface SecretDoc extends Secret {
+  data?: Record<string, string>
+}
+const secretCols: Col<SecretDoc>[] = [
   { key: 'name', label: 'res:colName', value: o => o.metadata.name, filter: 'text', render: o => <span className="min-w-0 truncate font-medium" title={o.metadata.name}>{o.metadata.name}</span> },
   { key: 'ns', label: 'res:colNs', width: '100px', value: o => o.metadata.namespace, filter: 'select', render: o => cell(o.metadata.namespace, 'text-muted-foreground') },
   { key: 'type', label: 'res:colType', width: '140px', value: o => o.type ?? 'Opaque', filter: 'select', render: o => cell(o.type ?? 'Opaque', 'font-mono text-xs') },
+  // #9 Secret「里面有几个值」上屏:与 CM 键数列同式(Object.keys(data).length),同键同宽
+  { key: 'keys', label: 'res:colKeys', width: '60px', align: 'right', value: o => Object.keys(o.data ?? {}).length, filter: 'text', render: o => cell(Object.keys(o.data ?? {}).length, 'font-mono text-xs') },
   { key: 'age', label: 'res:colAge', width: '60px', align: 'right', value: o => o.metadata.creationTimestamp, render: o => cell(age(o.metadata.creationTimestamp), 'text-xs text-muted-foreground') },
 ]
 const hpaCols: Col<HorizontalPodAutoscaler>[] = [
@@ -460,14 +539,15 @@ const hpaCols: Col<HorizontalPodAutoscaler>[] = [
 const roleCols: Col<Role>[] = [
   { key: 'name', label: 'res:colName', value: o => o.metadata.name, filter: 'text', render: o => <span className="min-w-0 truncate font-medium" title={o.metadata.name}>{o.metadata.name}</span> },
   { key: 'ns', label: 'res:colNs', width: '100px', value: o => o.metadata.namespace, filter: 'select', render: o => cell(o.metadata.namespace, 'text-muted-foreground') },
-  { key: 'rules', label: 'res:colRules', width: '60px', align: 'right', value: o => o.rules?.length ?? 0, filter: 'select', render: o => cell(o.rules?.length ?? 0, 'font-mono text-xs') },
+  // #14:规则数=计数列,漏斗 text(CRB/CR 同款)
+  { key: 'rules', label: 'res:colRules', width: '60px', align: 'right', value: o => o.rules?.length ?? 0, filter: 'text', render: o => cell(o.rules?.length ?? 0, 'font-mono text-xs') },
   { key: 'age', label: 'res:colAge', width: '60px', align: 'right', value: o => o.metadata.creationTimestamp, render: o => cell(age(o.metadata.creationTimestamp), 'text-xs text-muted-foreground') },
 ]
 // ClusterRole 列集合与 Role 对齐（同构破口修复：Role 有规则数而 CR 列表曾是裸 name/age，
 // 「谁能删 Secret」要 76 行盲翻）；cluster scope 无 ns 列，其余同键同宽。
 const clusterRoleCols: Col<Role>[] = [
   { key: 'name', label: 'res:colName', value: o => o.metadata.name, filter: 'text', render: o => <span className="min-w-0 truncate font-medium" title={o.metadata.name}>{o.metadata.name}</span> },
-  { key: 'rules', label: 'res:colRules', width: '60px', align: 'right', value: o => o.rules?.length ?? 0, filter: 'select', render: o => cell(o.rules?.length ?? 0, 'font-mono text-xs') },
+  { key: 'rules', label: 'res:colRules', width: '60px', align: 'right', value: o => o.rules?.length ?? 0, filter: 'text', render: o => cell(o.rules?.length ?? 0, 'font-mono text-xs') },
   { key: 'age', label: 'res:colAge', width: '60px', align: 'right', value: o => o.metadata.creationTimestamp, render: o => cell(age(o.metadata.creationTimestamp), 'text-xs text-muted-foreground') },
 ]
 // RB/CRB 同构双列组：roleRef 可点 + subjects 可读（SUBJECTS 列口径全站一份=bindingSubjectsCol）
@@ -572,13 +652,14 @@ const RESOURCES: (
   | ResourceDef<Ingress>
   | ResourceDef<NetworkPolicy>
   | ResourceDef<Endpoints>
+  | ResourceDef<EndpointSliceDoc>
   | ResourceDef<PersistentVolumeClaim>
   | ResourceDef<PersistentVolume>
   | ResourceDef<StorageClass>
   | ResourceDef<Node>
   | ResourceDef<Namespace>
   | ResourceDef<ConfigMap>
-  | ResourceDef<Secret>
+  | ResourceDef<SecretDoc>
   | ResourceDef<HorizontalPodAutoscaler>
   | ResourceDef<Role>
   | ResourceDef<BindingDoc>
@@ -599,6 +680,7 @@ const RESOURCES: (
   { kind: 'Ingress', label: 'Ingresses', group: 'networking.k8s.io', version: 'v1', resource: 'ingresses', scope: 'namespaced', section: 'network', columns: ingressCols },
   { kind: 'NetworkPolicy', label: 'NetworkPolicies', group: 'networking.k8s.io', version: 'v1', resource: 'networkpolicies', scope: 'namespaced', section: 'network', columns: networkPolicyCols },
   { kind: 'Endpoints', label: 'Endpoints', group: '', version: 'v1', resource: 'endpoints', scope: 'namespaced', section: 'network', columns: endpointsCols },
+  { kind: 'EndpointSlice', label: 'EndpointSlices', group: 'discovery.k8s.io', version: 'v1', resource: 'endpointslices', scope: 'namespaced', section: 'network', columns: endpointSliceCols },
   // 存储
   { kind: 'PersistentVolumeClaim', label: 'PVCs', group: '', version: 'v1', resource: 'persistentvolumeclaims', scope: 'namespaced', section: 'storage', columns: pvcCols },
   { kind: 'PersistentVolume', label: 'PVs', group: '', version: 'v1', resource: 'persistentvolumes', scope: 'cluster', section: 'storage', columns: pvCols },
@@ -647,6 +729,7 @@ const NAV_ICONS: Record<string, LucideIcon> = {
   Ingress: Globe,
   NetworkPolicy: Shield,
   Endpoints: MapPin, // 后端位置
+  EndpointSlice: Network, // 后端地址的分片
   PersistentVolumeClaim: HardDrive,
   PersistentVolume: Database, // 物理卷
   StorageClass: Cylinder,

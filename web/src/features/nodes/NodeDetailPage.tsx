@@ -2,7 +2,7 @@
 // 概览（conditions/taints/addresses/capacity/节点信息）+ 节点上的 Pod（watch）+ YAML（只读）+
 // cordon/uncordon/drain + 删除。
 import { FileCodeIcon, Loader2, ShieldBan, ShieldCheck, Trash2, Zap } from 'lucide-react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -23,6 +23,7 @@ import { NodeShell } from './NodeShell'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import { DetailSkeleton } from '@/features/resources/DetailSkeleton'
 
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
@@ -75,6 +76,10 @@ const PRESSURE_CONDITIONS: Record<string, true> = {
   PIDPressure: true,
 }
 
+/** 节点详情 tab 集:?tab= 深链合法值与 TabsTrigger 值同源单点 */
+type NodeTab = 'overview' | 'pods' | 'shell' | 'monitor' | 'yaml'
+const NODE_TABS: readonly NodeTab[] = ['overview', 'pods', 'shell', 'monitor', 'yaml']
+
 export function NodeDetailPage() {
   const t = useT()
   const { cluster, name } = useParams()
@@ -92,7 +97,11 @@ export function NodeDetailPage() {
   // metrics-server 实时用量（详情页资源表 Usage 列）；无 metrics-server → error，列显示 '-'
   const usage = useNodeMetric(clusterName, nodeName)
 
-  const [tab, setTab] = useState<'overview' | 'pods' | 'shell' | 'monitor' | 'yaml'>('overview')
+  // tab ↔ URL 双向（照抄 ResourceDetailPage 形态：?tab= 派生 + replace 写回，全库统一
+  // replace）：刷新/分享直达同款 tab；URL 无参或指向不存在的 tab 回落概览。
+  const [sp, setSp] = useSearchParams()
+  const tab: NodeTab = NODE_TABS.find(x => x === sp.get('tab')) ?? 'overview'
+  const setTab = (v: NodeTab) => setSp(s => { s.set('tab', v); return s }, { replace: true })
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [cordonBusy, setCordonBusy] = useState(false)
@@ -229,7 +238,12 @@ export function NodeDetailPage() {
         <NotFoundState title={t('sys:nodeNotFound')} desc={tf('sys:nodeNotFoundDesc', { name: nodeName })} to={`/c/${clusterName}/r/Node`} />
       )
     }
-    return <div className="p-4 text-sm text-muted-foreground">{t('sys:loading')}</div>
+    // #15 与通用详情页同构骨架（页头+状态卡+规格卡占位），不再是单行文案
+    return (
+      <div className="p-4">
+        <DetailSkeleton />
+      </div>
+    )
   }
 
   const ready = node.status?.conditions?.find(c => c.type === 'Ready')
@@ -243,7 +257,8 @@ export function NodeDetailPage() {
     <div className="flex h-full flex-col">
       <div className="mb-3 flex items-center gap-3">
         <span className={cn('size-2 shrink-0 rounded-full', ready?.status === 'True' ? 'bg-positive' : 'bg-destructive')} />
-        <h1 className="min-w-0 truncate font-mono text-sm font-medium" title={nodeName}>
+        {/* #7 标题 16px：与 ResourceDetailPage 头栏 h1 同基准（text-[16px] leading-none font-medium） */}
+        <h1 className="min-w-0 truncate font-mono text-[16px] leading-none font-medium" title={nodeName}>
           {nodeName}
         </h1>
         <CodeBlockCopyButton value={nodeName} className="shrink-0" aria-label={t('sys:copyNodeName')} />
