@@ -437,6 +437,8 @@ function ContainerBody({ c, t, volType, isPod }: { c: Container; t: (k: string) 
 // ---- 非工作负载：Service 语义视图 + 通用平铺（折行全文+复制，默认值过滤） ----
 
 const SVC_CONSUMED = new Set(['ports', 'selector', 'type', 'clusterIP', 'clusterIPs', 'externalName', 'sessionAffinity', 'ipFamilyPolicy', 'ipFamilies', 'internalTrafficPolicy', 'externalTrafficPolicy', 'healthCheckNodePort', 'allocateLoadBalancerNodePorts', 'loadBalancerIP', 'publishNotReadyAddresses'])
+// rules/tls/defaultBackend 由概览「流量入口」卡结构化渲染（含诚实警示）：此处只回显类名与未识别键，不再吐 JSON 串
+const ING_CONSUMED = new Set(['ingressClassName', 'rules', 'tls', 'defaultBackend'])
 // 默认值=配置里没有这一行等价：展示它们只是把 YAML 噪声搬进 UI
 const DEFAULTS_SKIP: Record<string, unknown> = { sessionAffinity: 'None', ipFamilyPolicy: 'SingleStack', internalTrafficPolicy: 'Cluster', externalTrafficPolicy: 'Cluster', publishNotReadyAddresses: false, allocateLoadBalancerNodePorts: true }
 
@@ -473,6 +475,14 @@ function FlatOrService({ obj, kind, t }: { obj: Rec; kind: string; t: (k: string
     if (spec.loadBalancerIP) rows.push(['loadBalancerIP', <span className={MONO}>{String(spec.loadBalancerIP)}</span>])
     const rest = entries.filter(([k]) => !SVC_CONSUMED.has(k))
     return <FlatCard rows={rows} rest={rest} title={t('res:secSvcSpec')} />
+  }
+  if (kind === 'Ingress') {
+    const rows: [string, ReactNode][] = []
+    if (spec.ingressClassName) rows.push(['ingressClassName', <span className={MONO}>{String(spec.ingressClassName)}</span>])
+    const rest = entries.filter(([k]) => !ING_CONSUMED.has(k))
+    // rules/tls/defaultBackend 全被流量入口卡接管且无其他键时，空卡不渲
+    if (rows.length === 0 && rest.length === 0) return null
+    return <FlatCard rows={rows} rest={rest} title={t('res:secIngressSpec')} />
   }
   return <FlatCard rows={[]} rest={entries} title={t('res:secSpecFields')} />
 }

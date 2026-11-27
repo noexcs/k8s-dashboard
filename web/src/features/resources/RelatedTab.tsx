@@ -116,6 +116,7 @@ export function RelatedTab({
   matchLabels,
   workloadKind,
   workloadName,
+  refs,
 }: {
   cluster: string
   ns: string
@@ -125,6 +126,8 @@ export function RelatedTab({
       这些资源靠 label/引用关联，此前只能靠 ⌘K 或终端 grep label */
   workloadKind?: string
   workloadName?: string
+  /** 纯引用关联（无 ownerRef/selector 的 kind，如 Ingress → 后端 Service）：调用方从 spec 提取，逐条链接 */
+  refs?: { kind: string; name: string }[]
 }) {
   const t = useT()
   const { defs: crds } = useCrds(cluster)
@@ -163,12 +166,24 @@ export function RelatedTab({
   // 直接父 + 向上链合并去重（query 结果含直接父）
   const chain: ChainItem[] = chainQ.data ?? owners?.map(o => ({ kind: o.kind, name: o.name, ns, def: defMap[o.kind] ?? null })) ?? []
 
-  if (chain.length === 0 && !labelSelector) {
+  if (chain.length === 0 && !labelSelector && !refs?.length) {
     return <div className="py-8 text-center text-[13px] text-muted-foreground">{t('res:relatedNone')}</div>
   }
 
   return (
     <div className="space-y-3">
+      {refs && refs.length > 0 && (
+        <Card>
+          <CardContent className="pt-3">
+            <SectionTitle>{t('res:relatedRefs')}</SectionTitle>
+            <div className="space-y-1">
+              {refs.map(r => (
+                <RelRow key={`${r.kind}/${r.name}`} cluster={cluster} kind={r.kind} name={r.name} ns={ns} defMap={defMap} />
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
       {(chain.length > 0 || chainQ.isPending) && (
         <Card>
           <CardContent className="pt-3">

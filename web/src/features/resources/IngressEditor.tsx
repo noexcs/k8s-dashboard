@@ -690,6 +690,13 @@ export function IngressEditor({
     }
   }
 
+  // 类回显诚实：现值不在集群类列表（类已删/集群没装 controller）时追加一项保住现值选中，
+  // 不静默清空（此前 Radix Select 无匹配项=显示空白，用户顺手选「不指定」保存即抹掉类名）；
+  // 列表拉取成功后才标注「集群中不存在」——加载中不得断言不存在
+  const classValue = form.className.trim()
+  const classStale = classValue !== '' && !classes.includes(classValue)
+  const classOptions = classStale ? [classValue, ...classes] : classes
+
   // class 输入区：加载成功=下拉（可空），失败=手输退化
   const classField = classesFailed ? (
     <div className="space-y-1">
@@ -709,9 +716,9 @@ export function IngressEditor({
         </SelectTrigger>
         <SelectContent>
           <SelectItem value={NONE}>{t('ing:classUnset')}</SelectItem>
-          {classes.map(c => (
+          {classOptions.map(c => (
             <SelectItem key={c} value={c}>
-              {c}
+              {classStale && c === classValue && classQuery.isSuccess ? tf('ing:classStaleOption', { name: c }) : c}
             </SelectItem>
           ))}
         </SelectContent>

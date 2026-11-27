@@ -2,13 +2,13 @@
 // 概览（metadata/owner/labels/annotations）+ 事件 + YAML 查看/编辑/Apply（乐观锁）+ 删除。
 // 取代原 YamlPage（9 种内置类型白名单）；全部注册表 kind 可用。
 import type { ReactNode } from 'react'
-import { Check, Copy, Loader2, MessageSquareText, MoreHorizontal, PencilLine, RotateCcw, Trash2 } from 'lucide-react'
+import { AlertTriangle, Check, Copy, Loader2, MessageSquareText, MoreHorizontal, PencilLine, RotateCcw, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Navigate, NavLink, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { parse } from 'yaml'
 import { toast } from 'sonner'
-import { ApiError, deleteObject, list } from '@/api/client'
+import { ApiError, deleteObject, get, list } from '@/api/client'
 import { usePermissions, type PermissionCheck } from '@/hooks/usePermissions'
 import { useWatch } from '@/hooks/useWatch'
 import { tf, useLang, useT } from '@/i18n'
@@ -41,8 +41,9 @@ import { HpaEditor } from './HpaEditor'
 import { CreateResourceDialog, stripForClone, useDefMap } from './CreateResourceDialog'
 import { fmtTime } from '@/lib/format'
 import { useFlash } from '@/lib/useFlash'
-import { conditionBad, toneDot, toneText, type Tone } from '@/lib/tone'
+import { conditionBad, toneChip, toneDot, toneText, type Tone } from '@/lib/tone'
 import { DetailSkeleton } from './DetailSkeleton'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Badge } from '@/components/ui/badge'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -229,6 +230,22 @@ function DetailBody({
     const vals = Object.values(sel)
     return vals.length > 0 && vals.every(v => typeof v === 'string') ? (sel as Record<string, string>) : undefined
   }, [parsed])
+
+  // Ingress「关联」：后端 Service 无 ownerRef/selector，此前一律显示「无关联资源」——
+  // rules/defaultBackend 里的 service 引用本身就是关联资源，提取出来逐条链接
+  const relatedRefs = useMemo(() => {
+    if (def.kind !== 'Ingress') return undefined
+    type IngSpec = {
+      rules?: { http?: { paths?: { backend?: { service?: { name?: string } } }[] } }[]
+      defaultBackend?: { service?: { name?: string } }
+    }
+    const spec = (parsed as unknown as { spec?: IngSpec } | null)?.spec
+    const names = new Set<string>()
+    for (const r of spec?.rules ?? []) for (const p of r.http?.paths ?? []) { const n = p.backend?.service?.name; if (n) names.add(n) }
+    const db = spec?.defaultBackend?.service?.name
+    if (db) names.add(db)
+    return [...names].map(n => ({ kind: 'Service', name: n }))
+  }, [parsed, def.kind])
 
   // 克隆：剥除服务端字段后的源 YAML（打开对话框预填）
   const cloneYaml = useMemo(() => (parsed ? stripForClone(parsed as unknown as Record<string, unknown>) : undefined), [parsed])
@@ -485,6 +502,7 @@ function DetailBody({
               name={name}
               owners={parsed.metadata.ownerReferences as { apiVersion?: string; kind: string; name: string }[] | undefined}
               matchLabels={relatedMatchLabels}
+              refs={relatedRefs}
             />
           </TabsContent>
         )}
@@ -615,6 +633,10 @@ function Overview({
 
   return (
     <div className="space-y-3 pb-4">
+      {/* Ingress 诚实信号置顶：class/TLS secret 缺失是「这条规则根本不会被处理」级别的事实 */}
+      {def.kind === 'Ingress' && ns !== 'cluster' && (
+        <IngressHonestyAlerts cluster={cluster} ns={ns} obj={obj as unknown as Record<string, unknown>} />
+      )}
       {svcPorts.length > 0 && (
         <PortLinks cluster={cluster} ns={ns} name={name} kind="Service" ports={svcPorts} />
       )}
@@ -669,9 +691,23 @@ function Overview({
         </Card>
         )}
 
+        {/* Endpoints 详情：subsets 直接来自对象本身，此前概览只剩元数据（空壳） */}
+        {def.kind === 'Endpoints' && ns !== 'cluster' && (
+          <EndpointsSubsetsCard cluster={cluster} ns={ns} obj={obj as unknown as Record<string, unknown>} />
+        )}
+        {/* Ingress rules/tls 结构化：host/path/backend 一眼可读，不看 YAML 能懂流量入口 */}
+        {def.kind === 'Ingress' && ns !== 'cluster' && (
+          <IngressTrafficCard cluster={cluster} ns={ns} obj={obj as unknown as Record<string, unknown>} />
+        )}
+
         {/* 语义密度上移至状态之后：13" 首屏必须能看到「跑什么版本/探针/配额」，
             UID/resourceVersion 这类低频追溯字段让位（评审外围建议 A） */}
         <PodSpecSection obj={obj as unknown as Record<string, unknown>} />
+
+        {/* Service「后端端点」：就绪数与地址来自同名 Endpoints（ExternalName 型无 Endpoints 对象，不预警不误导） */}
+        {def.kind === 'Service' && ns !== 'cluster' && (obj.spec as { type?: string } | undefined)?.type !== 'ExternalName' && (
+          <ServiceEndpointsCard cluster={cluster} ns={ns} name={name} />
+        )}
 
         <Card>
           <CardContent className="pt-3">
@@ -971,5 +1007,329 @@ function HpaOwnerRow({ cluster, ns, kind, name }: { cluster: string; ns: string;
         </NavLink>
       }
     />
+  )
+}
+
+// ---- 网络 P0（PM 审计 Top2/Top3）：Endpoints subsets / Service 后端端点卡 / Ingress 诚实信号 ----
+
+/** caution 警示条：诚实信号统一样式（颜色全走 token，与编辑器 lossy 告警同系） */
+function CautionBanner({ children }: { children: ReactNode }) {
+  return (
+    <Alert className="border-caution/40 bg-caution/10 text-caution *:[svg]:text-caution">
+      <AlertTriangle className="size-4" />
+      <AlertDescription className="text-caution">{children}</AlertDescription>
+    </Alert>
+  )
+}
+
+// —— Endpoints subsets（Service 卡与 Endpoints 详情共用） ——
+
+interface EpsTargetRef { kind?: string; name?: string; namespace?: string }
+interface EpsAddress { ip?: string; nodeName?: string; targetRef?: EpsTargetRef }
+interface EpsPort { name?: string; port?: number; protocol?: string }
+interface EpsSubset { addresses?: EpsAddress[]; notReadyAddresses?: EpsAddress[]; ports?: EpsPort[] }
+interface EndpointsObj extends K8sObject { subsets?: EpsSubset[] }
+
+/** 全 subsets 合并（k3s 常规单 subset；多 subset 时计数/端口并集，端口按 name+port 去重） */
+function aggSubsets(subsets: EpsSubset[] | undefined) {
+  const ready: EpsAddress[] = []
+  const notReady: EpsAddress[] = []
+  const ports: EpsPort[] = []
+  for (const s of subsets ?? []) {
+    ready.push(...(s.addresses ?? []))
+    notReady.push(...(s.notReadyAddresses ?? []))
+    for (const p of s.ports ?? []) {
+      if (!ports.some(q => (q.name ?? '') === (p.name ?? '') && q.port === p.port)) ports.push(p)
+    }
+  }
+  return { ready, notReady, ports }
+}
+
+const epsPortLabel = (p: EpsPort) =>
+  `${p.name ? `${p.name}:` : ''}${p.port ?? '?'}${p.protocol && p.protocol !== 'TCP' ? `/${p.protocol}` : ''}`
+
+/** 单地址行：IP/targetRef 链到对应 Pod；notReady 行用 caution token 语义样式 */
+function EpsRow({ cluster, ns, addr, ready }: { cluster: string; ns: string; addr: EpsAddress; ready: boolean }) {
+  const t = useT()
+  const ref = addr.targetRef
+  const to = ref?.kind === 'Pod' && ref.name ? detailRoute(RESOURCE_MAP.Pod, cluster, ref.namespace ?? ns, ref.name) : null
+  return (
+    <div className="flex items-center gap-2 rounded-md border px-3 py-1.5 text-[13px]">
+      {to ? (
+        <Link to={to} className="shrink-0 font-mono text-xs hover:underline">{addr.ip ?? '-'}</Link>
+      ) : (
+        <span className="shrink-0 font-mono text-xs">{addr.ip ?? '-'}</span>
+      )}
+      {ref?.name && (
+        to ? (
+          <Link to={to} className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground hover:underline" title={`${ref.kind ?? ''}/${ref.name}`}>
+            {ref.kind ? `${ref.kind}/` : ''}{ref.name}
+          </Link>
+        ) : (
+          <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground" title={`${ref.kind ?? ''}/${ref.name}`}>
+            {ref.kind ? `${ref.kind}/` : ''}{ref.name}
+          </span>
+        )
+      )}
+      <span className="ml-auto flex shrink-0 items-center gap-2">
+        {addr.nodeName && (
+          <span className="max-w-[10rem] truncate font-mono text-xs text-muted-foreground" title={addr.nodeName}>{addr.nodeName}</span>
+        )}
+        {!ready && <Badge variant="outline" className={cn('shrink-0', toneChip.caution)}>{t('res:endpointsNotReady')}</Badge>}
+      </span>
+    </div>
+  )
+}
+
+/** 计数 + 地址行 + 端口摘要（Service 后端卡 / Endpoints 详情卡共用主体） */
+function EndpointsBody({ cluster, ns, ready, notReady, ports }: { cluster: string; ns: string; ready: EpsAddress[]; notReady: EpsAddress[]; ports: EpsPort[] }) {
+  const t = useT()
+  const total = ready.length + notReady.length
+  return (
+    <div className="space-y-1">
+      {total > 0 ? (
+        <div className={cn('text-[13px] tabular-nums', ready.length < total ? toneText.caution : 'text-muted-foreground')}>
+          {tf('res:endpointsReadyCount', { r: ready.length, t: total })}
+        </div>
+      ) : (
+        <div className="text-[13px] text-muted-foreground">{t('res:endpointsEmpty')}</div>
+      )}
+      {ready.map((a, i) => <EpsRow key={`r${i}-${a.ip ?? ''}`} cluster={cluster} ns={ns} addr={a} ready />)}
+      {notReady.map((a, i) => <EpsRow key={`n${i}-${a.ip ?? ''}`} cluster={cluster} ns={ns} addr={a} ready={false} />)}
+      {ports.length > 0 && (
+        <div className="pt-0.5 font-mono text-xs text-muted-foreground">
+          {t('res:endpointsPorts')}: {ports.map(epsPortLabel).join(' · ')}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** Service 概览「后端端点」卡：读同名同 ns 的 Endpoints。
+    诚实原则：请求在途=骨架（不先显 0）；404/就绪 0 → caution 警示；正常不渲染警示。 */
+function ServiceEndpointsCard({ cluster, ns, name }: { cluster: string; ns: string; name: string }) {
+  const t = useT()
+  const q = useQuery({
+    queryKey: ['svc-endpoints', cluster, ns, name],
+    queryFn: () => get<EndpointsObj>(cluster, `/api/v1/namespaces/${encodeURIComponent(ns)}/endpoints/${encodeURIComponent(name)}`),
+    staleTime: 15_000,
+    retry: 0,
+  })
+  const missing = q.error instanceof ApiError && q.error.status === 404
+  const { ready, notReady, ports } = aggSubsets(q.data?.subsets)
+  return (
+    <Card>
+      <CardContent className="pt-3">
+        <SectionTitle>{t('res:endpointsTitle')}</SectionTitle>
+        {q.isPending && (
+          <div className="mt-1.5 space-y-1">
+            <Skeleton className="h-8 w-full" />
+            <Skeleton className="h-8 w-4/5" />
+          </div>
+        )}
+        {missing && (
+          <div className="mt-1.5">
+            <CautionBanner>
+              <span className="font-medium">{t('res:endpointsNoReady')}</span> — {t('res:endpointsMissingDesc')}
+            </CautionBanner>
+          </div>
+        )}
+        {q.error != null && !missing && (
+          <Alert variant="destructive" className="mt-1.5">
+            <AlertDescription>{tf('res:loadFailed', { msg: q.error instanceof Error ? q.error.message : String(q.error) })}</AlertDescription>
+          </Alert>
+        )}
+        {q.data && (
+          <div className="mt-1.5 space-y-1.5">
+            {ready.length === 0 && (
+              <CautionBanner>
+                <span className="font-medium">{t('res:endpointsNoReady')}</span> — {t('res:endpointsZeroDesc')}
+              </CautionBanner>
+            )}
+            <EndpointsBody cluster={cluster} ns={ns} ready={ready} notReady={notReady} ports={ports} />
+            <Link
+              to={detailRoute(RESOURCE_MAP.Endpoints, cluster, ns, name)}
+              className="inline-flex items-center gap-1 pt-0.5 text-[13px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+            >
+              {t('res:endpointsViewDetail')}
+            </Link>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
+/** Endpoints 详情概览：直接渲染对象自带 subsets（不再只有元数据空壳） */
+function EndpointsSubsetsCard({ cluster, ns, obj }: { cluster: string; ns: string; obj: Record<string, unknown> }) {
+  const t = useT()
+  const { ready, notReady, ports } = aggSubsets(obj.subsets as EpsSubset[] | undefined)
+  return (
+    <Card>
+      <CardContent className="pt-3">
+        <SectionTitle>{t('res:endpointsSubsetsTitle')}</SectionTitle>
+        <div className="mt-1.5 space-y-1.5">
+          {ready.length === 0 && (
+            <CautionBanner>
+              <span className="font-medium">{t('res:endpointsNoReady')}</span> — {t('res:endpointsZeroDesc')}
+            </CautionBanner>
+          )}
+          <EndpointsBody cluster={cluster} ns={ns} ready={ready} notReady={notReady} ports={ports} />
+        </div>
+      </CardContent>
+    </Card>
+  )
+}
+
+// —— Ingress 诚实信号 + 流量入口结构化 ——
+
+/**
+ * Ingress 概览顶部警示：class 不在集群 IngressClass 列表 / tls.secretName 在同 ns 不存在。
+ * 判据只用 list 成功（isSuccess）的集群数据——加载失败≠不存在，绝不据此造警示。
+ */
+function IngressHonestyAlerts({ cluster, ns, obj }: { cluster: string; ns: string; obj: Record<string, unknown> }) {
+  useT() // 语言切换订阅（文案经模块级 tf 取词，hook 调用本身负责重渲染）
+  const spec = (obj.spec ?? {}) as Record<string, unknown>
+  const className = typeof spec.ingressClassName === 'string' ? spec.ingressClassName : ''
+  const tlsSecrets = [
+    ...new Set(
+      (Array.isArray(spec.tls) ? (spec.tls as Record<string, unknown>[]) : [])
+        .map(x => (typeof x.secretName === 'string' ? x.secretName : ''))
+        .filter(Boolean),
+    ),
+  ]
+  // queryKey 与 IngressEditor 一致：详情页与编辑表单共享同一份集群类列表缓存
+  const classesQ = useQuery({
+    queryKey: ['ing-editor-ingressclasses', cluster],
+    queryFn: () => list<K8sObject>(cluster, '/apis/networking.k8s.io/v1/ingressclasses'),
+    staleTime: 60_000,
+    retry: 1,
+  })
+  const secretsQ = useQuery({
+    queryKey: ['ing-detail-secrets', cluster, ns],
+    queryFn: () => list<K8sObject>(cluster, `/api/v1/namespaces/${encodeURIComponent(ns)}/secrets`),
+    enabled: tlsSecrets.length > 0,
+    staleTime: 30_000,
+    retry: 1,
+  })
+  const alerts: string[] = []
+  if (className && classesQ.isSuccess && !(classesQ.data?.items ?? []).some(c => c.metadata.name === className))
+    alerts.push(tf('ing:bannerClassMissing', { name: className }))
+  if (tlsSecrets.length > 0 && secretsQ.isSuccess) {
+    const names = new Set((secretsQ.data?.items ?? []).map(s => s.metadata.name))
+    for (const n of tlsSecrets) if (!names.has(n)) alerts.push(tf('ing:bannerSecretMissing', { name: n, ns }))
+  }
+  if (alerts.length === 0) return null
+  return (
+    <div className="space-y-1.5">
+      {alerts.map(a => <CautionBanner key={a}>{a}</CautionBanner>)}
+    </div>
+  )
+}
+
+interface IngBackend {
+  service?: { name?: string; port?: { number?: number; name?: string; namedPort?: string } }
+  resource?: unknown
+}
+interface IngRule {
+  host?: string
+  http?: { paths?: { path?: string; pathType?: string; backend?: IngBackend }[] }
+}
+
+/** Ingress 流量入口结构化表：host / pathType+path / 后端 service:port（链到 Service）；
+    defaultBackend 同表兜底行；backend.resource 非 Service 形态诚实标注 + 原文，不硬凑 */
+function IngressTrafficCard({ cluster, ns, obj }: { cluster: string; ns: string; obj: Record<string, unknown> }) {
+  const t = useT()
+  const spec = (obj.spec ?? {}) as Record<string, unknown>
+  const rules = (Array.isArray(spec.rules) ? (spec.rules as IngRule[]) : [])
+  const tls = (Array.isArray(spec.tls) ? (spec.tls as { hosts?: string[]; secretName?: string }[]) : [])
+  const defBackend = spec.defaultBackend as IngBackend | undefined
+  if (rules.length === 0 && !defBackend && tls.length === 0) return null
+  const backendCell = (b: IngBackend | undefined) => {
+    if (b?.service?.name) {
+      const port = b.service.port?.number ?? b.service.port?.name ?? b.service.port?.namedPort ?? ''
+      return (
+        <Link to={detailRoute(RESOURCE_MAP.Service, cluster, ns, b.service.name)} className="font-mono text-xs hover:underline">
+          {b.service.name}{port !== '' ? `:${port}` : ''}
+        </Link>
+      )
+    }
+    if (b?.resource !== undefined) {
+      const raw = JSON.stringify(b.resource)
+      return (
+        <span className="font-mono text-xs text-muted-foreground" title={raw}>
+          {t('ing:backendResource')} {raw.length > 80 ? raw.slice(0, 80) + '…' : raw}
+        </span>
+      )
+    }
+    return <span className="text-xs text-muted-foreground">{t('ing:backendNone')}</span>
+  }
+  const rows = rules.flatMap((r, ri) => {
+    const paths = r.http?.paths ?? []
+    if (paths.length === 0) return [{ host: r.host, path: undefined, pathType: undefined, backend: undefined, ri }]
+    return paths.map(p => ({ host: r.host, path: p.path, pathType: p.pathType, backend: p.backend, ri }))
+  })
+  return (
+    <Card>
+      <CardContent className="pt-3">
+        <SectionTitle>{t('ing:trafficTitle')}</SectionTitle>
+        {(rows.length > 0 || defBackend) && (
+          <table className="mt-1 w-full text-[13px]">
+            <thead>
+              <tr className="text-left text-xs text-muted-foreground">
+                <th className="py-1 pr-3 font-medium">{t('ing:colHost')}</th>
+                <th className="py-1 pr-3 font-medium">{t('ing:colPath')}</th>
+                <th className="py-1 font-medium">{t('ing:colBackend')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {defBackend && (
+                <tr className="border-t border-border/50">
+                  <td className="py-1 pr-3 text-muted-foreground">{t('ing:defaultRow')}</td>
+                  <td className="py-1 pr-3 font-mono text-xs text-muted-foreground">—</td>
+                  <td className="py-1">{backendCell(defBackend)}</td>
+                </tr>
+              )}
+              {rows.map((r, i) => (
+                <tr key={`${r.ri}-${i}`} className="border-t border-border/50">
+                  <td className="max-w-[240px] truncate py-1 pr-3 font-mono text-xs" title={r.host}>
+                    {r.host || <span className="text-muted-foreground">{t('ing:hostAny')}</span>}
+                  </td>
+                  <td className="py-1 pr-3 font-mono text-xs">
+                    {r.path ? (
+                      <>
+                        <span className="text-muted-foreground">{r.pathType ?? '—'}</span> {r.path}
+                      </>
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
+                  </td>
+                  <td className="py-1">{backendCell(r.backend)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        {tls.length > 0 && (
+          <div className="mt-2 space-y-1">
+            <div className="text-xs text-muted-foreground">{t('ing:tls')}</div>
+            {tls.map((x, i) => (
+              <div key={i} className="flex flex-wrap items-baseline gap-x-2 text-[13px]">
+                {x.secretName ? (
+                  <Link to={detailRoute(RESOURCE_MAP.Secret, cluster, ns, x.secretName)} className="font-mono text-xs hover:underline">
+                    {x.secretName}
+                  </Link>
+                ) : (
+                  <span className="font-mono text-xs text-muted-foreground">{t('ing:tlsNoSecret')}</span>
+                )}
+                <span className="min-w-0 truncate font-mono text-xs text-muted-foreground" title={(x.hosts ?? []).join(', ')}>
+                  {(x.hosts ?? []).join(', ')}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </CardContent>
+    </Card>
   )
 }
