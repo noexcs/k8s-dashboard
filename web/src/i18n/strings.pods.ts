@@ -19,7 +19,7 @@ export const STRINGS_PODS: Record<string, Entry> = {
 
   // ---- 删除处置（详情头 + 列表行级共用；有无控制器属主两套如实文案）----
   'pods:deleteDescOwner': {
-    zh: '将立即终止并删除 Pod「{name}」；其属主 {owner} 会自动补建一个新 Pod 顶上。确认删除？',
+    zh: '将立即终止并删除 Pod「{name}」；其属主 {owner} 会自动补建一个新 Pod 接替。确认删除？',
     en: 'Pod "{name}" will be terminated and deleted now; its owner {owner} will recreate a replacement Pod. Delete?',
   },
   'pods:deleteDescBare': {

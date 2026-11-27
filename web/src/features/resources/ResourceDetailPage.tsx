@@ -619,6 +619,7 @@ function DetailBody({
         ns={def.scope === 'namespaced' && ns !== 'cluster' ? ns : undefined}
         allDefs={cloneDefMap}
         initialText={cloneYaml}
+        cloneSource={{ kind: def.kind, name }}
       />
     </div>
   )
@@ -741,14 +742,15 @@ function Overview({
           <CronRunsCard cluster={cluster} ns={ns} obj={obj as unknown as CronRunsDoc} />
         )}
 
-        {/* 语义密度上移至状态之后：13" 首屏必须能看到「跑什么版本/探针/配额」，
-            UID/resourceVersion 这类低频追溯字段让位（评审外围建议 A） */}
-        <PodSpecSection obj={obj as unknown as Record<string, unknown>} />
-
-        {/* Service「后端端点」：就绪数与地址来自同名 Endpoints（ExternalName 型无 Endpoints 对象，不预警不误导） */}
+        {/* Service「后端端点」：就绪数与地址来自同名 Endpoints（ExternalName 型无 Endpoints 对象，不预警不误导）。
+            排在规格卡之前（P2-③）：Service 页的信息优先级是「能不能访问」>「配置是什么」 */}
         {def.kind === 'Service' && ns !== 'cluster' && (obj.spec as { type?: string } | undefined)?.type !== 'ExternalName' && (
           <ServiceEndpointsCard cluster={cluster} ns={ns} name={name} />
         )}
+
+        {/* 语义密度上移至状态之后：13" 首屏必须能看到「跑什么版本/探针/配额」，
+            UID/resourceVersion 这类低频追溯字段让位（评审外围建议 A） */}
+        <PodSpecSection obj={obj as unknown as Record<string, unknown>} />
 
         <Card>
           <CardContent className="pt-3">

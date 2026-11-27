@@ -101,6 +101,8 @@ export const STRINGS_RES: Record<string, Entry> = {
   'res:discard': { zh: '放弃', en: 'Discard' },
   'res:editYaml': { zh: '编辑 YAML', en: 'Edit YAML' },
   'res:clone': { zh: '克隆', en: 'Clone' },
+  // 克隆态的创建弹窗标题（P2-①）：明示源对象，与纯新建/Apply 区分
+  'res:cloneTitle': { zh: '克隆自 {ref}', en: 'Clone from {ref}' },
   'res:pause': { zh: '暂停', en: 'Pause' },
   'res:resume': { zh: '恢复', en: 'Resume' },
   'res:pauseDone': { zh: 'rollout 已暂停（后续变更不再滚动发布）', en: 'Rollout paused (further changes will not roll out)' },

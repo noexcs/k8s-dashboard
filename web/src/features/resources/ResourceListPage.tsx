@@ -224,7 +224,8 @@ function ListBody({
   const [rowDel, setRowDel] = useState<K8sObject | null>(null)
   const [rowDeleting, setRowDeleting] = useState(false)
   const [rowLogs, setRowLogs] = useState<K8sObject | null>(null)
-  const [cloneText, setCloneText] = useState<string | null>(null)
+  // 克隆预填文本 + 源对象（标题「克隆自 kind/名」用）：同一动作设置、同一动作清空，合并一个 state 防错配
+  const [clone, setClone] = useState<{ text: string; kind: string; name: string } | null>(null)
   const defMap = useDefMap(cluster)
   // 注：enabled 只能用 SSR 结果门控（canList）；error 兜底的 forbidden 在 useWatch 之后才能算出
   const { items, lastSync, reconnecting, error, forbidden: watchForbidden } = useWatch<K8sObject>({
@@ -270,7 +271,8 @@ function ListBody({
           // LIST 行对象不带 kind（TypeMeta 只在列表级）；stripForClone 的 Job 特异消毒
           // （剥 controller-uid/job-name 系统标签与 selector）按 kind 分支——补上列表
           // def 的 kind（就是真相）才能走对分支，否则克隆预填残留计数标签
-          setCloneText(stripForClone({ ...(o as unknown as Record<string, unknown>), kind: o.kind || def.kind }))
+          const kind = o.kind || def.kind
+          setClone({ text: stripForClone({ ...(o as unknown as Record<string, unknown>), kind }), kind, name: o.metadata.name })
           setCreateOpen(true)
         },
       },
@@ -588,12 +590,13 @@ function ListBody({
         onOpenChange={v => {
           setCreateOpen(v)
           // 关闭即清克隆预填：下一次「新建」回到 kind 模板，不残留克隆语境
-          if (!v) setCloneText(null)
+          if (!v) setClone(null)
         }}
         cluster={cluster}
         ns={ns}
         allDefs={defMap}
-        initialText={cloneText ?? BUILTIN_TEMPLATES[def.kind]}
+        initialText={clone?.text ?? BUILTIN_TEMPLATES[def.kind]}
+        cloneSource={clone ? { kind: clone.kind, name: clone.name } : null}
       />
       {/* 行级删除确认：形态/文案同通用详情页（res:deleteTitle/deleteDesc） */}
       <AlertDialog open={rowDel != null} onOpenChange={o => { if (!o && !rowDeleting) setRowDel(null) }}>

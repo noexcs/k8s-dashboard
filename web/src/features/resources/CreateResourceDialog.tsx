@@ -173,6 +173,7 @@ export function CreateResourceDialog({
   ns,
   allDefs,
   initialText,
+  cloneSource,
 }: {
   open: boolean
   onOpenChange: (v: boolean) => void
@@ -183,9 +184,15 @@ export function CreateResourceDialog({
   allDefs: Record<string, AnyResourceDef>
   /** 预填 YAML（克隆入口用；打开时覆盖编辑器内容） */
   initialText?: string
+  /** 克隆源对象（有 = 克隆语境，标题改「克隆自 kind/名」；不传 = 纯新建/Apply 标题不变） */
+  cloneSource?: { kind: string; name: string } | null
 }) {
   const t = useT()
   const navigate = useNavigate()
+  // 克隆态标题（P2-①）：预填源同名呈现在标题上，用户不用滚进 YAML 找 -copy 后缀
+  const dialogTitle = cloneSource
+    ? tf('res:cloneTitle', { ref: `${cloneSource.kind}/${cloneSource.name}` })
+    : t('res:createTitle')
   const [text, setText] = useState(initialText ?? BUILTIN_TEMPLATES.ConfigMap)
   const [busy, setBusy] = useState(false)
   // 自定义模板（localStorage）：打开时重读，跨标签页/多次打开保持一致
@@ -284,7 +291,7 @@ export function CreateResourceDialog({
           sm:max-w-4xl 不可省：基类 sm:max-w-lg 只在 sm 断点生效，会压过无前缀 max-w-4xl */}
       <DialogContent className="flex max-h-[85vh] w-[92vw] max-w-4xl flex-col gap-0 sm:max-w-4xl">
         <DialogHeader>
-          <DialogTitle>{t('res:createTitle')}</DialogTitle>
+          <DialogTitle>{dialogTitle}</DialogTitle>
           <DialogDescription>{t('res:createDesc')}</DialogDescription>
         </DialogHeader>
         <div className="flex min-h-0 flex-1 flex-col">
@@ -379,7 +386,7 @@ export function CreateResourceDialog({
           {/* 编辑器 auto-grow：内容短则弹窗收缩，到 85vh 封顶才轮到 wrapper 滚动；
               min-h-48 给空白态保底高度，避免一两条内容撑成细长条 */}
           <div className="min-h-0 flex-1 overflow-auto pb-2">
-            <YamlEditor className="min-h-48" value={text} onChange={setText} title={t('res:createTitle')} filename="create.yaml" hideTitle />
+            <YamlEditor className="min-h-48" value={text} onChange={setText} title={dialogTitle} filename="create.yaml" hideTitle />
           </div>
         </div>
         <DialogFooter>
