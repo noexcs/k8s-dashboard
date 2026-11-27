@@ -240,4 +240,16 @@ export const STRINGS_SYS: Record<string, Entry> = {
   'sys:deleting': { zh: '删除中…', en: 'Deleting…' },
   'sys:noPodsOnNode': { zh: '该节点上没有 Pod', en: 'No Pods on this node' },
   'sys:colRestarts': { zh: '重启', en: 'Restarts' },
+
+  // --- NS 列表/详情（报告 T2：计数列/配额水位/内容清点/删除后果）---
+  'sys:colNsPods': { zh: 'Pod 数', en: 'Pods' },
+  'sys:colNsQuota': { zh: '配额水位', en: 'Quota' },
+  'sys:nsStatsFailed': { zh: '统计数据读取失败', en: 'Stats query failed' },
+  'sys:nsPodsTip': { zh: '就绪 Pod 数 / Pod 总数', en: 'Ready / total pods' },
+  'sys:nsInventoryTitle': { zh: '内容清点', en: 'Content inventory' },
+  'sys:nsDeleteDesc': { zh: '将级联删除该命名空间内的全部资源，此操作不可恢复。确认删除？', en: 'This will cascade-delete every resource inside this namespace. This action cannot be undone. Confirm delete?' },
+  'sys:nsDeleteCascade': { zh: '该命名空间当前含 {items}，将随命名空间一并删除', en: 'This namespace currently holds {items}; they will be deleted along with it' },
+  'sys:nsDeleteEmpty': { zh: '该命名空间当前为空', en: 'This namespace is currently empty' },
+  'sys:nsDeleteTerminating': { zh: 'Namespace 将 Terminating 直到资源排空，可能需要较长时间', en: 'The Namespace will stay in Terminating until its resources are drained; this may take a while' },
+  'sys:nsDeleteStarted': { zh: '删除已发起：Namespace/{name} 进入 Terminating，资源排空后消失', en: 'Deletion initiated: Namespace/{name} is Terminating; it disappears once drained' },
 }

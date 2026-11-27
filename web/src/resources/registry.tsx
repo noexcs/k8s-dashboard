@@ -101,6 +101,7 @@ import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { NodeUsageCell } from '@/components/UsageCell'
 import { IngressClassCell } from '@/components/IngressClassCell'
+import { NsPodCountCell, NsQuotaCell } from '@/components/NsStatsCell'
 import { t } from '@/i18n'
 
 type ResourceScope = 'namespaced' | 'cluster'
@@ -353,6 +354,11 @@ const nodeCols: Col<Node>[] = [
 const namespaceCols: Col<Namespace>[] = [
   { key: 'name', label: 'res:colName', value: o => o.metadata.name, filter: 'text', render: o => <span className="min-w-0 truncate font-medium" title={o.metadata.name}>{o.metadata.name}</span> },
   { key: 'status', label: 'res:colStatus', width: '80px', value: o => o.status?.phase, filter: 'select', render: o => cell(o.status?.phase) },
+  // T2 两列：数据 = 页级 LIST pods/resourcequotas 各一次，经 NsStatsContext 注入
+  // （NodeUsageContext 同款通道，ResourceListPage kind=Namespace 时提供）。异步数据
+  // 混入同步 value 会乱排序 → 不给 value：不可排序/筛选；未到骨架、失败 '-'，不演 0
+  { key: 'pods', label: 'sys:colNsPods', width: '70px', align: 'right', render: o => <NsPodCountCell ns={o.metadata.name} /> },
+  { key: 'quota', label: 'sys:colNsQuota', width: '190px', render: o => <NsQuotaCell ns={o.metadata.name} /> },
   { key: 'age', label: 'res:colAge', width: '60px', align: 'right', value: o => o.metadata.creationTimestamp, render: o => cell(age(o.metadata.creationTimestamp), 'text-xs text-muted-foreground') },
 ]
 const configMapCols: Col<ConfigMap>[] = [

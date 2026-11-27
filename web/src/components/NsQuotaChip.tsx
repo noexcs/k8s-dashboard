@@ -19,7 +19,8 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 
-interface Quota extends K8sObject {
+// Quota/buildBars 导出给 NS 列表「配额水位」列（NsStatsCell）——水位口径全站单一事实来源
+export interface Quota extends K8sObject {
   status?: {
     used?: Record<string, string>
     hard?: Record<string, string>
@@ -66,7 +67,7 @@ const METRICS: { i18nKey: string; keys: string[]; kind: 'cpu' | 'mem' | 'count' 
   { i18nKey: 'nsq:metricPods', keys: ['pods'], kind: 'count' },
 ]
 
-interface Bar {
+export interface Bar {
   /** 展示用短名 i18n key（CPU / 内存 / Pod 数） */
   i18nKey: string
   quotaKey: string
@@ -76,7 +77,7 @@ interface Bar {
   shown: number // 画条用的宽度百分比（clamp 0-100）
 }
 
-function buildBars(used: Record<string, string>, hard: Record<string, string>): Bar[] {
+export function buildBars(used: Record<string, string>, hard: Record<string, string>): Bar[] {
   const out: Bar[] = []
   for (const m of METRICS) {
     const key = m.keys.find(k => hard[k] != null)

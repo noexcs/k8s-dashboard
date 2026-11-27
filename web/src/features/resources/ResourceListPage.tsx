@@ -19,6 +19,7 @@ import { findWorkloadPods, RESTARTABLE, restartWorkloadRollout, ROLLOUT_RESTARTA
 import { GatedButton } from '@/components/GatedButton'
 import { Button } from '@/components/ui/button'
 import { NodeUsageContext } from '@/components/UsageCell'
+import { NsStatsContext, useNsStats } from '@/components/NsStatsCell'
 import { CreateResourceDialog, stripForClone, useDefMap } from './CreateResourceDialog'
 import { WorkloadLogsDialog } from './WorkloadLogsDialog'
 import { KeyValueEditor } from './KeyValueEditor'
@@ -224,6 +225,10 @@ function ListBody({
     if (!isNode || !nodeMetrics.data) return null
     return new Map(nodeMetrics.data.map(m => [m.metadata.name, m]))
   }, [isNode, nodeMetrics.data])
+  // NS 列表「Pod 数/配额水位」两列（T2）：页级 LIST pods + resourcequotas 各一次，
+  // registry 列组件经 NsStatsContext 读取（NodeUsageContext 同款通道）；失败 → 列 '-'
+  const isNs = def.kind === 'Namespace'
+  const nsStats = useNsStats(cluster, isNs)
   // PVC 行「扩容」项的前提事实：全量 StorageClass 的 allowVolumeExpansion。
   // 与详情页扩容按钮读的是同一事实，只是整页一次 LIST 摊薄；非 PVC 页不发这个请求。
   const queryClient = useQueryClient()
@@ -288,7 +293,8 @@ function ListBody({
       def.kind !== 'Deployment' && def.kind !== 'Job' &&
       def.kind !== 'ConfigMap' && def.kind !== 'Secret' &&
       def.kind !== 'PersistentVolumeClaim' && def.kind !== 'PersistentVolume' &&
-      def.kind !== 'StorageClass' && def.kind !== 'ServiceAccount'
+      def.kind !== 'StorageClass' && def.kind !== 'ServiceAccount' &&
+      def.kind !== 'Namespace'
     ) return null
     const detailOp = (o: K8sObject): RowOp => ({
       key: 'detail',
@@ -320,6 +326,9 @@ function ListBody({
       },
     })
     if (def.kind === 'Deployment') return o => [detailOp(o), deleteOp(o)]
+    // NS 行操作（T2/P1-6）：详情 + 删除（danger，接页级 NS 特化确认框）。克隆对命名空间
+    // 无运维语义（同名 YAML 再 Apply 必 409），与详情页「更多」菜单的摘除同步不给
+    if (def.kind === 'Namespace') return o => [detailOp(o), deleteOp(o)]
     if (def.kind === 'Job') {
       return o => [
         detailOp(o),
@@ -466,7 +475,13 @@ function ListBody({
     setRowDeleting(true)
     try {
       await deleteObject(cluster, objPathOf(rowDel), `UI 删除 ${def.kind}`)
-      toast.success(tf('res:deleted', { kind: def.kind, name: rowDel.metadata.name }))
+      // NS 删除 200 ≠ 消失：级联回收前一直 Terminating，toast 只承诺「已发起」，
+      // 终态由列表 watch 如实收敛（行消失 = 真删完）
+      toast.success(
+        def.kind === 'Namespace'
+          ? tf('sys:nsDeleteStarted', { name: rowDel.metadata.name })
+          : tf('res:deleted', { kind: def.kind, name: rowDel.metadata.name }),
+      )
       setRowDel(null)
     } catch (e) {
       toast.error(tf('res:deleteFailed', { msg: e instanceof Error ? e.message : String(e) }))
@@ -476,6 +491,7 @@ function ListBody({
   }
 
   return (
+    <NsStatsContext.Provider value={isNs ? nsStats : null}>
     <NodeUsageContext.Provider value={usageMap}>
     <div className="flex h-full flex-col">
       {lost && (
@@ -684,13 +700,35 @@ function ListBody({
         initialText={clone?.text ?? BUILTIN_TEMPLATES[def.kind]}
         cloneSource={clone ? { kind: clone.kind, name: clone.name } : null}
       />
-      {/* 行级删除确认：形态/文案同通用详情页（res:deleteTitle/deleteDesc） */}
+      {/* 行级删除确认：形态/文案同通用详情页（res:deleteTitle/deleteDesc）；
+          NS 例外（P0-4）——删 NS = 蒸发整个分区，通用「将永久删除 kind「名」」给不了
+          任何犹豫材料：换 NS 专用文案（清点行 + Terminating 硬提示） */}
       <AlertDialog open={rowDel != null} onOpenChange={o => { if (!o && !rowDeleting) setRowDel(null) }}>
         <AlertDialogContent size="sm">
           <AlertDialogHeader>
             <AlertDialogTitle className="whitespace-nowrap">{tf('res:deleteTitle', { name: rowDel?.metadata.name ?? '' })}</AlertDialogTitle>
             <AlertDialogDescription>
-              {tf('res:deleteDesc', { kind: def.kind, name: rowDel?.metadata.name ?? '' })}
+              {def.kind === 'Namespace' ? (
+                <>
+                  <span className="block">{t('sys:nsDeleteDesc')}</span>
+                  {/* 清点行：页级 pods 聚合到手才列，在途/失败不出行——绝不猜 0 */}
+                  {rowDel && (() => {
+                    const v = nsStats.pods?.get(rowDel.metadata.name)
+                    if (!v) return null
+                    return v.total === 0 ? (
+                      <span className="mt-1.5 block">{t('sys:nsDeleteEmpty')}</span>
+                    ) : (
+                      <span className="mt-1.5 block text-caution">
+                        {tf('sys:nsDeleteCascade', { items: `Pod ${v.ready}/${v.total}` })}
+                      </span>
+                    )
+                  })()}
+                  {/* 硬提示：不依赖任何异步数据，点确认前必然可见 */}
+                  <span className="mt-1.5 block text-caution">{t('sys:nsDeleteTerminating')}</span>
+                </>
+              ) : (
+                tf('res:deleteDesc', { kind: def.kind, name: rowDel?.metadata.name ?? '' })
+              )}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -791,5 +829,6 @@ function ListBody({
       </AlertDialog>
     </div>
     </NodeUsageContext.Provider>
+    </NsStatsContext.Provider>
   )
 }

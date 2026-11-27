@@ -5,7 +5,7 @@ import type { ReactNode } from 'react'
 import { AlertTriangle, Check, Copy, Loader2, MessageSquareText, MoreHorizontal, PencilLine, RotateCcw, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Navigate, NavLink, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { useQueries, useQuery } from '@tanstack/react-query'
 import { parse } from 'yaml'
 import { toast } from 'sonner'
 import { ApiError, deleteObject, get, list } from '@/api/client'
@@ -15,7 +15,7 @@ import { tf, useLang, useT } from '@/i18n'
 import { askAi } from '@/features/ai/askBus'
 import type { Event, K8sObject } from '@/api/types'
 import { cn } from '@/lib/utils'
-import { detailRoute, fmtCreated, itemPath, listRoute, RESOURCE_MAP, type AnyResourceDef } from '@/resources/registry'
+import { detailRoute, fmtCreated, itemPath, listPath, listRoute, RESOURCE_MAP, type AnyResourceDef } from '@/resources/registry'
 import { useCrds } from '@/resources/crds'
 import { ActionMenuItem, WorkloadActions, WORKLOAD_KINDS, useAggLogsGate, WorkloadLogsMenuItem } from './WorkloadActions'
 import { WorkloadLogsDialog } from './WorkloadLogsDialog'
@@ -119,6 +119,25 @@ interface YamlDoc extends K8sObject {
   status?: unknown
 }
 
+/**
+ * NS 详情「内容清点」（T2/P0-4+P1-5）的主要 kind：各发一次 scoped LIST（单页），
+ * 独立查询独立渲染——数据到手一个渲染一个，整卡不等齐。概览清点卡与删除确认的
+ * 清点行共用同一组缓存键（对话框打开不重复发请求）。
+ */
+const NS_INVENTORY_KINDS = (
+  ['Pod', 'Deployment', 'StatefulSet', 'DaemonSet', 'Job', 'CronJob', 'Service', 'ConfigMap', 'Secret'] as const
+)
+  .map(k => RESOURCE_MAP[k])
+  .filter(d => d !== undefined)
+
+interface NsInventoryItem {
+  def: AnyResourceDef
+  /** null = 未到手（在途或失败，由 pending/failed 区分）；到手即真实计数，含真 0 */
+  count: number | null
+  pending: boolean
+  failed: boolean
+}
+
 function DetailBody({
   def,
   cluster,
@@ -173,9 +192,14 @@ function DetailBody({
   const [sp, setSp] = useSearchParams()
   const canEvents = def.scope === 'namespaced' && ns !== 'cluster'
   const canRevisions = canEvents && !!REVISION_KINDS[def.kind]
+  // NS 分支不挂「关联」tab（P1-5）：NS 无 owner/selector/引用边，该 tab 只会给
+  // 「无关联资源」假空态（分区里 20+ 对象在册）；「里面有什么」的答案 = 概览的
+  // 内容清点卡。深链 ?tab=related 对 NS 回落概览。
+  const canRelated = def.kind !== 'Namespace'
   const tab: DetailTab = (() => {
     const want = sp.get('tab')
-    if (want === 'overview' || want === 'related' || want === 'yaml') return want
+    if (want === 'overview' || want === 'yaml') return want
+    if (want === 'related' && canRelated) return want
     if (want === 'events' && canEvents) return want
     if (want === 'revisions' && canRevisions) return want
     return initialTab
@@ -213,7 +237,13 @@ function DetailBody({
     try {
       await deleteObject(cluster, path, `UI 删除 ${def.kind}`)
       setDeleted(true)
-      toast.success(tf('res:deleted', { kind: def.kind, name }))
+      // NS 删除 200 ≠ 消失：级联回收前对象一直 Terminating，toast 只承诺「已发起」，
+      // 终态跟随列表如实收敛（行消失 = 真删完），不说谎
+      toast.success(
+        def.kind === 'Namespace'
+          ? tf('sys:nsDeleteStarted', { name })
+          : tf('res:deleted', { kind: def.kind, name }),
+      )
       navigate(listRoute(def, cluster))
     } catch (e) {
       // 此前无 catch：RBAC 竞态、finalizer 409、网络失败全部静默——对话框不关、
@@ -326,6 +356,29 @@ function DetailBody({
 
   // 克隆：剥除服务端字段后的源 YAML（打开对话框预填）
   const cloneYaml = useMemo(() => (parsed ? stripForClone(parsed as unknown as Record<string, unknown>) : undefined), [parsed])
+
+  // NS 详情内容清点（P0-4/P1-5）：kind 数组是模块级常量 → hook 数量恒定；useQueries 把
+  // N 个动态查询并为单次调用。NS 详情的 ns 路由段是 'cluster' 占位，真实命名空间 = name。
+  const isNsDetail = def.kind === 'Namespace' && ns === 'cluster'
+  const invResults = useQueries({
+    queries: NS_INVENTORY_KINDS.map(d => ({
+      queryKey: ['ns-inv', cluster, name, d.kind],
+      queryFn: () => list<K8sObject>(cluster, listPath(d, name)),
+      enabled: isNsDetail,
+      staleTime: 30_000,
+      retry: 0,
+    })),
+  })
+  const nsInventory: NsInventoryItem[] = useMemo(
+    () =>
+      NS_INVENTORY_KINDS.map((d, i) => ({
+        def: d,
+        count: invResults[i].isSuccess ? invResults[i].data.items.length : null,
+        pending: invResults[i].isPending,
+        failed: invResults[i].isError,
+      })),
+    [invResults],
+  )
 
   if (deleted) return null
   if (isLoading) return <DetailSkeleton />
@@ -457,7 +510,10 @@ function DetailBody({
               {/* 唯一「更多」下拉。项内动作若需对话框（改镜像/暴露），状态一律挂在
                   本组件（菜单 Content 收起即卸载，对话框状态必须活在菜单外——
                   曾尝试 forceMount 保挂载，Radix modal 的 RemoveScroll 按 present
-                  生效会把整页滚轮/点击锁死）。 */}
+                  生效会把整页滚轮/点击锁死）。
+                  NS 分支整菜单摘除（P1-6）：聚合日志/回滚/改镜像/暴露/克隆对命名空间
+                  全无运维语义——克隆 = 同名 YAML 再 Apply 必 409，摘剩空壳不如不留按钮 */}
+              {def.kind !== 'Namespace' && (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button variant="outline" className="gap-1">
@@ -477,6 +533,7 @@ function DetailBody({
                   )}
                 </DropdownMenuContent>
               </DropdownMenu>
+              )}
               {imageOpen && (
                 <SetImageDialog open={imageOpen} onOpenChange={setImageOpen} cluster={cluster} path={itemPath(def, ns, name)} />
               )}
@@ -545,9 +602,11 @@ function DetailBody({
           <TabsTrigger value="overview" className="flex-none">
             {t('res:tabOverview')}
           </TabsTrigger>
-          <TabsTrigger value="related" className="flex-none">
-            {t('res:tabRelated')}
-          </TabsTrigger>
+          {canRelated && (
+            <TabsTrigger value="related" className="flex-none">
+              {t('res:tabRelated')}
+            </TabsTrigger>
+          )}
           {canRevisions && (
             <TabsTrigger value="revisions" className="flex-none">
               {t('res:tabRevisions')}
@@ -569,9 +628,9 @@ function DetailBody({
           </div>
         )}
         <TabsContent value="overview" className={TAB_CONTENT_CLS}>
-          <Overview yamlText={yamlText} def={def} cluster={cluster} ns={ns} name={name} consumers={consumers} />
+          <Overview yamlText={yamlText} def={def} cluster={cluster} ns={ns} name={name} consumers={consumers} inventory={nsInventory} />
         </TabsContent>
-        {parsed && (
+        {parsed && canRelated && (
           <TabsContent value="related" className={TAB_CONTENT_CLS}>
             <TopologyTab
               cluster={cluster}
@@ -644,6 +703,31 @@ function DetailBody({
           <AlertDialogHeader>
             <AlertDialogTitle className="whitespace-nowrap">{tf('res:deleteTitle', { name })}</AlertDialogTitle>
             <AlertDialogDescription>
+              {def.kind === 'Namespace' ? (
+                <>
+                  {/* NS 专用后果文案（P0-4）：通用 res:deleteDesc 与删 CM 同文，给不了
+                      「蒸发整个分区」的任何犹豫材料——整段替换 */}
+                  <span className="block">{t('sys:nsDeleteDesc')}</span>
+                  {/* 清点行：只列确证计数（在途/失败 kind 不进句、绝不猜 0）；
+                      有任何非零即出，不等全部到手；全零且全部到手才说「为空」 */}
+                  {(() => {
+                    const known = nsInventory.filter(x => x.count != null)
+                    const nonZero = known.filter(x => (x.count ?? 0) > 0)
+                    if (nonZero.length > 0)
+                      return (
+                        <span className="mt-1.5 block text-caution">
+                          {tf('sys:nsDeleteCascade', { items: nonZero.map(x => `${x.def.label} ${x.count}`).join(' · ') })}
+                        </span>
+                      )
+                    if (known.length === NS_INVENTORY_KINDS.length)
+                      return <span className="mt-1.5 block">{t('sys:nsDeleteEmpty')}</span>
+                    return null
+                  })()}
+                  {/* 硬提示：不依赖任何异步数据，点确认前必然可见 */}
+                  <span className="mt-1.5 block text-caution">{t('sys:nsDeleteTerminating')}</span>
+                </>
+              ) : (
+                <>
               {tf('res:deleteDesc', { kind: def.kind, name })}
               {/* 后果行（P1#4）：引用数只报确证结果——在途/失败时沉默，绝不猜 0 */}
               {(def.kind === 'ConfigMap' || def.kind === 'Secret') && !consumersLoading && consumersError === null && (
@@ -668,6 +752,8 @@ function DetailBody({
                   {tf('res:queryFailed', { msg: pvQ.error?.message ?? t('res:unknownError') })}
                 </span>
               ))}
+                </>
+              )}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -701,6 +787,7 @@ function Overview({
   ns,
   name,
   consumers,
+  inventory,
 }: {
   yamlText: string
   def: AnyResourceDef
@@ -709,6 +796,8 @@ function Overview({
   name: string
   /** CM/Secret/SA 消费者索引（DetailBody 的单次 hook 结果，关联 tab 同数据源） */
   consumers: ConfigConsumersState
+  /** NS 内容清点（DetailBody 的 useQueries 结果，删除确认清点行同数据源）；非 NS 不使用 */
+  inventory: NsInventoryItem[]
 }) {
   const t = useT()
   const obj = useMemo(() => {
@@ -823,6 +912,39 @@ function Overview({
             骨架/报错/「无工作负载引用」三态由卡内诚实渲染 */}
         {CONFIG_CONSUMER_KINDS[def.kind] && ns !== 'cluster' && (
           <ConfigConsumersCard cluster={cluster} consumers={consumers} />
+        )}
+
+        {/* NS 内容清点（P1-5）：「这里面有什么」在概览 0 击可读，替代元数据壳独占首屏。
+            每 kind 独立查询独立渲染（数据到手一个渲染一个，整卡不等齐）：骨架=在途、
+            '-'=查询失败（不造 0）、数字=真实计数（含真 0）。kind 名链到对应 ns 过滤列表 */}
+        {def.kind === 'Namespace' && (
+          <Card>
+            <CardContent className="pt-3">
+              <SectionTitle>{t('sys:nsInventoryTitle')}</SectionTitle>
+              <div className="divide-y">
+                {inventory.map(row => (
+                  <div key={row.def.kind} className="flex items-center justify-between gap-3 py-1.5 text-[13px]">
+                    <Link
+                      to={listRoute(row.def, cluster, name)}
+                      className="min-w-0 truncate font-medium hover:underline"
+                      title={`${row.def.label} · ${name}`}
+                    >
+                      {row.def.label}
+                    </Link>
+                    {row.pending ? (
+                      <Skeleton className="h-3 w-8 shrink-0 rounded-sm" aria-label={t('sys:loading')} />
+                    ) : row.failed ? (
+                      <span className="shrink-0 text-muted-foreground" title={t('sys:nsStatsFailed')}>-</span>
+                    ) : (
+                      <span className={cn('shrink-0 font-mono text-xs tabular-nums', row.count === 0 && 'text-muted-foreground')}>
+                        {row.count}
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
         )}
 
         {/* 语义密度上移至状态之后：13" 首屏必须能看到「跑什么版本/探针/配额」，
