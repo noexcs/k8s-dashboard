@@ -50,7 +50,6 @@ export const STRINGS_INGRESS: Record<string, Entry> = {
   'ing:rules': { zh: '转发规则（rules）', en: 'Rules' },
   'ing:addRule': { zh: '添加域名规则', en: 'Add rule' },
   'ing:ruleN': { zh: '规则 {n}', en: 'Rule {n}' },
-  'ing:deleteRule': { zh: '删除规则', en: 'Delete rule' },
   'ing:hostPlaceholder': { zh: '如 example.com', en: 'e.g. example.com' },
   'ing:hostHint': { zh: '留空 = 匹配所有 host（仅按路径转发）', en: 'Empty = match all hosts (path-based routing only)' },
   'ing:addPath': { zh: '添加路径', en: 'Add path' },

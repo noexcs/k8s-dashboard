@@ -35,6 +35,15 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import {
+  CodeBlock,
+  CodeBlockActions,
+  CodeBlockContent,
+  CodeBlockCopyButton,
+  CodeBlockHeader,
+  CodeBlockLine,
+  CodeBlockTitle,
+} from '@/components/ui/code-block'
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -350,6 +359,7 @@ function BackendFields({
   port,
   onService,
   onPort,
+  grid,
 }: {
   services: ServiceOpt[]
   servicesFailed: boolean
@@ -357,8 +367,12 @@ function BackendFields({
   port: string
   onService: (v: string) => void
   onPort: (v: string) => void
+  /** 一行制规则行内：display:contents 让 Service/端口直接落进外层网格列，与上下行对齐 */
+  grid?: boolean
 }) {
   const t = useT()
+  const cell = grid ? 'w-full min-w-0' : 'w-36'
+  const cellPort = grid ? 'w-full min-w-0' : 'w-32'
   // 数字端口用 `number:` 前缀、命名端口 `name:` 前缀做选项 value，避免同名/同值歧义；回填时同样编码
   const encode = (v: string) => (/^\d+$/.test(v.trim()) ? `number:${v.trim()}` : `name:${v.trim()}`)
   const svc = services.find(s => s.name === service)
@@ -375,10 +389,10 @@ function BackendFields({
   // 已选服务不在列表里（服务已删/加载不全）：同样保留
   const serviceOptions = service && !services.some(s => s.name === service) ? [service, ...services.map(s => s.name)] : services.map(s => s.name)
   return (
-    <div className="flex flex-wrap items-center gap-1">
+    <div className={grid ? 'contents' : 'flex flex-wrap items-center gap-1'}>
       {servicesFailed ? (
         <Input
-          className="w-36 font-mono text-[13px]"
+          className={`${cell} font-mono text-[13px]`}
           value={service}
           placeholder={t('ing:serviceManualPlaceholder')}
           onChange={e => onService(e.target.value)}
@@ -392,7 +406,7 @@ function BackendFields({
             onService(v === NONE ? '' : v)
           }}
         >
-          <SelectTrigger className="w-36">
+          <SelectTrigger className={cell}>
             <SelectValue placeholder={t('ing:servicePlaceholder')} />
           </SelectTrigger>
           <SelectContent>
@@ -407,14 +421,14 @@ function BackendFields({
       )}
       {servicesFailed ? (
         <Input
-          className="w-32 font-mono text-[13px] tabular-nums"
+          className={`${cellPort} font-mono text-[13px] tabular-nums`}
           value={port}
           placeholder={t('ing:portManualPlaceholder')}
           onChange={e => onPort(e.target.value)}
         />
       ) : (
         <Select value={port ? encode(port) : NONE} onValueChange={v => onPort(v === NONE ? '' : v.slice(v.indexOf(':') + 1))}>
-          <SelectTrigger className="w-32">
+          <SelectTrigger className={cellPort}>
             <SelectValue placeholder={t('ing:portPlaceholder')} />
           </SelectTrigger>
           <SelectContent>
@@ -450,51 +464,47 @@ function RuleSection({
     <section className="space-y-2">
       <div className="flex items-center gap-2">
         <span className="text-[13px] font-medium">{t('ing:rules')}</span>
-        <RowButton label={t('ing:addRule')} onClick={() => onChange([...rules, emptyRule()])} />
+        {rules.length > 0 && <span className="text-[13px] text-muted-foreground">{t('ing:hostHint')}</span>}
+        <div className="ml-auto">
+          <RowButton label={t('ing:addRule')} onClick={() => onChange([...rules, emptyRule()])} />
+        </div>
       </div>
       {rules.map((r, i) => (
-        <div key={i} className="space-y-2 rounded-md border p-2">
-          <div className="flex items-center gap-2">
+        <div key={i} className="space-y-1.5 rounded-md border p-2">
+          <div className="flex items-center gap-1.5">
             <span className="shrink-0 text-[13px] font-medium text-muted-foreground">{tf('ing:ruleN', { n: i + 1 })}</span>
             <Input
               className="min-w-0 flex-1 font-mono text-[13px]"
               value={r.host}
               placeholder={t('ing:hostPlaceholder')}
+              title={t('ing:hostHint')}
               onChange={e => set(i, { host: e.target.value })}
             />
-            <Button
-              variant="ghost"
-              className="shrink-0 text-muted-foreground hover:text-destructive"
-              onClick={() => onChange(rules.filter((_, j) => j !== i))}
-            >
-              {t('ing:deleteRule')}
-            </Button>
+            <RemoveButton className="shrink-0 text-muted-foreground hover:text-destructive" onClick={() => onChange(rules.filter((_, j) => j !== i))} />
           </div>
-          <p className="text-[13px] text-muted-foreground">{t('ing:hostHint')}</p>
+          {/* 一行一路径：路径│匹配类型│Service│端口│删除，全规则卡共用同一列模板保证上下对齐 */}
           {r.paths.map((p, j) => (
-            <div key={j} className="space-y-1 rounded-md border border-dashed bg-muted/20 p-2">
-              <div className="flex flex-wrap items-center gap-1">
-                <Input
-                  className="w-40 font-mono text-[13px]"
-                  value={p.path}
-                  placeholder={t('ing:pathPlaceholder')}
-                  onChange={e => setPath(i, j, { path: e.target.value })}
-                />
-                <Select value={p.pathType} onValueChange={v => setPath(i, j, { pathType: v as PathType })}>
-                  <SelectTrigger className="w-48">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {PATH_TYPES.map(pt => (
-                      <SelectItem key={pt} value={pt}>
-                        {pt}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <RemoveButton className="ml-auto shrink-0 text-muted-foreground hover:text-destructive" onClick={() => set(i, { paths: r.paths.filter((_, m) => m !== j) })} />
-              </div>
+            <div key={j} className="grid grid-cols-[6.25rem_6.25rem_minmax(0,1fr)_6rem_1.75rem] items-center gap-1.5">
+              <Input
+                className="min-w-0 font-mono text-[13px]"
+                value={p.path}
+                placeholder={t('ing:pathPlaceholder')}
+                onChange={e => setPath(i, j, { path: e.target.value })}
+              />
+              <Select value={p.pathType} onValueChange={v => setPath(i, j, { pathType: v as PathType })}>
+                <SelectTrigger className="w-full min-w-0">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {PATH_TYPES.map(pt => (
+                    <SelectItem key={pt} value={pt}>
+                      {pt}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
               <BackendFields
+                grid
                 services={services}
                 servicesFailed={servicesFailed}
                 service={p.service}
@@ -502,6 +512,7 @@ function RuleSection({
                 onService={v => setPath(i, j, { service: v })}
                 onPort={v => setPath(i, j, { port: v })}
               />
+              <RemoveButton className="shrink-0 text-muted-foreground hover:text-destructive" onClick={() => set(i, { paths: r.paths.filter((_, m) => m !== j) })} />
             </div>
           ))}
           <RowButton label={t('ing:addPath')} onClick={() => set(i, { paths: [...r.paths, emptyPath()] })} />
@@ -529,26 +540,24 @@ function TlsSection({
         <RowButton label={t('ing:addTls')} onClick={() => onChange([...tls, { secretName: '', hosts: '' }])} />
       </div>
       {tls.map((x, i) => (
-        <div key={i} className="space-y-1 rounded-md border p-2">
-          <div className="flex items-center gap-2">
+        <div key={i} className="space-y-1.5 rounded-md border p-2">
+          <div className="grid grid-cols-[2.75rem_minmax(0,1fr)_minmax(0,1.1fr)_1.75rem] items-center gap-1.5">
             <span className="shrink-0 text-[13px] font-medium text-muted-foreground">{tf('ing:tlsN', { n: i + 1 })}</span>
-            <span className="shrink-0 text-[13px] text-muted-foreground">{t('ing:secretName')}</span>
             <Input
-              className="min-w-0 flex-1 font-mono text-[13px]"
+              className="min-w-0 font-mono text-[13px]"
               value={x.secretName}
               placeholder={t('ing:secretNamePlaceholder')}
+              title={t('ing:secretName')}
               onChange={e => set(i, { secretName: e.target.value })}
             />
-            <RemoveButton className="shrink-0" onClick={() => onChange(tls.filter((_, j) => j !== i))} />
-          </div>
-          <div className="flex items-center gap-1">
-            <span className="shrink-0 text-[13px] text-muted-foreground">{t('ing:tlsHosts')}</span>
             <Input
-              className="min-w-0 flex-1 font-mono text-[13px]"
+              className="min-w-0 font-mono text-[13px]"
               value={x.hosts}
               placeholder={t('ing:tlsHostsPlaceholder')}
+              title={t('ing:tlsHosts')}
               onChange={e => set(i, { hosts: e.target.value })}
             />
+            <RemoveButton className="shrink-0" onClick={() => onChange(tls.filter((_, j) => j !== i))} />
           </div>
           {hostCandidates.length > 0 && (
             <div className="flex flex-wrap items-center gap-1">
@@ -558,6 +567,7 @@ function TlsSection({
                 return (
                   <Button
                     key={h}
+                    className="h-7 px-2 text-[13px]"
                     variant={picked ? 'secondary' : 'outline'}
                     onClick={() =>
                       set(i, {
@@ -734,7 +744,7 @@ export function IngressEditor({
       </GatedButton>
 
       <Dialog open={open} onOpenChange={v => !busy && setOpen(v)}>
-        <DialogContent className="max-w-3xl sm:max-w-3xl">
+        <DialogContent className="max-w-4xl sm:max-w-4xl">
           <DialogHeader>
             <DialogTitle className="text-sm">
               {isEdit ? tf('ing:titleEdit', { name: name ?? form.name }) : t('ing:titleCreate')}
@@ -744,7 +754,7 @@ export function IngressEditor({
             </DialogDescription>
           </DialogHeader>
 
-          <div className="grid max-h-[70vh] min-h-0 gap-3 overflow-y-auto md:grid-cols-[minmax(0,1fr)_288px]">
+          <div className="grid max-h-[70vh] min-h-0 gap-3 overflow-y-auto md:grid-cols-[minmax(0,1fr)_320px]">
             <div className="space-y-3 text-[13px]">
               {!isEdit && (
                 <label className="block space-y-1">
@@ -808,7 +818,6 @@ export function IngressEditor({
             </div>
 
             <div className="flex min-h-0 flex-col gap-2 md:sticky md:top-0">
-              <span className="text-[13px] font-medium text-muted-foreground">{t('ing:preview')}</span>
               {warnings.length > 0 && (
                 <p className="flex gap-1.5 rounded-md border border-caution/40 bg-caution/10 p-2 text-[13px] text-caution">
                   <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
@@ -822,9 +831,19 @@ export function IngressEditor({
                   ))}
                 </ul>
               )}
-              <pre className="max-h-[46vh] overflow-auto rounded-md bg-muted p-2 font-mono text-[13px]">
-                {yamlText}
-              </pre>
+              <CodeBlock size="sm" className="min-h-0">
+                <CodeBlockHeader>
+                  <CodeBlockTitle className="text-xs font-medium text-muted-foreground">{t('ing:preview')}</CodeBlockTitle>
+                  <CodeBlockActions>
+                    <CodeBlockCopyButton value={yamlText} />
+                  </CodeBlockActions>
+                </CodeBlockHeader>
+                <CodeBlockContent wrap className="max-h-[46vh]">
+                  {yamlText.split('\n').map((line, i) => (
+                    <CodeBlockLine key={i}>{line}</CodeBlockLine>
+                  ))}
+                </CodeBlockContent>
+              </CodeBlock>
             </div>
           </div>
 
