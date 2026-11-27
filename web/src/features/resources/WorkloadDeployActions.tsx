@@ -4,7 +4,7 @@
 // RBAC 合并为单次 usePermissions 是刻意的：拆到各按钮会把详情页头部的权限探测请求放大三倍。
 // 与 WorkloadActions（scale/restart）并排挂在详情页头部。
 import { useMemo } from 'react'
-import { usePermissions, type PermissionCheck } from '@/hooks/usePermissions'
+import { usePermissions, deniedReason, type PermissionCheck } from '@/hooks/usePermissions'
 import { type AnyResourceDef } from '@/resources/registry'
 import { PauseRolloutButton } from './PauseRolloutButton'
 import { SetImageButton } from './SetImageButton'
@@ -54,9 +54,9 @@ export function WorkloadDeployActions({
 
   return (
     <>
-      <PauseRolloutButton def={def} cluster={cluster} ns={ns} name={name} paused={paused} allowed={canUpdate} menuMode={menuMode} />
-      <SetImageButton def={def} cluster={cluster} ns={ns} name={name} allowed={canUpdate} menuMode={menuMode} onRequest={onImage} />
-      <ExposeButton def={def} cluster={cluster} ns={ns} name={name} allowed={canExpose} menuMode={menuMode} onRequest={onExpose} />
+      <PauseRolloutButton def={def} cluster={cluster} ns={ns} name={name} paused={paused} allowed={canUpdate} reason={deniedReason(checks[0])} menuMode={menuMode} />
+      <SetImageButton def={def} cluster={cluster} ns={ns} name={name} allowed={canUpdate} reason={deniedReason(checks[0])} menuMode={menuMode} onRequest={onImage} />
+      <ExposeButton def={def} cluster={cluster} ns={ns} name={name} allowed={canExpose} reason={deniedReason(checks[1])} menuMode={menuMode} onRequest={onExpose} />
     </>
   )
 }

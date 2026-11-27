@@ -5,11 +5,14 @@ import { toast } from 'sonner'
 import { Pause, Play } from 'lucide-react'
 import { patchObject } from '@/api/client'
 import { useT } from '@/i18n'
+import { deniedReason } from '@/hooks/usePermissions'
 import { GatedButton } from '@/components/GatedButton'
 
 export function JobActions({ cluster, ns, name, suspend, allowed }: { cluster: string; ns: string; name: string; suspend: boolean; allowed: boolean }) {
   const t = useT()
   const [busy, setBusy] = useState(false)
+  // 门=update jobs（父组件 canUpdate）：点名参数与门控 SSAR 同口径，就地派生免逐层透传
+  const reason = deniedReason({ verb: 'update', group: 'batch', version: 'v1', resource: 'jobs', namespace: ns })
   const toggle = async () => {
     setBusy(true)
     try {
@@ -22,7 +25,7 @@ export function JobActions({ cluster, ns, name, suspend, allowed }: { cluster: s
     }
   }
   return (
-    <GatedButton allowed={allowed} busy={busy} variant="outline" onClick={() => void toggle()} title={suspend ? t('res:jobResumeTip') : t('res:jobSuspendTip')}>
+    <GatedButton allowed={allowed} reason={reason} busy={busy} variant="outline" onClick={() => void toggle()} title={suspend ? t('res:jobResumeTip') : t('res:jobSuspendTip')}>
       {suspend ? <Play className="size-3.5" /> : <Pause className="size-3.5" />}
       {suspend ? t('res:jobResume') : t('res:jobSuspend')}
     </GatedButton>

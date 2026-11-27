@@ -343,6 +343,7 @@ export function HpaEditor({
   name,
   obj,
   allowed,
+  reason,
   onSaved,
 }: {
   cluster: string
@@ -352,6 +353,8 @@ export function HpaEditor({
   /** 既有 HPA 裸对象；缺省 = 新建模式 */
   obj?: Record<string, unknown>
   allowed: boolean
+  /** 禁用原因点名文案（调用方 deniedReason 派生） */
+  reason?: string
   onSaved?: () => void
 }) {
   const t = useT()
@@ -453,7 +456,7 @@ export function HpaEditor({
 
   return (
     <>
-      <GatedButton allowed={allowed} variant="outline" onClick={openEditor}>
+      <GatedButton allowed={allowed} reason={reason} variant="outline" onClick={openEditor}>
         <Gauge />
         {isEdit ? t('hpa:edit') : t('hpa:create')}
       </GatedButton>
@@ -632,6 +635,7 @@ export function HpaEditor({
             </Button>
             <GatedButton
               allowed={allowed}
+              reason={reason}
               variant="default"
               busy={busy}
               onClick={() => (errors.length ? toast.error(errors[0]!) : setConfirm(true))}

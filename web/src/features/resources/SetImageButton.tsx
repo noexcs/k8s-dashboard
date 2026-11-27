@@ -38,6 +38,7 @@ export function SetImageButton({
   ns,
   name,
   allowed,
+  reason,
   menuMode = false,
   onRequest,
 }: {
@@ -47,6 +48,8 @@ export function SetImageButton({
   name: string
   /** update 本 kind 权限（父组件统一 RBAC 门控后传入） */
   allowed: boolean
+  /** 禁用原因点名文案（父组件 deniedReason 派生） */
+  reason?: string
   /** 渲染为「更多」菜单项（ghost），替代头部 outline 按钮 */
   menuMode?: boolean
   /** 菜单场景下由宿主持有对话框（菜单 Content 收起即卸载，状态必须活在菜单外）；传入后本组件不再自持对话框 */
@@ -61,12 +64,13 @@ export function SetImageButton({
       {menuMode ? (
         <ActionMenuItem
           allowed={allowed}
+          reason={reason}
           onSelect={onRequest ?? (() => setImageOpen(true))}
           icon={<Rocket className="size-3.5" />}
           label={t('res:setImage')}
         />
       ) : (
-        <GatedButton allowed={allowed} variant="outline" onClick={() => setImageOpen(true)}>
+        <GatedButton allowed={allowed} reason={reason} variant="outline" onClick={() => setImageOpen(true)}>
           <Rocket className="size-3.5" />
           {t('res:setImage')}
         </GatedButton>

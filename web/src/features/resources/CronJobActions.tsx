@@ -10,7 +10,7 @@ import { useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { get, patchObject, postObject } from '@/api/client'
-import { usePermissions, type PermissionCheck } from '@/hooks/usePermissions'
+import { usePermissions, deniedReason, type PermissionCheck } from '@/hooks/usePermissions'
 import { tf, useT } from '@/i18n'
 import type { K8sObject } from '@/api/types'
 import { detailRoute, itemPath, listPath, RESOURCE_MAP } from '@/resources/registry'
@@ -182,12 +182,13 @@ export function CronJobActions({ cluster, ns, name, suspend, allowed }: CronJobA
 
   return (
     <>
-      <GatedButton allowed={canSuspend} variant="outline" busy={suspendBusy} onClick={() => void doSuspend()}>
+      <GatedButton allowed={canSuspend} reason={deniedReason(checks[0])} variant="outline" busy={suspendBusy} onClick={() => void doSuspend()}>
         {suspendBusy ? <Loader2 className="size-3.5 animate-spin" /> : suspend ? <Play className="size-3.5" /> : <Pause className="size-3.5" />}
         {suspend ? t('cron:resume') : t('cron:suspend')}
       </GatedButton>
       <GatedButton
         allowed={canTrigger}
+        reason={deniedReason(checks[1])}
         variant="outline"
         busy={triggerBusy}
         onClick={() => {

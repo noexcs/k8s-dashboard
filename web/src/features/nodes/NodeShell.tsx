@@ -48,11 +48,14 @@ export function NodeShell({
   cluster,
   nodeName,
   allowed,
+  reason,
 }: {
   cluster: string
   nodeName: string
   /** 目标 ns 的 create pods 权限（父页面权限门传入） */
   allowed: boolean
+  /** 禁用原因点名文案（deniedReason，与父页面 SSAR 参数同源） */
+  reason?: string
 }) {
   const t = useT()
   const qc = useQueryClient()
@@ -214,7 +217,7 @@ export function NodeShell({
             </Button>
           ))}
         </div>
-        <GatedButton allowed={allowed} busy={creating} onClick={() => void doCreate()} className="h-7">
+        <GatedButton allowed={allowed} reason={reason} busy={creating} onClick={() => void doCreate()} className="h-7">
           {creating ? <Loader2 className="size-3.5 animate-spin" /> : <SquareTerminal className="size-3.5" />}
           {creating ? t('shell:creating') : t('shell:create')}
         </GatedButton>
@@ -239,6 +242,7 @@ export function NodeShell({
                 </Badge>
                 <GatedButton
                   allowed={allowed}
+                  reason={reason}
                   variant="ghost"
                   destructive
                   busy={destroying}

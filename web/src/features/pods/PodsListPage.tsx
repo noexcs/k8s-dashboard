@@ -5,7 +5,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { deleteObject, podsPath } from '@/api/client'
 import { toast } from 'sonner'
 import type { Pod, WatchEvent } from '@/api/types'
-import { usePermissions, type PermissionCheck } from '@/hooks/usePermissions'
+import { usePermissions, deniedReason, type PermissionCheck } from '@/hooks/usePermissions'
 import { usePodMetrics } from '@/hooks/useMetrics'
 import { useWatch } from '@/hooks/useWatch'
 import { age, fmtBytes, fmtCpu, parseQty, podHealth } from '@/lib/format'
@@ -268,7 +268,7 @@ export function PodsListPage() {
       rowOpsCol<Pod>(p => [
         { key: 'detail', label: t('res:menuDetail'), icon: <FileSearch className="size-3.5" />, onSelect: () => navigate(podHref(p)) },
         { key: 'logs', label: t('pods:tabLogs'), icon: <ScrollText className="size-3.5" />, onSelect: () => navigate(`${podHref(p)}?tab=logs`) },
-        { key: 'delete', label: t('res:delete'), icon: <Trash2 className="size-3.5" />, danger: true, allowed: canDelete, onSelect: () => setDelPod(p) },
+        { key: 'delete', label: t('res:delete'), icon: <Trash2 className="size-3.5" />, danger: true, allowed: canDelete, reason: deniedReason(checks[0]), onSelect: () => setDelPod(p) },
       ]),
     )
     return cs

@@ -8,6 +8,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { get, patchObject } from '@/api/client'
 import type { K8sObject } from '@/api/types'
+import { deniedReason } from '@/hooks/usePermissions'
 import { parseQty } from '@/lib/format'
 import { tf, useT } from '@/i18n'
 import { Button } from '@/components/ui/button'
@@ -96,9 +97,10 @@ export function PvcExpandButton({ cluster, ns, name, pvc, allowed }: PvcExpandBu
   const scError = error ? (error instanceof Error ? error.message : String(error)) : null
   // SC 还没读到（首次加载）：按钮禁用并显示 spinner，避免点开对话框才发现不支持扩容
   const checking = !sc && !scError
-  // 按钮不可用的原因（同时作 tooltip 文案）：无权限 > SC 读失败 > SC 还在加载 > SC 不支持
+  // 按钮不可用的原因（同时作 tooltip 文案）：无权限（点名 update PVC，门控 SSAR 同口径）
+  // > SC 读失败 > SC 还在加载 > SC 不支持
   const hint = !allowed
-    ? t('core:noPermission')
+    ? deniedReason({ verb: 'update', group: '', version: 'v1', resource: 'persistentvolumeclaims', namespace: ns })
     : scError
       ? tf('pvc:scFailed', { sc: scName, msg: scError })
       : !sc

@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { ApiError, deleteObject, get, list, patchObject, podsPath } from '@/api/client'
-import { usePermissions, type PermissionCheck } from '@/hooks/usePermissions'
+import { usePermissions, deniedReason, type PermissionCheck } from '@/hooks/usePermissions'
 import { itemPath, type AnyResourceDef } from '@/resources/registry'
 import type { K8sObject } from '@/api/types'
 import {
@@ -123,18 +123,22 @@ export async function restartWorkloadRollout(cluster: string, path: string, note
 
 /**
  * 「更多」菜单通用动作项：ghost GatedButton 门控与头部 outline 版一致——
- * 无权限禁用 + 「无权限」tooltip；禁用态 onSelect preventDefault 防误关菜单。
+ * 无权限禁用 + 点名 tooltip（reason=deniedReason(SSAR 参数)，缺省回落「无权限」）；
+ * 禁用态 onSelect preventDefault 防误关菜单。
  * 注意：项若带对话框/busy 态，菜单 Content 必须 forceMount + `data-[state=closed]:hidden`——
  * 否则菜单收起会连带卸载子树，对话框永远打不开、busy 丢失。
  */
 export function ActionMenuItem({
   allowed,
+  reason,
   busy = false,
   onSelect,
   icon,
   label,
 }: {
   allowed: boolean
+  /** 禁用原因点名文案（deniedReason）；缺省 = 全局「无权限」 */
+  reason?: string
   busy?: boolean
   onSelect: () => void
   icon: ReactNode
@@ -156,7 +160,7 @@ export function ActionMenuItem({
         onSelect()
       }}
     >
-      <GatedButton allowed={allowed} busy={busy} variant="ghost" className="pointer-events-none w-full justify-start">
+      <GatedButton allowed={allowed} reason={reason} busy={busy} variant="ghost" className="pointer-events-none w-full justify-start">
         {icon}
         {label}
       </GatedButton>
@@ -164,9 +168,12 @@ export function ActionMenuItem({
   )
 }
 
+/** 聚合日志门控的 SSAR 参数唯一来源：门控请求与禁用态点名文案共用一份事实 */
+export const AGG_LOGS_CHECK: PermissionCheck = { verb: 'get', group: '', version: 'v1', resource: 'pods/log' }
+
 /**
  * 聚合日志「更多」菜单项（F10 头栏收敛的可复用件）：ghost GatedButton 门控与 outline 版一致——
- * 无权限禁用 + 「无权限」tooltip；disabled 时 onSelect 阻止菜单关闭。
+ * 无权限禁用 + pods/log 点名 tooltip；disabled 时 onSelect 阻止菜单关闭。
  * 注意：日志弹窗不要挂在本组件内部——菜单收起会连带卸载它；由父级（如 ResourceDetailPage）
  * 持有 open 态并渲染 WorkloadLogsDialog（门控用 useAggLogsGate 或自供 allowed）。
  */
@@ -175,6 +182,7 @@ export function WorkloadLogsMenuItem({ allowed, onSelect }: { allowed: boolean; 
   return (
     <ActionMenuItem
       allowed={allowed}
+      reason={deniedReason(AGG_LOGS_CHECK)}
       onSelect={onSelect}
       icon={<ScrollText className="size-3.5" />}
       label={t('res:aggLogs')}
@@ -184,10 +192,7 @@ export function WorkloadLogsMenuItem({ allowed, onSelect }: { allowed: boolean; 
 
 /** 聚合日志入口门控：pods/log get 的 SSAR（与 WorkloadActions 内置 canLogs 同口径） */
 export function useAggLogsGate(cluster: string, ns: string): boolean {
-  const checks = useMemo<PermissionCheck[]>(
-    () => [{ verb: 'get', group: '', version: 'v1', resource: 'pods/log', namespace: ns }],
-    [ns],
-  )
+  const checks = useMemo<PermissionCheck[]>(() => [{ ...AGG_LOGS_CHECK, namespace: ns }], [ns])
   const { can } = usePermissions(cluster, checks)
   return can(checks[0])
 }
@@ -316,13 +321,13 @@ export function WorkloadActions({ def, cluster, ns, name, currentReplicas, menuM
   return (
     <>
       {SCALEABLE[def.kind] && (
-        <GatedButton allowed={canScale} onClick={() => setScaleOpen(true)}>
+        <GatedButton allowed={canScale} reason={deniedReason(checks[0], checks[1])} onClick={() => setScaleOpen(true)}>
           <Scaling className="size-3.5" />
           {t('res:scale')}
         </GatedButton>
       )}
       {RESTARTABLE[def.kind] && (
-        <GatedButton allowed={canRestart} onClick={() => setRestartOpen(true)}>
+        <GatedButton allowed={canRestart} reason={deniedReason(rolloutRestart ? checks[4] : checks[2])} onClick={() => setRestartOpen(true)}>
           <RotateCcw className="size-3.5" />
           {t('res:restart')}
         </GatedButton>

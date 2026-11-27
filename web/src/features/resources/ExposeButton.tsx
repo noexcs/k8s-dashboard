@@ -29,6 +29,7 @@ export function ExposeButton({
   ns,
   name,
   allowed,
+  reason,
   menuMode = false,
   onRequest,
 }: {
@@ -38,6 +39,8 @@ export function ExposeButton({
   name: string
   /** create services 权限（父组件统一 RBAC 门控后传入） */
   allowed: boolean
+  /** 禁用原因点名文案（父组件 deniedReason 派生） */
+  reason?: string
   /** 渲染为「更多」菜单项（ghost），替代头部 outline 按钮 */
   menuMode?: boolean
   /** 菜单场景下由宿主持有对话框（见 SetImageButton.onRequest 同注释） */
@@ -54,12 +57,13 @@ export function ExposeButton({
       {menuMode ? (
         <ActionMenuItem
           allowed={allowed}
+          reason={reason}
           onSelect={onRequest ?? (() => setExposeOpen(true))}
           icon={<Upload className="size-3.5" />}
           label={t('res:expose')}
         />
       ) : (
-        <GatedButton allowed={allowed} variant="outline" onClick={() => setExposeOpen(true)}>
+        <GatedButton allowed={allowed} reason={reason} variant="outline" onClick={() => setExposeOpen(true)}>
           <Upload className="size-3.5" />
           {t('res:expose')}
         </GatedButton>

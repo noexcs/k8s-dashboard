@@ -13,7 +13,7 @@ import { useNodeMetric } from '@/hooks/useMetrics'
 import { Q, usePromRange, usePrometheus } from '@/hooks/usePrometheus'
 import { SectionTitle } from '@/components/SectionTitle'
 import { PromTrend } from '@/components/PromTrend'
-import { usePermissions, type PermissionCheck } from '@/hooks/usePermissions'
+import { usePermissions, deniedReason, type PermissionCheck } from '@/hooks/usePermissions'
 import { useWatch } from '@/hooks/useWatch'
 import { cpuDisplay, fmtTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -265,21 +265,21 @@ export function NodeDetailPage() {
         </span>
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {node.spec?.unschedulable ? (
-            <GatedButton allowed={canUpdate} variant="outline" busy={cordonBusy} onClick={() => void setSchedulable(true)}>
+            <GatedButton allowed={canUpdate} reason={deniedReason(checks[1])} variant="outline" busy={cordonBusy} onClick={() => void setSchedulable(true)}>
               <ShieldCheck className="size-3.5" />
               {t('sys:uncordon')}
             </GatedButton>
           ) : (
-            <GatedButton allowed={canUpdate} variant="outline" busy={cordonBusy} onClick={() => void setSchedulable(false)}>
+            <GatedButton allowed={canUpdate} reason={deniedReason(checks[1])} variant="outline" busy={cordonBusy} onClick={() => void setSchedulable(false)}>
               <ShieldBan className="size-3.5" />
               {t('sys:cordon')}
             </GatedButton>
           )}
-          <GatedButton allowed={canUpdate && canDeletePods} variant="outline" onClick={openDrain}>
+          <GatedButton allowed={canUpdate && canDeletePods} reason={deniedReason(checks[1], checks[2])} variant="outline" onClick={openDrain}>
             <Zap className="size-3.5" />
             {t('sys:drain')}
           </GatedButton>
-          <GatedButton allowed={canDelete} variant="ghost" destructive onClick={() => setConfirmDelete(true)}>
+          <GatedButton allowed={canDelete} reason={deniedReason(checks[0])} variant="ghost" destructive onClick={() => setConfirmDelete(true)}>
             <Trash2 className="size-3.5" />
             {t('sys:delete')}
           </GatedButton>
@@ -424,7 +424,7 @@ export function NodeDetailPage() {
 
         {/* shell 不套 overflow-auto：终端要占满剩余高度（与 PodDetailPage 终端 tab 一致） */}
         <TabsContent value="shell" className="mt-3 min-h-0 flex-1">
-          <NodeShell cluster={clusterName} nodeName={nodeName} allowed={canCreateShell} />
+          <NodeShell cluster={clusterName} nodeName={nodeName} allowed={canCreateShell} reason={deniedReason(checks[3])} />
         </TabsContent>
 
         <TabsContent value="monitor" className="mt-3 min-h-0 flex-1 overflow-auto">

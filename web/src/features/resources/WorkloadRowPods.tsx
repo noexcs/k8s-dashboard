@@ -9,7 +9,7 @@ import { ApiError, get, list, patchObject } from '@/api/client'
 import { toast } from 'sonner'
 import { findWorkloadPods, RESTARTABLE, restartWorkloadPods, restartWorkloadRollout, ROLLOUT_RESTARTABLE } from './WorkloadActions'
 import { WorkloadLogsDialog } from './WorkloadLogsDialog'
-import { usePermissions, type PermissionCheck } from '@/hooks/usePermissions'
+import { usePermissions, deniedReason, type PermissionCheck } from '@/hooks/usePermissions'
 import { detailRoute } from '@/resources/registry'
 import { GatedButton } from '@/components/GatedButton'
 import { Button } from '@/components/ui/button'
@@ -327,7 +327,7 @@ export function WorkloadRowPods({ cluster, obj }: { cluster: string; obj: K8sObj
                 <ScrollText className="size-3.5" />
               </Button>
               {RESTARTABLE[obj.kind] !== undefined && (
-                <GatedButton allowed={canRestart} busy={restarting} variant="ghost" size="icon-xs" onClick={() => setMode('restart')} ariaLabel={tr('res:restartTitle')} title={tr('res:restartTitle')}>
+                <GatedButton allowed={canRestart} reason={deniedReason(checks[0])} busy={restarting} variant="ghost" size="icon-xs" onClick={() => setMode('restart')} ariaLabel={tr('res:restartTitle')} title={tr('res:restartTitle')}>
                   <RefreshCw className="size-3.5" />
                 </GatedButton>
               )}

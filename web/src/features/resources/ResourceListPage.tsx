@@ -6,7 +6,7 @@ import { AlertTriangle, Copy, FileSearch, FileText, HardDriveUpload, Loader2, Lo
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { deleteObject, list, podsPath } from '@/api/client'
-import { usePermissions, type PermissionCheck } from '@/hooks/usePermissions'
+import { usePermissions, deniedReason, type PermissionCheck } from '@/hooks/usePermissions'
 import { useNodeMetrics } from '@/hooks/useMetrics'
 import { useWatch } from '@/hooks/useWatch'
 import { tf, useT } from '@/i18n'
@@ -20,6 +20,7 @@ import { GatedButton } from '@/components/GatedButton'
 import { Button } from '@/components/ui/button'
 import { NodeUsageContext, type NodeUsageState } from '@/components/UsageCell'
 import { NsStatsContext, useNsStats } from '@/components/NsStatsCell'
+import { SaBindingsContext, useSaBindings } from '@/components/SaBindingsCell'
 import { CreateResourceDialog, stripForClone, useDefMap } from './CreateResourceDialog'
 import { WorkloadLogsDialog } from './WorkloadLogsDialog'
 import { KeyValueEditor } from './KeyValueEditor'
@@ -237,6 +238,10 @@ function ListBody({
   // registry 列组件经 NsStatsContext 读取（NodeUsageContext 同款通道）；失败 → 列 '-'
   const isNs = def.kind === 'Namespace'
   const nsStats = useNsStats(cluster, isNs)
+  // SA 列表「绑定」列（P2-1）：页级 LIST RB（全 ns）+ CRB 各一次，经 SaBindingsContext
+  // 读取（同款通道）；失败 → 列 '-'，口径与 SA 详情权限摘要卡同源
+  const isSa = def.kind === 'ServiceAccount'
+  const saBindings = useSaBindings(cluster, isSa)
   // PVC 行「扩容」项的前提事实：全量 StorageClass 的 allowVolumeExpansion。
   // 与详情页扩容按钮读的是同一事实，只是整页一次 LIST 摊薄；非 PVC 页不发这个请求。
   const queryClient = useQueryClient()
@@ -317,6 +322,7 @@ function ListBody({
       icon: <Trash2 className="size-3.5" />,
       danger: true,
       allowed: canDelete,
+      reason: deniedReason(checks[2]),
       onSelect: () => setRowDel(o),
     })
     const cloneOp = (o: K8sObject): RowOp => ({
@@ -324,6 +330,7 @@ function ListBody({
       label: t('res:clone'),
       icon: <Copy className="size-3.5" />,
       allowed: canCreate,
+      reason: deniedReason(checks[1]),
       onSelect: () => {
         // LIST 行对象不带 kind（TypeMeta 只在列表级）；stripForClone 的 Job 特异消毒
         // （剥 controller-uid/job-name 系统标签与 selector）按 kind 分支——补上列表
@@ -340,7 +347,7 @@ function ListBody({
     if (def.kind === 'Job') {
       return o => [
         detailOp(o),
-        { key: 'logs', label: t('res:aggLogs'), icon: <ScrollText className="size-3.5" />, allowed: canRowLogs, onSelect: () => setRowLogs(o) },
+        { key: 'logs', label: t('res:aggLogs'), icon: <ScrollText className="size-3.5" />, allowed: canRowLogs, reason: deniedReason(checks[6]), onSelect: () => setRowLogs(o) },
         cloneOp(o),
         deleteOp(o),
       ]
@@ -375,6 +382,9 @@ function ListBody({
           label: t('pvc:expand'),
           icon: <HardDriveUpload className="size-3.5" />,
           allowed: canUpdate && expandable,
+          // 灰置原因只点名 RBAC 那一条：SC 不支持扩容的灰置另有事实解释（详情页按钮内），
+          // 这里没有权限才是「无 X 的 Y 权限」
+          reason: canUpdate ? undefined : deniedReason(checks[3]),
           onSelect: () => setExpandPvc(p => ({ o, n: (p?.n ?? 0) + 1 })),
         })
       }
@@ -500,6 +510,7 @@ function ListBody({
 
   return (
     <NsStatsContext.Provider value={isNs ? nsStats : null}>
+    <SaBindingsContext.Provider value={isSa ? saBindings : null}>
     <NodeUsageContext.Provider value={nodeUsage}>
     <div className="flex h-full flex-col">
       {lost && (
@@ -565,13 +576,13 @@ function ListBody({
           />
           {/* 结构化编辑器替代裸 YAML 新建：NetPol 白名单语义、Ingress 流量入口、HPA 指标 target 均易写错 */}
           {ns && def.kind === 'NetworkPolicy' ? (
-            <NetworkPolicyEditor cluster={cluster} ns={ns} allowed={canCreate} />
+            <NetworkPolicyEditor cluster={cluster} ns={ns} allowed={canCreate} reason={deniedReason(checks[1])} />
           ) : ns && def.kind === 'Ingress' ? (
-            <IngressEditor cluster={cluster} ns={ns} allowed={canCreate} />
+            <IngressEditor cluster={cluster} ns={ns} allowed={canCreate} reason={deniedReason(checks[1])} />
           ) : ns && def.kind === 'HorizontalPodAutoscaler' ? (
-            <HpaEditor cluster={cluster} ns={ns} allowed={canCreate} />
+            <HpaEditor cluster={cluster} ns={ns} allowed={canCreate} reason={deniedReason(checks[1])} />
           ) : (
-            <GatedButton allowed={canCreate} variant="outline" onClick={() => setCreateOpen(true)}>
+            <GatedButton allowed={canCreate} reason={deniedReason(checks[1])} variant="outline" onClick={() => setCreateOpen(true)}>
               <Plus className="size-3.5" />
               {t('res:create')}
             </GatedButton>
@@ -776,6 +787,7 @@ function ListBody({
             name={kvEdit.o.metadata.name}
             obj={{ ...(kvEdit.o as unknown as Record<string, unknown>), kind: def.kind }}
             allowed={canUpdate}
+            reason={deniedReason(checks[3])}
           />
         </div>
       )}
@@ -843,6 +855,7 @@ function ListBody({
       </AlertDialog>
     </div>
     </NodeUsageContext.Provider>
+    </SaBindingsContext.Provider>
     </NsStatsContext.Provider>
   )
 }

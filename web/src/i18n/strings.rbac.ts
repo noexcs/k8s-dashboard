@@ -5,6 +5,15 @@ export const STRINGS_RBAC: Record<string, Entry> = {
   // ---- 列表列 ----
   'rbac:colRole': { zh: '角色引用', en: 'Role ref' },
 
+  // ---- SA 列表「绑定」列（P2-1，与详情权限摘要卡同口径） ----
+  'rbac:colBindings': { zh: '绑定', en: 'Bindings' },
+  'rbac:bindingsCount': { zh: '{n} 绑定', en: '{n} bindings' },
+  'rbac:bindingsColFailed': { zh: '绑定读取失败', en: 'Failed to list bindings' },
+
+  // ---- 禁用态点名（P2-2）：只点名到 verb+资源级——SSAR 自检参数即文案来源，
+  //      面板不反查绑定规则，说不出缺哪条规则，就不编 ----
+  'rbac:noVerbOnResource': { zh: '无 {resource} 的 {verb} 权限', en: 'No {verb} permission on {resource}' },
+
   // ---- RB/CRB 详情双卡 ----
   'rbac:roleRefTitle': { zh: '权限来源', en: 'Role ref' },
   'rbac:subjectsTitle': { zh: '被绑定主体', en: 'Subjects' },

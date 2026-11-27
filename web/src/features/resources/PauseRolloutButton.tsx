@@ -18,6 +18,7 @@ export function PauseRolloutButton({
   name,
   paused,
   allowed,
+  reason,
   menuMode = false,
 }: {
   def: AnyResourceDef
@@ -28,6 +29,8 @@ export function PauseRolloutButton({
   paused: boolean | undefined
   /** update 本 kind 权限（父组件统一 RBAC 门控后传入） */
   allowed: boolean
+  /** 禁用原因点名文案（父组件 deniedReason 派生） */
+  reason?: string
   /** 渲染为「更多」菜单项（ghost），替代头部 outline 按钮 */
   menuMode?: boolean
 }) {
@@ -54,9 +57,9 @@ export function PauseRolloutButton({
   const run = () => void doPause(!paused)
 
   return menuMode ? (
-    <ActionMenuItem allowed={allowed} busy={pauseBusy} onSelect={run} icon={icon} label={label} />
+    <ActionMenuItem allowed={allowed} reason={reason} busy={pauseBusy} onSelect={run} icon={icon} label={label} />
   ) : (
-    <GatedButton allowed={allowed} variant="outline" busy={pauseBusy} onClick={run}>
+    <GatedButton allowed={allowed} reason={reason} variant="outline" busy={pauseBusy} onClick={run}>
       {icon}
       {label}
     </GatedButton>

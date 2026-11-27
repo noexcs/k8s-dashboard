@@ -9,7 +9,7 @@ import { useQueries, useQuery } from '@tanstack/react-query'
 import { parse } from 'yaml'
 import { toast } from 'sonner'
 import { ApiError, deleteObject, get, list } from '@/api/client'
-import { usePermissions, type PermissionCheck } from '@/hooks/usePermissions'
+import { usePermissions, deniedReason, type PermissionCheck } from '@/hooks/usePermissions'
 import { useWatch } from '@/hooks/useWatch'
 import { tf, useLang, useT } from '@/i18n'
 import { askAi } from '@/features/ai/askBus'
@@ -429,7 +429,7 @@ function DetailBody({
                 <RotateCcw className="size-3.5" />
                 {t('res:discard')}
               </Button>
-              <GatedButton allowed={canUpdate} variant="default" busy={applying} onClick={() => void doApply()}>
+              <GatedButton allowed={canUpdate} reason={deniedReason(checks[0])} variant="default" busy={applying} onClick={() => void doApply()}>
                 {applying ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
                 Apply
               </GatedButton>
@@ -475,6 +475,7 @@ function DetailBody({
                   name={name}
                   obj={parsed as unknown as Record<string, unknown>}
                   allowed={canUpdate}
+                  reason={deniedReason(checks[0])}
                 />
               )}
               {/* Ingress：host/path 是线上流量入口，结构化表单 + 实时 YAML 预览（裸 YAML 易改错） */}
@@ -485,6 +486,7 @@ function DetailBody({
                   name={name}
                   obj={parsed as unknown as Record<string, unknown>}
                   allowed={canUpdate}
+                  reason={deniedReason(checks[0])}
                 />
               )}
               {/* ConfigMap/Secret：键值表格编辑（kind 判定在组件内，非目标 kind 渲染 null） */}
@@ -495,6 +497,7 @@ function DetailBody({
                   name={name}
                   obj={parsed as unknown as Record<string, unknown>}
                   allowed={canUpdate}
+                  reason={deniedReason(checks[0])}
                   consumers={consumers}
                 />
               )}
@@ -506,6 +509,7 @@ function DetailBody({
                   name={name}
                   obj={parsed as unknown as Record<string, unknown>}
                   allowed={canUpdate}
+                  reason={deniedReason(checks[0])}
                 />
               )}
               {/* 唯一「更多」下拉。项内动作若需对话框（改镜像/暴露），状态一律挂在
@@ -530,7 +534,7 @@ function DetailBody({
                   )}
                   {parsed && menuAboveClone && <DropdownMenuSeparator />}
                   {parsed && (
-                    <ActionMenuItem allowed={canCreate} onSelect={() => setCloneOpen(true)} icon={<Copy className="size-3.5" />} label={t('res:clone')} />
+                    <ActionMenuItem allowed={canCreate} reason={deniedReason(checks[2])} onSelect={() => setCloneOpen(true)} icon={<Copy className="size-3.5" />} label={t('res:clone')} />
                   )}
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -565,6 +569,7 @@ function DetailBody({
               </Button>
               <GatedButton
                 allowed={canUpdate}
+                reason={deniedReason(checks[0])}
                 variant="outline"
                 onClick={() => {
                   setTab('yaml')
@@ -574,7 +579,7 @@ function DetailBody({
                 <PencilLine className="size-3.5" />
                 {t('res:editYaml')}
               </GatedButton>
-              <GatedButton allowed={canDelete} variant="ghost" destructive onClick={() => setConfirmDelete(true)}>
+              <GatedButton allowed={canDelete} reason={deniedReason(checks[1])} variant="ghost" destructive onClick={() => setConfirmDelete(true)}>
                 <Trash2 className="size-3.5" />
                 {t('res:delete')}
               </GatedButton>

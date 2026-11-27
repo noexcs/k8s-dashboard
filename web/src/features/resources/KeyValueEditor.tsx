@@ -187,6 +187,7 @@ export function KeyValueEditor({
   name,
   obj,
   allowed,
+  reason,
   onSaved,
   consumers,
 }: {
@@ -197,6 +198,8 @@ export function KeyValueEditor({
   /** ConfigMap/Secret 裸对象；其他 kind → 组件渲染 null */
   obj: Record<string, unknown>
   allowed: boolean
+  /** 禁用原因点名文案（调用方 deniedReason 派生） */
+  reason?: string
   onSaved?: () => void
   /** 消费者索引（详情页传入）：保存确认追加「env 需重启 / 卷走 kubelet 同步」后果行；缺省=不提示 */
   consumers?: ConfigConsumersState
@@ -319,7 +322,7 @@ export function KeyValueEditor({
       </Tooltip>
     </TooltipProvider>
   ) : (
-    <GatedButton allowed={allowed} onClick={openEditor}>
+    <GatedButton allowed={allowed} reason={reason} onClick={openEditor}>
       <Icon />
       {t('kv:edit')}
     </GatedButton>

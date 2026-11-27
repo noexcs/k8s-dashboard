@@ -5,13 +5,14 @@
 // 渲染规约（固定，调用方不可调）：主操作在前；danger 项恒排菜单末尾，
 // 主/危险两组之间自动加分隔线；danger 项走 destructive 红。
 // RBAC 门：allowed=false 的项保留在菜单中但灰置（与详情页 GatedButton
-// 「禁用而非隐藏」口径一致，灰置即权限事实的可见交代）。
+// 「禁用而非隐藏」口径一致，灰置即权限事实的可见交代），灰置项挂 reason tooltip。
 import type { ReactNode } from 'react'
 import { MoreHorizontal } from 'lucide-react'
 import { tf } from '@/i18n'
 import type { K8sObject } from '@/api/types'
 import type { Col } from '@/resources/registry'
 import { Button } from '@/components/ui/button'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -30,6 +31,8 @@ export interface RowOp {
   danger?: boolean
   /** RBAC 门：false = 灰置（菜单项仍列出）；缺省 = 可用 */
   allowed?: boolean
+  /** 灰置原因（deniedReason(SSAR 参数) 的点名文案，P2-2）：灰置项 hover 展示 */
+  reason?: string
   onSelect: () => void
 }
 
@@ -46,6 +49,31 @@ export function rowOpsCol<T extends K8sObject>(opsFor: (o: T) => RowOp[]): Col<T
       const ops = opsFor(o)
       const main = ops.filter(x => !x.danger)
       const danger = ops.filter(x => x.danger)
+      const renderItem = (x: RowOp, destructive: boolean) => {
+        const item = (
+          <DropdownMenuItem
+            key={x.key}
+            variant={destructive ? 'destructive' : undefined}
+            disabled={x.allowed === false}
+            // 灰置项默认 data-disabled:pointer-events-none（悬停/选中都到不了项）——放开
+            // 承接 hover 给 reason tooltip；选中仍被 Radix 的 disabled 判定拦截，点击无副作用
+            className={x.allowed === false ? 'data-disabled:pointer-events-auto' : undefined}
+            onSelect={x.onSelect}
+          >
+            {x.icon}
+            {x.label}
+          </DropdownMenuItem>
+        )
+        if (x.allowed !== false || !x.reason) return item
+        return (
+          <TooltipProvider key={x.key} delayDuration={300}>
+            <Tooltip>
+              <TooltipTrigger asChild>{item}</TooltipTrigger>
+              <TooltipContent>{x.reason}</TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+        )
+      }
       return (
         <span className="flex justify-end" onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
           <DropdownMenu>
@@ -60,19 +88,9 @@ export function rowOpsCol<T extends K8sObject>(opsFor: (o: T) => RowOp[]): Col<T
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-32 text-popover-foreground">
-              {main.map(x => (
-                <DropdownMenuItem key={x.key} disabled={x.allowed === false} onSelect={x.onSelect}>
-                  {x.icon}
-                  {x.label}
-                </DropdownMenuItem>
-              ))}
+              {main.map(x => renderItem(x, false))}
               {main.length > 0 && danger.length > 0 && <DropdownMenuSeparator />}
-              {danger.map(x => (
-                <DropdownMenuItem key={x.key} variant="destructive" disabled={x.allowed === false} onSelect={x.onSelect}>
-                  {x.icon}
-                  {x.label}
-                </DropdownMenuItem>
-              ))}
+              {danger.map(x => renderItem(x, true))}
             </DropdownMenuContent>
           </DropdownMenu>
         </span>

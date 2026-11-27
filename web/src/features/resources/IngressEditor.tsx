@@ -596,6 +596,7 @@ export function IngressEditor({
   name,
   obj,
   allowed,
+  reason,
   onSaved,
 }: {
   cluster: string
@@ -605,6 +606,8 @@ export function IngressEditor({
   /** 既有 Ingress 裸对象；缺省 = 新建模式 */
   obj?: Record<string, unknown>
   allowed: boolean
+  /** 禁用原因点名文案（调用方 deniedReason 派生） */
+  reason?: string
   onSaved?: () => void
 }) {
   const t = useT()
@@ -741,7 +744,7 @@ export function IngressEditor({
 
   return (
     <>
-      <GatedButton allowed={allowed} variant="outline" onClick={openEditor}>
+      <GatedButton allowed={allowed} reason={reason} variant="outline" onClick={openEditor}>
         <Globe />
         {isEdit ? t('ing:edit') : t('ing:create')}
       </GatedButton>

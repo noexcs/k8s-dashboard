@@ -101,6 +101,7 @@ import { Badge } from '@/components/ui/badge'
 import { NodeUsageCell } from '@/components/UsageCell'
 import { IngressClassCell } from '@/components/IngressClassCell'
 import { NsPodCountCell, NsQuotaCell } from '@/components/NsStatsCell'
+import { SaBindingsCell } from '@/components/SaBindingsCell'
 import { buildBars, type Bar } from '@/components/NsQuotaChip'
 import { t, tf } from '@/i18n'
 
@@ -483,6 +484,18 @@ const clusterRoleBindingCols: Col<BindingDoc>[] = [
   bindingSubjectsCol,
   { key: 'age', label: 'res:colAge', width: '60px', align: 'right', value: o => o.metadata.creationTimestamp, render: o => cell(age(o.metadata.creationTimestamp), 'text-xs text-muted-foreground') },
 ]
+// SA 列表（P2-1）：「绑定」列 = 同 ns 直绑 RB + CRB 聚合（口径与详情权限摘要卡同源）。
+// 数据 = 页级 RB/CRB LIST 各一次，经 SaBindingsContext 注入（NsStatsCell 同款通道）；
+// 其余列与全站列组同构（name 可筛 + ns select + age 收尾）。
+const serviceAccountCols: Col<K8sObject>[] = [
+  { key: 'name', label: 'res:colName', value: o => o.metadata.name, filter: 'text', render: o => <span className="min-w-0 truncate font-medium" title={o.metadata.name}>{o.metadata.name}</span> },
+  { key: 'ns', label: 'res:colNs', width: '100px', value: o => o.metadata.namespace, filter: 'select', render: o => cell(o.metadata.namespace, 'text-muted-foreground') },
+  {
+    key: 'bindings', label: 'rbac:colBindings', width: '84px',
+    render: o => <SaBindingsCell ns={o.metadata.namespace ?? ''} name={o.metadata.name} />,
+  },
+  { key: 'age', label: 'res:colAge', width: '60px', align: 'right', value: o => o.metadata.creationTimestamp, render: o => cell(age(o.metadata.creationTimestamp), 'text-xs text-muted-foreground') },
+]
 const pdbCols: Col<PodDisruptionBudget>[] = [
   { key: 'name', label: 'res:colName', value: o => o.metadata.name, filter: 'text', render: o => <span className="min-w-0 truncate font-medium" title={o.metadata.name}>{o.metadata.name}</span> },
   { key: 'ns', label: 'res:colNs', width: '100px', value: o => o.metadata.namespace, filter: 'select', render: o => cell(o.metadata.namespace, 'text-muted-foreground') },
@@ -596,7 +609,7 @@ const RESOURCES: (
   { kind: 'Namespace', label: 'Namespaces', group: '', version: 'v1', resource: 'namespaces', scope: 'cluster', section: 'config', columns: namespaceCols },
   { kind: 'ConfigMap', label: 'ConfigMaps', group: '', version: 'v1', resource: 'configmaps', scope: 'namespaced', section: 'config', columns: configMapCols },
   { kind: 'Secret', label: 'Secrets', group: '', version: 'v1', resource: 'secrets', scope: 'namespaced', section: 'config', columns: secretCols },
-  { kind: 'ServiceAccount', label: 'ServiceAccounts', group: '', version: 'v1', resource: 'serviceaccounts', scope: 'namespaced', section: 'config' },
+  { kind: 'ServiceAccount', label: 'ServiceAccounts', group: '', version: 'v1', resource: 'serviceaccounts', scope: 'namespaced', section: 'config', columns: serviceAccountCols },
   { kind: 'Role', label: 'Roles', group: 'rbac.authorization.k8s.io', version: 'v1', resource: 'roles', scope: 'namespaced', section: 'config', columns: roleCols },
   { kind: 'RoleBinding', label: 'RoleBindings', group: 'rbac.authorization.k8s.io', version: 'v1', resource: 'rolebindings', scope: 'namespaced', section: 'config', columns: roleBindingCols },
   { kind: 'ClusterRole', label: 'ClusterRoles', group: 'rbac.authorization.k8s.io', version: 'v1', resource: 'clusterroles', scope: 'cluster', section: 'config', columns: clusterRoleCols },
