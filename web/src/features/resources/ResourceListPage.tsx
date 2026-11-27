@@ -1,6 +1,6 @@
 // 通用资源列表页：/c/:cluster/r/:kind(/:ns)
 // 任意注册表 kind：watch 实时 + 名称过滤 + 行点击进详情。
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Lock, PackageOpen, Plus, RotateCcw, Search, SearchX, Trash2, X } from 'lucide-react'
 import { toast } from 'sonner'
@@ -49,7 +49,30 @@ export function ResourceListPage() {
   //（map 写入在 effect 里、晚于 render，不能只依赖 map）；发现未落定给占位。
   const { defs, isFetched } = useCrds(cluster)
   const def = kind ? RESOURCE_MAP[kind] ?? defs.find(d => d.kind === kind) : undefined
-  const [filter, setFilter] = useState('')
+  // 搜索 ?q=（形态=逐字符写 URL 一律 replace，不污染前进后退历史；刷新/分享首屏按 URL 回填）。
+  // 输入框值走本地 state：URL 派生值做受控值时，快速键入的 replace 导航回环会抢跑丢字符
+  // （实拍 q=cash 吞 r）。lastQ 记录“我方最后一次写入”：URL 变化不是我方造成的（前进后退/
+  // 重定向）才回填进输入框。300ms 防抖再写 URL——连打只落最终值，导航不插队。
+  const [sp, setSp] = useSearchParams()
+  const [filter, setFilterState] = useState(() => sp.get('q') ?? '')
+  const lastQ = useRef(sp.get('q') ?? '')
+  useEffect(() => {
+    const q = sp.get('q') ?? ''
+    if (q === lastQ.current) return
+    lastQ.current = q
+    setFilterState(q)
+  }, [sp])
+  useEffect(() => {
+    const q = sp.get('q') ?? ''
+    if (filter === q) return
+    const id = setTimeout(() => setSp(s => { if (filter) s.set('q', filter); else s.delete('q'); return s }, { replace: true }), 300)
+    return () => clearTimeout(id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filter])
+  const setFilter = (v: string) => {
+    lastQ.current = v
+    setFilterState(v)
+  }
 
   if (!def) {
     return isFetched ? (
@@ -97,6 +120,29 @@ function ListBody({
     next.delete('lost')
     setSearchParams(next, { replace: true })
   }
+  // 分页单一来源=URL ?p=（1 基，第 1 页不带参）：刷新/分享直达该页；写入一律 replace。
+  // 越界（?p=999 只有 3 页）由 ResourceDataTable 钳位到末页后回传修正值，同一个 replace 修 URL
+  const pParam = Number.parseInt(searchParams.get('p') ?? '', 10)
+  const urlPage = Number.isFinite(pParam) && pParam > 1 ? pParam : 1
+  const setPage = (page: number) => {
+    const want = page > 1 ? String(page) : null
+    if ((searchParams.get('p') ?? null) === want) return
+    setSearchParams(s => { if (want === null) s.delete('p'); else s.set('p', want); return s }, { replace: true })
+  }
+  // 非法页码（?p=abc / p=0 / p=-2）：渲染走第 1 页，URL 同帧 replace 洗掉脏参
+  useEffect(() => {
+    if (searchParams.has('p') && urlPage === 1) setPage(1)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams])
+  // 搜索词变化（挂载后的交互输入）回第 1 页：新命中集沿用旧页码多半越界/错位；
+  // 首挂载不动——深链 ?q=…&p=3 必须落在第 3 页
+  const filterRef = useRef(filter)
+  useEffect(() => {
+    if (filterRef.current === filter) return
+    filterRef.current = filter
+    setPage(1)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filter])
   // RBAC：无 list 权限 → 无权限空态，并停掉 watch 重试循环（SSR 与 403 双重判定）
   const checks = useMemo<PermissionCheck[]>(
     () => [
@@ -447,6 +493,8 @@ function ListBody({
               }
               onFilteredCount={setFilteredCount}
               filteredRowsRef={filteredRowsRef}
+              pageIndex={urlPage}
+              onPageIndexChange={setPage}
               // 选中集是批量删除与批量重启共同的输入：只卡 canDelete 会让
               // update-only 用户的批量重启永久不可达
               onSelectionChange={canDelete || canBulkRestart ? setSelected : undefined}

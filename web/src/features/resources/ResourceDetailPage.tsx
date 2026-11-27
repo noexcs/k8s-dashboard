@@ -3,8 +3,8 @@
 // 取代原 YamlPage（9 种内置类型白名单）；全部注册表 kind 可用。
 import type { ReactNode } from 'react'
 import { AlertTriangle, Check, Copy, Loader2, MessageSquareText, MoreHorizontal, PencilLine, RotateCcw, Trash2 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Navigate, NavLink, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Navigate, NavLink, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { parse } from 'yaml'
 import { toast } from 'sonner'
@@ -166,7 +166,21 @@ function DetailBody({
     reset,
   } = useYamlEdit({ cluster, path })
 
-  const [tab, setTab] = useState<DetailTab>(initialTab)
+  // tab ↔ URL 双向（形态对齐 PodDetailPage：?tab= 派生 + replace 写回，全库统一 replace）：
+  // 刷新/分享直达同款 tab。URL 无 tab 参 = initialTab（/yaml/ 别名进来直落 YAML）。
+  // revisions/events 是按 kind/作用域条件渲染的 tab，深链指到不存在的 tab 回落默认值。
+  const [sp, setSp] = useSearchParams()
+  const canEvents = def.scope === 'namespaced' && ns !== 'cluster'
+  const canRevisions = canEvents && !!REVISION_KINDS[def.kind]
+  const tab: DetailTab = (() => {
+    const want = sp.get('tab')
+    if (want === 'overview' || want === 'related' || want === 'yaml') return want
+    if (want === 'events' && canEvents) return want
+    if (want === 'revisions' && canRevisions) return want
+    return initialTab
+  })()
+  const setTab = (v: DetailTab) =>
+    setSp(s => { s.set('tab', v); return s }, { replace: true })
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [cloneOpen, setCloneOpen] = useState(false)
   // 头栏唯一「更多」：聚合日志/暂停/改镜像/暴露/克隆统一收纳（F10，11 按钮等权墙）
@@ -179,17 +193,14 @@ function DetailBody({
   const [deleting, setDeleting] = useState(false)
   const [deleted, setDeleted] = useState(false)
 
-  // 首次挂载保持 initialTab（/yaml/ 别名进来直接落 YAML tab）；仅换资源时重置
-  const firstRun = useRef(true)
-  useEffect(() => {
-    if (firstRun.current) {
-      firstRun.current = false
-      return
-    }
+  // 换资源（同组件实例内 path 变化）：YAML 状态复位。tab 无需重置——站内跳详情一律
+  // 不带 query，新 URL 无 ?tab= 时派生值即回默认 tab。渲染期对比 prev-path 而非
+  // 挂载 effect（StrictMode 双跑 effect 会把首挂载当换资源；useWatch 同款形态）。
+  const [prevPath, setPrevPath] = useState(path)
+  if (prevPath !== path) {
+    setPrevPath(path)
     reset()
-    setTab(initialTab)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path])
+  }
 
   const doDelete = useCallback(async () => {
     setDeleting(true)
@@ -470,12 +481,12 @@ function DetailBody({
           <TabsTrigger value="related" className="flex-none">
             {t('res:tabRelated')}
           </TabsTrigger>
-          {def.scope === 'namespaced' && ns !== 'cluster' && REVISION_KINDS[def.kind] && (
+          {canRevisions && (
             <TabsTrigger value="revisions" className="flex-none">
               {t('res:tabRevisions')}
             </TabsTrigger>
           )}
-          {def.scope === 'namespaced' && ns !== 'cluster' && (
+          {canEvents && (
             <TabsTrigger value="events" className="flex-none">
               {t('res:tabEvents')}
             </TabsTrigger>

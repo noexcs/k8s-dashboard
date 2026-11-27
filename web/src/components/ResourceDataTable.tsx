@@ -408,6 +408,8 @@ export function ResourceDataTable<T extends K8sObject>({
   onSelectionChange,
   askRow,
   nameHref,
+  pageIndex,
+  onPageIndexChange,
 }: {
   columns: Col<T>[]
   rows: T[]
@@ -425,19 +427,35 @@ export function ResourceDataTable<T extends K8sObject>({
   askRow?: (o: T) => void
   /** 名称格详情链接：传入则名称渲染为真 <a href>（键盘/中键/Cmd-点可用） */
   nameHref?: (o: T) => string
+  /** 页码同步（?p=，1 基）：传入则页码唯一来源=URL（通用列表页接线），本组件只消费；
+   *  不传 = 内部状态（总览/事件/Pods 列表维持原样） */
+  pageIndex?: number
+  /** 页码变化回传（1 基；含越界钳位后的修正值，页面据此 replace 写 ?p=） */
+  onPageIndexChange?: (pageIndex: number) => void
 }) {
   const [sorting, setSorting] = React.useState<SortingState>([])
   const [columnFilters, setColumnFilters] = React.useState<ColumnFiltersState>([])
   const [columnVisibility, setColumnVisibility] = React.useState<ColumnVisibilityState>({})
   const [rowSelection, setRowSelection] = React.useState<RowSelectionState>({})
-  // 每页行数跨会话持久化（参考 CLI）：全局一个值，切 kind/集群都沿用
-  const [pagination, setPagination] = React.useState<PaginationState>(() => ({
+  // 每页行数跨会话持久化（参考 CLI）：全局一个值，切 kind/集群都沿用。
+  // 外部页码模式下 pageIndex 字段仅做占位，真实页码来自 pageIndex prop。
+  const [innerPagination, setInnerPagination] = React.useState<PaginationState>(() => ({
     pageIndex: 0,
     pageSize: Number(localStorage.getItem('k8s.pageSize')) || 10,
   }))
   React.useEffect(() => {
-    if (pagination.pageSize) localStorage.setItem('k8s.pageSize', String(pagination.pageSize))
-  }, [pagination.pageSize])
+    if (innerPagination.pageSize) localStorage.setItem('k8s.pageSize', String(innerPagination.pageSize))
+  }, [innerPagination.pageSize])
+  const controlledPage = pageIndex !== undefined
+  // ⚠ identity 必须按值稳定：useTable 对外部 state 做浅比较，pagination 每渲染换新对象
+  // 会被当成状态变化 → store 通知 → 再渲染 = 无限循环（React #185）。memo 后仅
+  // URL 页码或 pageSize 真变化时才换引用。
+  const pagination = React.useMemo<PaginationState>(
+    () => (controlledPage
+      ? { ...innerPagination, pageIndex: Math.max(0, Math.trunc(pageIndex!) - 1) }
+      : innerPagination),
+    [controlledPage, pageIndex, innerPagination],
+  )
 
   // 注册表 Col（对齐/宽度）+ 文档同款行选择首列
   const regCol = React.useMemo(() => new Map(columns.map(c => [c.key, c])), [columns])
@@ -521,20 +539,44 @@ export function ResourceDataTable<T extends K8sObject>({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [columns, rowsSig, hasAsk, hasSelect])
 
+  // 页码来源二选一：URL 模式（pageIndex prop）下点击/钳位走 onPageIndexChange 写回 URL，
+  // innerPagination 只兜 pageSize（含 setPageSize 的“保持首行可见”换算）；内部模式原样。
+  const onPageIndexChangeRef = React.useRef(onPageIndexChange)
+  onPageIndexChangeRef.current = onPageIndexChange
+  const paginationRef = React.useRef(pagination)
+  paginationRef.current = pagination
+  const applyPagination = (updater: PaginationState | ((old: PaginationState) => PaginationState)) => {
+    const next = typeof updater === 'function' ? updater(paginationRef.current) : updater
+    // 同值写入不换 identity（同上：浅比较会把新引用当状态变化引发渲染回环）
+    setInnerPagination(p => (p.pageIndex === next.pageIndex && p.pageSize === next.pageSize ? p : next))
+    if (controlledPage) onPageIndexChangeRef.current?.(next.pageIndex + 1)
+  }
+
   const table = useTable({
     features,
     data: rows,
     columns: defs,
     getRowId: row => rowKey(row),
+    // 数据引用每次渲染都是新的（父层 filter 产物），v9 默认的 data 变化自动回页 1 会把
+    // ?p= 深链在 watch 帧到达的瞬间打掉、翻页也被打回——页码归 URL/钳位逻辑管，关掉自动重置
+    autoResetPageIndex: false,
     state: { sorting, columnFilters, columnVisibility, rowSelection, pagination },
     onSortingChange: setSorting,
     onColumnFiltersChange: setColumnFilters,
     onColumnVisibilityChange: setColumnVisibility,
     onRowSelectionChange: setRowSelection,
-    onPaginationChange: setPagination,
+    onPaginationChange: applyPagination,
   })
 
   const filteredCount = table.getFilteredRowModel().rows.length
+  // 页码越界（URL ?p=999、watch 缩容、列筛选收窄）钳位到末页：layout effect 在绘制前
+  // 同步修正并回传 URL 修正值——空页一帧都不会画出来，不白屏不假空
+  const maxPageIndex = Math.max(0, Math.ceil(filteredCount / (pagination.pageSize || 10)) - 1)
+  React.useLayoutEffect(() => {
+    if (pagination.pageIndex <= maxPageIndex) return
+    setInnerPagination(p => (p.pageIndex > maxPageIndex ? { ...p, pageIndex: maxPageIndex } : p))
+    onPageIndexChangeRef.current?.(maxPageIndex + 1)
+  })
   // 导出等消费方要「列筛选后的行对象」：每次提交后写 ref（不用 state 回传——rows prop 每
   // 渲染都是新数组，setState 会触发渲染死循环）；卸载时清 null，防止表格消失后留旧快照
   React.useEffect(() => {
@@ -566,14 +608,8 @@ export function ResourceDataTable<T extends K8sObject>({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedSig, rows])
 
-  // 数据/筛选收缩后当前页可能真越界 → 回第一页。
-  // 判据必须是 pageIndex > 最大页码：旧写法 !getCanNextPage() 把「合法停在末页」
-  // 也算越界，watch 一帧就弹回第 1 页，live 集群上末页根本没法阅读
-  React.useEffect(() => {
-    const maxPage = Math.max(0, table.getPageCount() - 1)
-    if (table.state.pagination.pageIndex > maxPage) table.setPageIndex(0)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, columnFilters])
+  // 越界处理统一走上方 layout effect 的「钳位到末页」（绘制前修正，URL ?p= 同步修）；
+  // 旧「越界回第一页」effect 已删——两套并存会互相打回（一个送末页一个送首页）
 
   const widthOf = (id: string) => (id === "select" ? "40px" : regCol.get(id)?.width)
   const visibleCount =

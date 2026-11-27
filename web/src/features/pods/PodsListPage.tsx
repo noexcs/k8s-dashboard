@@ -48,11 +48,32 @@ export function PodsListPage() {
   const navigate = useNavigate()
   const allNs = ns === undefined
   const path = allNs ? '/api/v1/pods' : podsPath(ns!)
-  const [filter, setFilter] = useState('')
+  // 搜索 ?q=：与通用列表页同款——输入框值走本地 state（URL 派生值做受控值时快速键入会
+  // 被 replace 导航回环抢跑丢字符），300ms 防抖 replace 写回 URL；lastQ 守卫下前进后退
+  // 等外部 URL 变化照常回填。刷新/分享首屏按 URL 过滤。
+  const [searchParams, setSearchParams] = useSearchParams()
+  const [filter, setFilterState] = useState(() => searchParams.get('q') ?? '')
+  const lastQ = useRef(searchParams.get('q') ?? '')
+  useEffect(() => {
+    const q = searchParams.get('q') ?? ''
+    if (q === lastQ.current) return
+    lastQ.current = q
+    setFilterState(q)
+  }, [searchParams])
+  useEffect(() => {
+    const q = searchParams.get('q') ?? ''
+    if (filter === q) return
+    const id = setTimeout(() => setSearchParams(s => { if (filter) s.set('q', filter); else s.delete('q'); return s }, { replace: true }), 300)
+    return () => clearTimeout(id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filter])
+  const setFilter = (v: string) => {
+    lastQ.current = v
+    setFilterState(v)
+  }
   const [nsFilter, setNsFilter] = useState<string | null>(null)
   // 失效深链落地提示（App.tsx 通配符重定向时拼 ?lost=1）：本页就是通配符的落地页，
   // 不接这个参数用户只会看到地址被悄悄换掉。关闭即去参
-  const [searchParams, setSearchParams] = useSearchParams()
   const lost = searchParams.get('lost') === '1'
   const dismissLost = () => {
     const next = new URLSearchParams(searchParams)
