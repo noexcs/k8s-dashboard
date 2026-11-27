@@ -484,6 +484,13 @@ function FlatOrService({ obj, kind, t }: { obj: Rec; kind: string; t: (k: string
     if (rows.length === 0 && rest.length === 0) return null
     return <FlatCard rows={rows} rest={rest} title={t('res:secIngressSpec')} />
   }
+  if (kind === 'ResourceQuota') {
+    // hard 全表已由概览「配额用量」卡结构化（hard/used 逐行+水位），spec.hard 截断 JSON 串退役；
+    // 其余 spec 键（scopeSelector 这类）仍走通用兜底卡，无剩余键时不渲空卡
+    const rest = entries.filter(([k]) => k !== 'hard')
+    if (rest.length === 0) return null
+    return <FlatCard rows={[]} rest={rest} title={t('res:secSpecFields')} />
+  }
   return <FlatCard rows={[]} rest={entries} title={t('res:secSpecFields')} />
 }
 

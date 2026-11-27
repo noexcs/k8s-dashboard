@@ -36,4 +36,15 @@ export const STRINGS_NSQ: Record<string, Entry> = {
     zh: '查看 {ns} 的资源配额',
     en: 'View resource quota of {ns}',
   },
+
+  // Quota 列表结构化列（registry quotaCols）+ 详情用量卡（ResourceDetailPage QuotaUsageCard）
+  'nsq:colNotManaged': {
+    zh: '该配额未限制此资源',
+    en: 'Not managed by this quota',
+  },
+  'nsq:quotaUsageTitle': { zh: '配额用量', en: 'Quota usage' },
+  'nsq:quotaColMetric': { zh: '指标', en: 'Metric' },
+  'nsq:quotaColUsed': { zh: '已用', en: 'Used' },
+  'nsq:quotaColHard': { zh: '上限', en: 'Limit' },
+  'nsq:quotaColBar': { zh: '水位', en: 'Usage' },
 }

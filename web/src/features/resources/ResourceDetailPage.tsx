@@ -40,7 +40,8 @@ import { IngressEditor } from './IngressEditor'
 import { KeyValueEditor } from './KeyValueEditor'
 import { HpaEditor } from './HpaEditor'
 import { CreateResourceDialog, stripForClone, useDefMap } from './CreateResourceDialog'
-import { fmtTime } from '@/lib/format'
+import { fmtTime, parseQty } from '@/lib/format'
+import { buildBars } from '@/components/NsQuotaChip'
 import { useFlash } from '@/lib/useFlash'
 import { conditionBad, toneChip, toneDot, toneText, type Tone } from '@/lib/tone'
 import { DetailSkeleton } from './DetailSkeleton'
@@ -896,6 +897,11 @@ function Overview({
         {def.kind === 'Ingress' && ns !== 'cluster' && (
           <IngressTrafficCard cluster={cluster} ns={ns} obj={obj as unknown as Record<string, unknown>} />
         )}
+        {/* ResourceQuota 用量结构化（P1-7）：hard/used 逐指标「已用/上限+水位」行直读，
+            概览不再把配额核心事实压成规格字段卡的截断 JSON 串（FlatOrService 同步摘除 hard） */}
+        {def.kind === 'ResourceQuota' && (
+          <QuotaUsageCard obj={obj as unknown as Record<string, unknown>} />
+        )}
         {/* CronJob 执行卡（P0）：人话状态摘要（上次调度/最近成功/运行中）+ 最近执行列表，
             补上「列表有、详情没有」的执行史倒挂；置于 Pod 规格前——cron 用户先关心跑没跑成 */}
         {def.kind === 'CronJob' && ns !== 'cluster' && (
@@ -1087,6 +1093,9 @@ function statusScalars(obj: YamlDoc): [string, string][] {
     } else if (typeof v === 'object') {
       // 空对象/空数组=还没发生（loadBalancer {}、uncountedTerminatedPods {}）：占行只会成残渣
       const o = JSON.stringify(v)
+      // ResourceQuota 的 hard/used 是配额卡片的结构化事实（「配额用量」逐行+水位），
+      // 状态卡不再复读成截断 JSON 串（截断的账面=读不了的账面，P1-7）
+      if (obj.kind === 'ResourceQuota' && (k === 'hard' || k === 'used')) continue
       if (o !== '{}' && o !== '[]') out.push([k, o])
     }
   }
@@ -1606,6 +1615,76 @@ function IngressHonestyAlerts({ cluster, ns, obj }: { cluster: string; ns: strin
     <div className="space-y-1.5">
       {alerts.map(a => <CautionBanner key={a}>{a}</CautionBanner>)}
     </div>
+  )
+}
+
+/** ResourceQuota 用量结构化卡（P1-7）：hard/used 逐指标「已用/上限+水位条」行直读，
+ *  替代概览的截断 JSON 串。CPU/内存/Pod 数走 buildBars——顶栏 chip / NS 列表配额列同源，
+ *  三处数字与染色恒等；其余配额项（services、count/jobs…）原样直列，水位可解析才画条
+ *  （解析不出给 '-'，不造水位）。hard 取 status.hard 优先（API 展开后的生效值），
+ *  spec.hard 兜底（刚创建 status 未回填）。 */
+function QuotaUsageCard({ obj }: { obj: Record<string, unknown> }) {
+  const t = useT()
+  const specHard = (obj.spec as { hard?: Record<string, string> } | undefined)?.hard
+  const status = (obj.status ?? {}) as { hard?: Record<string, string>; used?: Record<string, string> }
+  const hard = status.hard ?? specHard
+  const used = status.used ?? {}
+  if (!hard || Object.keys(hard).length === 0) return null
+  const rows: { key: string; label: string; used: string; hardText: string; pct: number | null; shown: number | null }[] = []
+  const seen = new Set<string>()
+  for (const b of buildBars(used, hard)) {
+    seen.add(b.quotaKey)
+    rows.push({ key: b.quotaKey, label: t(b.i18nKey), used: b.usedText, hardText: b.hardText, pct: b.pct, shown: b.shown })
+  }
+  for (const k of [...new Set([...Object.keys(hard), ...Object.keys(used)])].sort()) {
+    if (seen.has(k)) continue
+    seen.add(k)
+    const h = parseQty(hard[k])
+    const u = parseQty(used[k])
+    const pct = h != null && h > 0 && u != null ? Math.round((u / h) * 100) : null
+    rows.push({ key: k, label: k, used: used[k] ?? '–', hardText: hard[k] ?? '–', pct, shown: pct == null ? null : Math.min(100, Math.max(0, pct)) })
+  }
+  return (
+    <Card>
+      <CardContent className="pt-3">
+        <SectionTitle>{t('nsq:quotaUsageTitle')}</SectionTitle>
+        <table className="mt-1 w-full text-[13px]">
+          <thead>
+            <tr className="text-left text-xs text-muted-foreground">
+              <th className="py-1 pr-3 font-medium">{t('nsq:quotaColMetric')}</th>
+              <th className="py-1 pr-3 text-right font-medium">{t('nsq:quotaColUsed')}</th>
+              <th className="py-1 pr-3 text-right font-medium">{t('nsq:quotaColHard')}</th>
+              <th className="w-44 py-1 font-medium">{t('nsq:quotaColBar')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(r => (
+              <tr key={r.key} className="border-t">
+                <td className="py-1.5 pr-3 font-mono text-xs" title={r.key}>{r.label}</td>
+                <td className="py-1.5 pr-3 text-right font-mono text-xs tabular-nums">{r.used}</td>
+                <td className="py-1.5 pr-3 text-right font-mono text-xs tabular-nums text-muted-foreground">{r.hardText}</td>
+                <td className="py-1.5">
+                  {r.shown == null ? (
+                    // used 侧无值（status 未回填/该维度不计用）：不造 0 水位
+                    <span className="text-xs text-muted-foreground">–</span>
+                  ) : (
+                    <span className="flex items-center gap-2">
+                      <span className="h-1 max-w-28 flex-1 overflow-hidden rounded-full bg-muted">
+                        <span
+                          className={cn('block h-full rounded-full', (r.pct ?? 0) > 95 ? 'bg-destructive' : (r.pct ?? 0) > 80 ? 'bg-caution' : 'bg-primary')}
+                          style={{ width: `${r.shown}%` }}
+                        />
+                      </span>
+                      <span className="w-10 shrink-0 text-right font-mono text-xs tabular-nums text-muted-foreground">{r.pct}%</span>
+                    </span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </CardContent>
+    </Card>
   )
 }
 

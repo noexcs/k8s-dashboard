@@ -102,7 +102,8 @@ import { Badge } from '@/components/ui/badge'
 import { NodeUsageCell } from '@/components/UsageCell'
 import { IngressClassCell } from '@/components/IngressClassCell'
 import { NsPodCountCell, NsQuotaCell } from '@/components/NsStatsCell'
-import { t } from '@/i18n'
+import { buildBars, type Bar } from '@/components/NsQuotaChip'
+import { t, tf } from '@/i18n'
 
 type ResourceScope = 'namespaced' | 'cluster'
 export type NavSection = 'workloads' | 'network' | 'storage' | 'nodes' | 'config' | 'other'
@@ -415,6 +416,45 @@ const runtimeClassCols: Col<RuntimeClass>[] = [
   { key: 'age', label: 'res:colAge', width: '60px', align: 'right', value: o => o.metadata.creationTimestamp, render: o => cell(age(o.metadata.creationTimestamp), 'text-xs text-muted-foreground') },
 ]
 
+// Quota 列表结构化列（P1-7）：配额的核心事实 hard/used 上屏，行内直读「限额卡着没卡着」。
+// 水位口径全站单一事实来源=buildBars（顶栏 chip / NS 列表配额列同源同染色）；
+// 数据在对象自身（status.used/hard），零新增请求。排序值取水位百分比（无该维度=不可排）。
+/** 行数据就是 ResourceQuota，types.ts 无该窄类型、K8sObject 基类型不带 status：命名视图类型单次读取 */
+type QuotaDoc = { status?: { used?: Record<string, string>; hard?: Record<string, string> } }
+const quotaBar = (o: K8sObject, metric: 'nsq:metricCpu' | 'nsq:metricMemory') => {
+  const doc = o as QuotaDoc
+  const st = doc.status
+  if (!st?.hard) return undefined
+  return buildBars(st.used ?? {}, st.hard).find(b => b.i18nKey === metric)
+}
+function QuotaBarCell({ b }: { b?: Bar }) {
+  // 该配额没管这个维度 = '-' + title 说明（不是失败也不是 0，语义要分得开）
+  if (!b) return <span className="text-xs text-muted-foreground" title={t('nsq:colNotManaged')}>-</span>
+  return (
+    <span
+      className="flex items-center gap-1.5"
+      title={tf('nsq:metricTitle', { label: t(b.i18nKey), key: b.quotaKey, used: b.usedText, hard: b.hardText, pct: b.pct })}
+    >
+      <span className="h-1 w-6 shrink-0 overflow-hidden rounded-full bg-muted">
+        <span
+          className={cn('block h-full rounded-full', b.pct > 95 ? 'bg-destructive' : b.pct > 80 ? 'bg-caution' : 'bg-primary')}
+          style={{ width: `${b.shown}%` }}
+        />
+      </span>
+      <span className="font-mono text-xs tabular-nums text-muted-foreground">
+        {b.usedText}/{b.hardText}
+      </span>
+    </span>
+  )
+}
+const quotaCols: Col<K8sObject>[] = [
+  { key: 'name', label: 'res:colName', value: o => o.metadata.name, filter: 'text', render: o => <span className="min-w-0 truncate font-medium" title={o.metadata.name}>{o.metadata.name}</span> },
+  { key: 'ns', label: 'res:colNs', width: '100px', value: o => o.metadata.namespace, filter: 'select', render: o => cell(o.metadata.namespace, 'text-muted-foreground') },
+  { key: 'cpu', label: 'nsq:metricCpu', width: '116px', value: o => quotaBar(o, 'nsq:metricCpu')?.pct, render: o => <QuotaBarCell b={quotaBar(o, 'nsq:metricCpu')} /> },
+  { key: 'mem', label: 'nsq:metricMemory', width: '132px', value: o => quotaBar(o, 'nsq:metricMemory')?.pct, render: o => <QuotaBarCell b={quotaBar(o, 'nsq:metricMemory')} /> },
+  { key: 'age', label: 'res:colAge', width: '60px', align: 'right', value: o => o.metadata.creationTimestamp, render: o => cell(age(o.metadata.creationTimestamp), 'text-xs text-muted-foreground') },
+]
+
 // ---------- 注册表 ----------
 
 const RESOURCES: (
@@ -475,7 +515,7 @@ const RESOURCES: (
   { kind: 'Event', label: 'Events', group: '', version: 'v1', resource: 'events', scope: 'namespaced', section: 'other', dedicated: 'events' },
   { kind: 'HorizontalPodAutoscaler', label: 'HPAs', group: 'autoscaling', version: 'v2', resource: 'horizontalpodautoscalers', scope: 'namespaced', section: 'other', columns: hpaCols },
   { kind: 'LimitRange', label: 'LimitRanges', group: '', version: 'v1', resource: 'limitranges', scope: 'namespaced', section: 'other' },
-  { kind: 'ResourceQuota', label: 'Quotas', group: '', version: 'v1', resource: 'resourcequotas', scope: 'namespaced', section: 'other' },
+  { kind: 'ResourceQuota', label: 'Quotas', group: '', version: 'v1', resource: 'resourcequotas', scope: 'namespaced', section: 'other', columns: quotaCols },
   { kind: 'PodDisruptionBudget', label: 'PDBs', group: 'policy', version: 'v1', resource: 'poddisruptionbudgets', scope: 'namespaced', section: 'other', columns: pdbCols },
   { kind: 'Lease', label: 'Leases', group: 'coordination.k8s.io', version: 'v1', resource: 'leases', scope: 'namespaced', section: 'other' },
   { kind: 'PriorityClass', label: 'PriorityClasses', group: 'scheduling.k8s.io', version: 'v1', resource: 'priorityclasses', scope: 'cluster', section: 'other', columns: priorityClassCols },
