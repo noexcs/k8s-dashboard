@@ -23,6 +23,7 @@ import {
 import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { Skeleton } from '@/components/ui/skeleton'
 import { NamespaceFilter } from '@/components/NamespaceFilter'
 import { ExportButton } from '@/features/resources/ExportButton'
@@ -65,6 +66,9 @@ export function PodsListPage() {
   const setFilter = (v: string) => {
     lastQ.current = v
     setFilterState(v)
+    // 清空即时洗 URL（通用列表页同修）：清词是明确意图，不该吃 300ms 防抖——
+    // 窗口内刷新旧词复活（X 钮清了、?q= 还挂在地址栏）。delete 只动 q，其余参数保留
+    if (v === '') setSearchParams(s => { s.delete('q'); return s }, { replace: true })
   }
   // ?status=：状态列筛选纳入 URL（?q/?p 同款原语：URL 单一来源、replace 写入不污染历史、
   // lastX 守卫让前进后退照常回填、刷新/分享首屏即已过滤）。总览 KPI 卡 Failed 段 1 击直达
@@ -92,7 +96,10 @@ export function PodsListPage() {
     setSearchParams(s => { if (want) s.set('status', want); else s.delete('status'); return s }, { replace: true })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [colFilters])
-  const [nsFilter, setNsFilter] = useState<string | null>(null)
+  // ns 单一来源=路由参数（通用列表页同式）：选择器只 navigate 到带 ns 的 Pods 列表路由
+  //（watch 随之按该 ns 收敛），页面不再存第二份页内 ns；带 ns 时选择器即换 ns/回全部出口
+  const pickNs = (next: string | null) =>
+    navigate(next ? `/c/${cluster}/ns/${next}/pods` : `/c/${cluster}/pods`)
   // 失效深链落地提示（App.tsx 通配符重定向时拼 ?lost=1）：本页就是通配符的落地页，
   // 不接这个参数用户只会看到地址被悄悄换掉。关闭即去参
   const lost = searchParams.get('lost') === '1'
@@ -171,11 +178,8 @@ export function PodsListPage() {
   }, [items])
 
   const filtered = useMemo(() => {
-    return items.filter(p =>
-      (!nsFilter || p.metadata.namespace === nsFilter) &&
-      (!filter || p.metadata.name.toLowerCase().includes(filter.toLowerCase())),
-    )
-  }, [items, filter, nsFilter])
+    return items.filter(p => !filter || p.metadata.name.toLowerCase().includes(filter.toLowerCase()))
+  }, [items, filter])
 
   // 列定义（注册表 Col 形态，ResourceDataTable 消费）：全部命名空间多一列「命名空间」
   const cols = useMemo<Col<Pod>[]>(() => {
@@ -216,8 +220,9 @@ export function PodsListPage() {
     }
     cs.push(
       {
+        // 审计⑭：重启数是开放数值，select 漏斗退化成数字瀑布；改子串输入（名称列同形态）
         key: 'restarts', label: 'pods:colRestarts', width: '60px', align: 'right',
-        value: p => restartCount(p), filter: 'select',
+        value: p => restartCount(p), filter: 'text',
         render: p => {
           const n = restartCount(p)
           return <span className={cn('font-mono text-[13px]', n > 0 && 'text-caution')}>{n}</span>
@@ -309,8 +314,10 @@ export function PodsListPage() {
           <h1 className="text-lg font-medium">Pods</h1>
           {/* 元信息与通用列表页同构：一段式「范围 · 数 · 同步于」，同字号同 tabular */}
           <span className="whitespace-nowrap text-[13px] tabular-nums text-muted-foreground">
-            {allNs ? (nsFilter ? tf('pods:namespaceFilter', { ns: nsFilter }) : t('pods:allNamespaces')) : ns} ·{' '}
-            {filteredCount ?? filtered.length}
+            {allNs ? t('pods:allNamespaces') : tf('pods:namespaceFilter', { ns: ns! })} ·{' '}
+            {/* 表格被空态替换后不再回传计数，旧值停在最后一帧 → 搜空时按 0 显示，
+                否则「12」配「无匹配结果」自相矛盾（通用列表页同款守卫） */}
+            {filtered.length === 0 ? 0 : filteredCount ?? filtered.length}
             {' · '}
             {lastSync != null && tf('pods:syncedAt', { time: new Date(lastSync).toLocaleTimeString('zh-CN', { hour12: false }) })}
           </span>
@@ -322,14 +329,16 @@ export function PodsListPage() {
           )}
         </div>
         <div className="ml-auto flex w-full items-center gap-2 @sm/main:w-auto">
-          <ExportButton items={() => filtered} def={RESOURCE_MAP.Pod} cluster={cluster!} ns={nsFilter ?? ns ?? undefined} selected={[]} />
-          {allNs && <NamespaceFilter cluster={cluster!} value={nsFilter} onChange={setNsFilter} />}
+          <ExportButton items={() => filtered} def={RESOURCE_MAP.Pod} cluster={cluster!} ns={ns} selected={[]} />
+          {/* 带 ns 时同样显示：它是在 ns 之间/回全部命名空间切换的出口（通用列表页同式） */}
+          <NamespaceFilter cluster={cluster!} value={ns ?? null} onChange={pickNs} />
           <div className="relative min-w-0 flex-1 @sm/main:w-56 @sm/main:flex-none">
             <Search className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={filter}
               onChange={e => setFilter(e.target.value)}
               placeholder={t('pods:filterNamePlaceholder')}
+              title={t('res:filterNameTip')}
               className={cn('w-full pl-8', filter && 'pr-7')}
             />
             {filter && (
@@ -355,6 +364,18 @@ export function PodsListPage() {
             <Skeleton className="h-5 w-5/6" />
             <Skeleton className="h-5 w-2/3" />
           </div>
+        ) : filter && filtered.length === 0 ? (
+          // 审计⑤：搜索零命中 ≠「暂无数据」——行明明在库里，只是不含这个词；
+          // 上 SearchX 无匹配空态（通用列表页同款文案），不落表格的「暂无数据」谎报
+          <Empty className="h-full gap-3 rounded-lg border bg-card p-6">
+            <EmptyHeader className="gap-2">
+              <EmptyMedia variant="icon" className="text-muted-foreground">
+                <SearchX className="size-4" />
+              </EmptyMedia>
+              <EmptyTitle className="text-[13px]">{t('res:noMatchTitle')}</EmptyTitle>
+              <EmptyDescription className="text-[13px]">{tf('res:noMatchDesc', { filter })}</EmptyDescription>
+            </EmptyHeader>
+          </Empty>
         ) : (
           <ResourceDataTable
             columns={cols}

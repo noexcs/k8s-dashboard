@@ -79,6 +79,9 @@ export function ResourceListPage() {
   const setFilter = (v: string) => {
     lastQ.current = v
     setFilterState(v)
+    // 清空即时洗 URL：清词是明确意图，不该吃 300ms 防抖——窗口内刷新旧词复活
+    // （X 钮清了、?q= 还挂在地址栏）。delete 只动 q，其余 query 参数原样保留
+    if (v === '') setSp(s => { s.delete('q'); return s }, { replace: true })
   }
 
   if (!def) {
@@ -307,7 +310,9 @@ function ListBody({
       def.kind !== 'ConfigMap' && def.kind !== 'Secret' &&
       def.kind !== 'PersistentVolumeClaim' && def.kind !== 'PersistentVolume' &&
       def.kind !== 'StorageClass' && def.kind !== 'ServiceAccount' &&
-      def.kind !== 'Namespace'
+      def.kind !== 'Namespace' &&
+      def.kind !== 'StatefulSet' && def.kind !== 'DaemonSet' &&
+      def.kind !== 'CronJob' && def.kind !== 'Service' && def.kind !== 'Ingress'
     ) return null
     const detailOp = (o: K8sObject): RowOp => ({
       key: 'detail',
@@ -340,7 +345,13 @@ function ListBody({
         setCreateOpen(true)
       },
     })
-    if (def.kind === 'Deployment') return o => [detailOp(o), deleteOp(o)]
+    // STS/DS/CronJob/Service/Ingress（审计⑩ RowOps 补齐）：与 Deployment/PV/SC 同式
+    // 「详情 + 删除」；确认框沿用页级 res:deleteTitle/deleteDesc 的 {kind} 插值既有文案
+    if (
+      def.kind === 'Deployment' || def.kind === 'StatefulSet' || def.kind === 'DaemonSet' ||
+      def.kind === 'CronJob' || def.kind === 'Service' || def.kind === 'Ingress'
+    )
+      return o => [detailOp(o), deleteOp(o)]
     // NS 行操作（T2/P1-6）：详情 + 删除（danger，接页级 NS 特化确认框）。克隆对命名空间
     // 无运维语义（同名 YAML 再 Apply 必 409），与详情页「更多」菜单的摘除同步不给
     if (def.kind === 'Namespace') return o => [detailOp(o), deleteOp(o)]
@@ -645,8 +656,10 @@ function ListBody({
             <Skeleton className="h-5 w-5/6" />
             <Skeleton className="h-5 w-2/3" />
           </div>
-        ) : error != null && visible.length === 0 ? (
-          // 首帧起就失败且退避重试仍无数据：把真实错误亮出来，而非「暂无资源」假空态
+        ) : error != null && items.length === 0 ? (
+          // 首帧起就失败且退避重试仍无数据：把真实错误亮出来，而非「暂无资源」假空态。
+          // 判据看 items 而非 visible（审计⑥）：数据已在手、watch 事后报错时搜空是
+          // 「无匹配」不是「加载失败」——错态不得顶掉过滤态
           <Alert variant="destructive" className="my-4">
             <AlertTitle>{t('res:listError')}</AlertTitle>
             <AlertDescription>{tf('res:loadFailed', { msg: error })}</AlertDescription>
