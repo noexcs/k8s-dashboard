@@ -253,7 +253,24 @@ export function PodDetailPage() {
               <dl className="grid grid-cols-1 gap-x-8 gap-y-0 text-[13px] leading-5 sm:grid-cols-2">
                 <Item k="Phase" v={<FlashVal v={podObj.status.phase}>{podObj.status.phase}</FlashVal>} />
                 <Item k="Pod IP" v={podObj.status.podIP ?? '-'} mono copy />
-                <Item k="ServiceAccount" v={podObj.spec.serviceAccountName ?? '-'} />
+                {/* SA 名可跳（RBAC 报告 Top3#3）：「这个 Pod 能不能干 X」的动线起点，
+                    纯文本时代要侧栏→过滤→点击 3 击才到 SA 详情 */}
+                <Item
+                  k="ServiceAccount"
+                  v={
+                    podObj.spec.serviceAccountName ? (
+                      <Link
+                        to={detailRoute(RESOURCE_MAP.ServiceAccount!, cluster!, podObj.metadata.namespace ?? '', podObj.spec.serviceAccountName)}
+                        className="truncate font-mono text-xs hover:underline"
+                        title={`ServiceAccount/${podObj.spec.serviceAccountName}`}
+                      >
+                        {podObj.spec.serviceAccountName}
+                      </Link>
+                    ) : (
+                      '-'
+                    )
+                  }
+                />
                 <Item k="QoS" v={podObj.status.qosClass ?? '-'} />
                 <Item k={t('pods:createdAt')} v={fmtTime(podObj.metadata.creationTimestamp)} />
                 <Item k="Owner" v={owner ? `${owner.kind}/${owner.name}` : '-'} />

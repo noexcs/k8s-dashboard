@@ -88,7 +88,6 @@ import type {
   PriorityClass,
   ReplicaSet,
   Role,
-  RoleBinding,
   RuntimeClass,
   Secret,
   Service,
@@ -186,6 +185,82 @@ function PvClaimCell({ ns, name }: { ns: string; name: string }) {
       {ns}/{name}
     </RouterLink>
   )
+}
+
+// ---------- RBAC 绑定列单元（RB/CRB 的 SUBJECTS/ROLE 列，RBAC 报告 Top3#1） ----------
+
+// types.ts 窄类型不带 subjects/roleRef 字段面，按 API 原样就地声明（同 QuotaDoc 口径）；
+// RB/CRB 两种 binding 形状一致，共用一个视图类型出列。
+interface RbacSubject {
+  kind?: string
+  name?: string
+  namespace?: string
+}
+interface RbacRoleRef {
+  kind?: string
+  name?: string
+}
+interface BindingDoc extends K8sObject {
+  subjects?: RbacSubject[]
+  roleRef?: RbacRoleRef
+}
+
+// SUBJECTS 列：纯数字零信息（数字时代找「谁绑了这个 SA」= 逐行点开切 YAML）。
+// 可读口径 = 首主体名 + 「+N」折叠，hover title 给全量「kind/name/namespace」行。
+function SubjectsCell({ subjects }: { subjects?: RbacSubject[] }) {
+  const n = subjects?.length ?? 0
+  if (n === 0) return cell(0, 'font-mono text-xs')
+  const first = subjects![0]
+  return (
+    <span
+      className="block min-w-0 truncate text-xs"
+      title={subjects!.map(s => [s.kind ?? '?', s.name ?? '?', s.namespace].filter(Boolean).join('/')).join('\n')}
+    >
+      <span className="font-mono">{first.name ?? '?'}</span>
+      {n > 1 && <span className="text-muted-foreground"> +{n - 1}</span>}
+    </span>
+  )
+}
+
+// 角色引用列：roleRef → Role/ClusterRole 详情链（Role 按行自身 ns 解析；CRB 行无 ns 上下文，
+// 其 roleRef 指向 namespaced Role 属非法形态，只给文本不硬拼死链）。行 onClick 导航，
+// 列内链 stopPropagation（PvClaimCell 同款）。
+function RoleRefCell({ roleRef, ns }: { roleRef?: RbacRoleRef; ns: string }) {
+  const { cluster } = useParams()
+  const name = roleRef?.name
+  if (!name) return cell(undefined)
+  const kind = roleRef?.kind ?? ''
+  const def = RESOURCE_MAP[kind]
+  const resolvable = def && (def.scope === 'cluster' || (ns !== '' && ns !== 'cluster'))
+  if (!resolvable) return cell(`${kind}/${name}`, 'font-mono text-xs')
+  return (
+    <RouterLink
+      to={detailRoute(def, cluster ?? '', def.scope === 'cluster' ? 'cluster' : ns, name)}
+      onClick={e => e.stopPropagation()}
+      title={`${kind}/${name}`}
+      className="block min-w-0 truncate rounded font-mono text-xs hover:underline"
+    >
+      {name}
+    </RouterLink>
+  )
+}
+
+// RB 按行 ns 解析 roleRef，CRB 无行 ns（其 roleRef 合法目标只有 ClusterRole）。
+const bindingRoleRefCol = (nsOf: (o: BindingDoc) => string): Col<BindingDoc> => ({
+  key: 'roleRef',
+  label: 'rbac:colRole',
+  width: '150px',
+  value: o => o.roleRef?.name,
+  filter: 'text',
+  render: o => <RoleRefCell roleRef={o.roleRef} ns={nsOf(o)} />,
+})
+const bindingSubjectsCol: Col<BindingDoc> = {
+  key: 'subjects',
+  label: 'res:colSubjects',
+  width: '150px',
+  value: o => (o.subjects ?? []).map(s => s.name ?? '').join(' '),
+  filter: 'text',
+  render: o => <SubjectsCell subjects={o.subjects} />,
 }
 
 // ---------- 各 kind 的列 ----------
@@ -387,10 +462,25 @@ const roleCols: Col<Role>[] = [
   { key: 'rules', label: 'res:colRules', width: '60px', align: 'right', value: o => o.rules?.length ?? 0, filter: 'select', render: o => cell(o.rules?.length ?? 0, 'font-mono text-xs') },
   { key: 'age', label: 'res:colAge', width: '60px', align: 'right', value: o => o.metadata.creationTimestamp, render: o => cell(age(o.metadata.creationTimestamp), 'text-xs text-muted-foreground') },
 ]
-const roleBindingCols: Col<RoleBinding>[] = [
+// ClusterRole 列集合与 Role 对齐（同构破口修复：Role 有规则数而 CR 列表曾是裸 name/age，
+// 「谁能删 Secret」要 76 行盲翻）；cluster scope 无 ns 列，其余同键同宽。
+const clusterRoleCols: Col<Role>[] = [
+  { key: 'name', label: 'res:colName', value: o => o.metadata.name, filter: 'text', render: o => <span className="min-w-0 truncate font-medium" title={o.metadata.name}>{o.metadata.name}</span> },
+  { key: 'rules', label: 'res:colRules', width: '60px', align: 'right', value: o => o.rules?.length ?? 0, filter: 'select', render: o => cell(o.rules?.length ?? 0, 'font-mono text-xs') },
+  { key: 'age', label: 'res:colAge', width: '60px', align: 'right', value: o => o.metadata.creationTimestamp, render: o => cell(age(o.metadata.creationTimestamp), 'text-xs text-muted-foreground') },
+]
+// RB/CRB 同构双列组：roleRef 可点 + subjects 可读（SUBJECTS 列口径全站一份=bindingSubjectsCol）
+const roleBindingCols: Col<BindingDoc>[] = [
   { key: 'name', label: 'res:colName', value: o => o.metadata.name, filter: 'text', render: o => <span className="min-w-0 truncate font-medium" title={o.metadata.name}>{o.metadata.name}</span> },
   { key: 'ns', label: 'res:colNs', width: '100px', value: o => o.metadata.namespace, filter: 'select', render: o => cell(o.metadata.namespace, 'text-muted-foreground') },
-  { key: 'subjects', label: 'res:colSubjects', width: '80px', align: 'right', value: o => o.subjects?.length ?? 0, filter: 'select', render: o => cell(o.subjects?.length ?? 0, 'font-mono text-xs') },
+  bindingRoleRefCol(o => o.metadata.namespace ?? ''),
+  bindingSubjectsCol,
+  { key: 'age', label: 'res:colAge', width: '60px', align: 'right', value: o => o.metadata.creationTimestamp, render: o => cell(age(o.metadata.creationTimestamp), 'text-xs text-muted-foreground') },
+]
+const clusterRoleBindingCols: Col<BindingDoc>[] = [
+  { key: 'name', label: 'res:colName', value: o => o.metadata.name, filter: 'text', render: o => <span className="min-w-0 truncate font-medium" title={o.metadata.name}>{o.metadata.name}</span> },
+  bindingRoleRefCol(() => 'cluster'),
+  bindingSubjectsCol,
   { key: 'age', label: 'res:colAge', width: '60px', align: 'right', value: o => o.metadata.creationTimestamp, render: o => cell(age(o.metadata.creationTimestamp), 'text-xs text-muted-foreground') },
 ]
 const pdbCols: Col<PodDisruptionBudget>[] = [
@@ -478,7 +568,7 @@ const RESOURCES: (
   | ResourceDef<Secret>
   | ResourceDef<HorizontalPodAutoscaler>
   | ResourceDef<Role>
-  | ResourceDef<RoleBinding>
+  | ResourceDef<BindingDoc>
   | ResourceDef<PodDisruptionBudget>
   | ResourceDef<PriorityClass>
   | ResourceDef<RuntimeClass>
@@ -509,8 +599,8 @@ const RESOURCES: (
   { kind: 'ServiceAccount', label: 'ServiceAccounts', group: '', version: 'v1', resource: 'serviceaccounts', scope: 'namespaced', section: 'config' },
   { kind: 'Role', label: 'Roles', group: 'rbac.authorization.k8s.io', version: 'v1', resource: 'roles', scope: 'namespaced', section: 'config', columns: roleCols },
   { kind: 'RoleBinding', label: 'RoleBindings', group: 'rbac.authorization.k8s.io', version: 'v1', resource: 'rolebindings', scope: 'namespaced', section: 'config', columns: roleBindingCols },
-  { kind: 'ClusterRole', label: 'ClusterRoles', group: 'rbac.authorization.k8s.io', version: 'v1', resource: 'clusterroles', scope: 'cluster', section: 'config' },
-  { kind: 'ClusterRoleBinding', label: 'ClusterRoleBindings', group: 'rbac.authorization.k8s.io', version: 'v1', resource: 'clusterrolebindings', scope: 'cluster', section: 'config' },
+  { kind: 'ClusterRole', label: 'ClusterRoles', group: 'rbac.authorization.k8s.io', version: 'v1', resource: 'clusterroles', scope: 'cluster', section: 'config', columns: clusterRoleCols },
+  { kind: 'ClusterRoleBinding', label: 'ClusterRoleBindings', group: 'rbac.authorization.k8s.io', version: 'v1', resource: 'clusterrolebindings', scope: 'cluster', section: 'config', columns: clusterRoleBindingCols },
   // 其他
   { kind: 'Event', label: 'Events', group: '', version: 'v1', resource: 'events', scope: 'namespaced', section: 'other', dedicated: 'events' },
   { kind: 'HorizontalPodAutoscaler', label: 'HPAs', group: 'autoscaling', version: 'v2', resource: 'horizontalpodautoscalers', scope: 'namespaced', section: 'other', columns: hpaCols },

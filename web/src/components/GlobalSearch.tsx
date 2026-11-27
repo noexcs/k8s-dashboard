@@ -32,7 +32,9 @@ import {
 import { Kbd, KbdGroup } from '@/components/ui/kbd'
 import { Spinner } from '@/components/ui/spinner'
 
-/** 固定 12 种常用 kind（全量 kind 太多，无法全搜） */
+/** 固定 16 种常用 kind（全量 kind 太多，无法全搜）。RBAC 四 kind 必须在册（RBAC 报告 JTBD-2）：
+ *  「谁绑了 cluster-admin」的第一站是 ⌘K，前缀词表（KIND_ALIASES 的 rb/crb/cr 等）认识而搜索集
+ *  不含，只会回「已搜索 0 种资源」空话；数据本就一次 LIST，成本仅列表 */
 const SEARCH_KINDS = [
   'Pod',
   'Deployment',
@@ -46,6 +48,10 @@ const SEARCH_KINDS = [
   'Node',
   'Namespace',
   'Event',
+  'Role',
+  'RoleBinding',
+  'ClusterRole',
+  'ClusterRoleBinding',
 ] as const
 
 const PER_KIND_CAP = 30

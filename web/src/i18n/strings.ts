@@ -22,6 +22,7 @@ import { STRINGS_UI } from './strings.ui'
 import { STRINGS_NETPOL } from './strings.netpol'
 import { STRINGS_NSQ } from './strings.nsq'
 import { STRINGS_PVC } from './strings.pvc'
+import { STRINGS_RBAC } from './strings.rbac'
 import { STRINGS_INGRESS } from './strings.ingress'
 import { STRINGS_KV } from './strings.kv'
 import { STRINGS_TMPL } from './strings.tmpl'
@@ -51,6 +52,7 @@ export const STRINGS: Record<string, Entry> = {
   ...STRINGS_NETPOL,
   ...STRINGS_NSQ,
   ...STRINGS_PVC,
+  ...STRINGS_RBAC,
   ...STRINGS_INGRESS,
   ...STRINGS_KV,
   ...STRINGS_TMPL,

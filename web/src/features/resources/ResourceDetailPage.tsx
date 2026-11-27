@@ -2,7 +2,7 @@
 // 概览（metadata/owner/labels/annotations）+ 事件 + YAML 查看/编辑/Apply（乐观锁）+ 删除。
 // 取代原 YamlPage（9 种内置类型白名单）；全部注册表 kind 可用。
 import type { ReactNode } from 'react'
-import { AlertTriangle, Check, Copy, Loader2, MessageSquareText, MoreHorizontal, PencilLine, RotateCcw, Trash2 } from 'lucide-react'
+import { AlertTriangle, Check, ChevronRight, Copy, Loader2, MessageSquareText, MoreHorizontal, PencilLine, RotateCcw, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Navigate, NavLink, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQueries, useQuery } from '@tanstack/react-query'
@@ -908,6 +908,16 @@ function Overview({
           <CronRunsCard cluster={cluster} ns={ns} obj={obj as unknown as CronRunsDoc} />
         )}
 
+        {/* RB/CRB 绑定双卡（RBAC Top3#1）：roleRef/subjects 是该对象的全部意义，此前概览
+            只剩元数据、事实只在 YAML 页签；数据就在对象自身，零新增请求 */}
+        {(def.kind === 'RoleBinding' || def.kind === 'ClusterRoleBinding') && (
+          <RbacBindingCards cluster={cluster} ns={ns} obj={obj as unknown as RbacBindingDoc} />
+        )}
+        {/* Role/CR 授权规则卡（RBAC Top3#2）：「view 到底给了什么权限」直读，不看 YAML */}
+        {(def.kind === 'Role' || def.kind === 'ClusterRole') && (
+          <RbacRulesCard obj={obj as unknown as RbacRoleDoc} />
+        )}
+
         {/* Service「后端端点」：就绪数与地址来自同名 Endpoints（ExternalName 型无 Endpoints 对象，不预警不误导）。
             排在规格卡之前（P2-③）：Service 页的信息优先级是「能不能访问」>「配置是什么」 */}
         {def.kind === 'Service' && ns !== 'cluster' && (obj.spec as { type?: string } | undefined)?.type !== 'ExternalName' && (
@@ -918,6 +928,12 @@ function Overview({
             骨架/报错/「无工作负载引用」三态由卡内诚实渲染 */}
         {CONFIG_CONSUMER_KINDS[def.kind] && ns !== 'cluster' && (
           <ConfigConsumersCard cluster={cluster} consumers={consumers} />
+        )}
+
+        {/* SA 权限摘要卡（RBAC Top3#3）：消费者卡答「谁用它」，本卡答「它能干什么」——
+            JTBD-1 断头动线在详情页闭环 */}
+        {def.kind === 'ServiceAccount' && ns !== 'cluster' && (
+          <SaPermsCard cluster={cluster} ns={ns} name={name} />
         )}
 
         {/* NS 内容清点（P1-5）：「这里面有什么」在概览 0 击可读，替代元数据壳独占首屏。
@@ -1790,6 +1806,292 @@ function IngressTrafficCard({ cluster, ns, obj }: { cluster: string; ns: string;
             ))}
           </div>
         )}
+      </CardContent>
+    </Card>
+  )
+}
+
+// ---- RBAC 权限绑定卡（RBAC 报告 Top3#1/#2/#3）：RB/CRB 双卡、rules 卡、SA 权限摘要 ----
+// subjects/roleRef/rules 字段面 types.ts 窄类型不带，按 API 原样就地声明（QuotaDoc 同款口径）。
+
+interface RbacSubjectLite {
+  kind?: string
+  name?: string
+  namespace?: string
+}
+interface RbacBindingDoc extends YamlDoc {
+  subjects?: RbacSubjectLite[]
+  roleRef?: { kind?: string; name?: string }
+}
+interface RbacRoleDoc extends YamlDoc {
+  rules?: { apiGroups?: string[]; resources?: string[]; verbs?: string[]; nonResourceURLs?: string[] }[]
+}
+
+/** 主体/角色行共用行壳（关联行同一形态：徽章 + 名称 + 可选箭头） */
+const RBAC_ROW_CLS = 'flex w-full items-center gap-2 rounded-md border px-3 py-2 text-[13px]'
+
+/**
+ * RB/CRB 概览双卡（RBAC Top3#1）：「权限来源」roleRef → Role/ClusterRole 详情链，
+ * 「被绑定主体」逐行 kind 徽章 + 名称（SA 可跳 SA 详情；Group/User 无详情路由只显文本）。
+ * roleRef.kind=Role 只在 binding 自身 ns 可解析；CRB 行无 ns 上下文，namespaced 目标不硬拼死链。
+ */
+function RbacBindingCards({ cluster, ns, obj }: { cluster: string; ns: string; obj: RbacBindingDoc }) {
+  const t = useT()
+  const rr = obj.roleRef
+  const roleDef = rr?.kind ? RESOURCE_MAP[rr.kind] : undefined
+  const roleResolvable = !!roleDef && (roleDef.scope === 'cluster' || ns !== 'cluster')
+  const subjects = obj.subjects ?? []
+  return (
+    <>
+      {rr?.name && (
+        <Card>
+          <CardContent className="pt-3">
+            <SectionTitle>{t('rbac:roleRefTitle')}</SectionTitle>
+            <div className={cn(RBAC_ROW_CLS, 'transition-colors', roleResolvable && 'hover:bg-accent/50')}>
+              <Badge variant="outline" className="shrink-0 font-mono text-[11px]">{rr.kind ?? '?'}</Badge>
+              {roleResolvable ? (
+                <Link
+                  to={detailRoute(roleDef, cluster, roleDef.scope === 'cluster' ? 'cluster' : ns, rr.name)}
+                  className="min-w-0 flex-1 truncate rounded font-mono hover:underline"
+                  title={`${rr.kind}/${rr.name}`}
+                >
+                  {rr.name}
+                </Link>
+              ) : (
+                <span className="min-w-0 flex-1 truncate font-mono" title={`${rr.kind ?? '?'}/${rr.name}`}>{rr.name}</span>
+              )}
+              {roleResolvable && <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+      <Card>
+        <CardContent className="pt-3">
+          <SectionTitle>{t('rbac:subjectsTitle')}</SectionTitle>
+          {subjects.length === 0 ? (
+            <div className="text-[13px] text-muted-foreground">{t('rbac:subjectsNone')}</div>
+          ) : (
+            <div className="space-y-1">
+              {subjects.map((s, i) => {
+                // SA subject 生效 ns：CRB 必填 namespace；同 ns RB 可省略（= 绑定自身 ns，kubectl 同款口径）
+                const saNs =
+                  s.kind === 'ServiceAccount' && s.name ? (s.namespace ?? (ns !== 'cluster' ? ns : '')) : ''
+                const linkable = saNs !== '' && RESOURCE_MAP.ServiceAccount !== undefined
+                return (
+                  <div key={`${s.kind ?? '?'}/${s.name ?? '?'}/${s.namespace ?? ''}#${i}`} className={RBAC_ROW_CLS}>
+                    <Badge variant="outline" className="shrink-0 font-mono text-[11px]">{s.kind ?? '?'}</Badge>
+                    {linkable ? (
+                      <Link
+                        to={detailRoute(RESOURCE_MAP.ServiceAccount, cluster, saNs, s.name!)}
+                        className="min-w-0 shrink truncate rounded font-mono hover:underline"
+                        title={`ServiceAccount/${saNs}/${s.name}`}
+                      >
+                        {s.name}
+                      </Link>
+                    ) : (
+                      <span className="min-w-0 shrink truncate font-mono" title={s.name ?? ''}>{s.name ?? '?'}</span>
+                    )}
+                    {s.namespace && (
+                      <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={`namespace: ${s.namespace}`}>
+                        {s.namespace}
+                      </span>
+                    )}
+                    {linkable && <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />}
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    </>
+  )
+}
+
+/**
+ * Role/ClusterRole 授权规则卡（RBAC Top3#2）：apiGroups/resources/verbs/nonResourceURLs
+ * 四行 chips 直读，替代「rules 只活在 YAML 页签」。apiGroups ""（核心组）显示 core，
+ * 与 kubectl auth can-i 口语一致；字段名不翻译（与 YAML 对照同名）。
+ */
+function RbacRulesCard({ obj }: { obj: RbacRoleDoc }) {
+  const t = useT()
+  const rules = obj.rules ?? []
+  return (
+    <Card>
+      <CardContent className="pt-3">
+        <SectionTitle>{tf('rbac:rulesCountTitle', { n: rules.length })}</SectionTitle>
+        {rules.length === 0 ? (
+          <div className="text-[13px] text-muted-foreground">{t('rbac:noRules')}</div>
+        ) : (
+          <div className="space-y-1">
+            {rules.map((r, i) => (
+              <div key={i} className="space-y-1 rounded-md border px-3 py-2">
+                <RuleChips label="apiGroups" vals={r.apiGroups?.map(g => (g === '' ? 'core' : g))} />
+                <RuleChips label="resources" vals={r.resources} />
+                <RuleChips label="verbs" vals={r.verbs} strong />
+                {!!r.nonResourceURLs?.length && <RuleChips label="nonResourceURLs" vals={r.nonResourceURLs} />}
+              </div>
+            ))}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
+/** 单规则维度一行 chips：字段名 mono 左标；verbs 强调底（权限动词是首要扫读项） */
+function RuleChips({ label, vals, strong }: { label: string; vals?: string[]; strong?: boolean }) {
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-1 text-[13px]">
+      <span className="w-32 shrink-0 font-mono text-xs text-muted-foreground">{label}</span>
+      {(vals?.length ?? 0) === 0 ? (
+        <span className="text-xs text-muted-foreground">-</span>
+      ) : (
+        vals!.map(v => (
+          <Badge
+            key={v}
+            variant={strong ? 'secondary' : 'outline'}
+            className={cn('h-4 max-w-full truncate px-1.5 py-0 font-mono text-[11px] font-normal', strong && 'font-medium')}
+          >
+            {v}
+          </Badge>
+        ))
+      )}
+    </div>
+  )
+}
+
+/**
+ * SA 权限摘要卡（RBAC Top3#3）：直绑 RB（同 ns）+ CRB（subjects 指向本 SA）→ roleRef
+ * 反查规则数。消费者卡/NS 清点同款「到手一个渲一个」：独立查询独立渲染，骨架=未到手、
+ * '-'=roleRef 反查失败（不造假全览/0）；两侧 LIST 确证成功且 0 绑定才给诚实「无显式授权」
+ * 基线（非通用假空态）。subject 匹配口径对齐 kubectl auth can-i：CRB 的 subject.namespace
+ * 必填须等本 ns；同 ns RB 可省略（= 绑定 ns）。
+ */
+interface SaBindingRow {
+  bindingKind: 'RoleBinding' | 'ClusterRoleBinding'
+  bindingName: string
+  bindingNs: string
+  roleKind: string
+  roleName: string
+}
+function SaPermsCard({ cluster, ns, name }: { cluster: string; ns: string; name: string }) {
+  const t = useT()
+  const rbQ = useQuery({
+    queryKey: ['sa-perms-rb', cluster, ns],
+    enabled: ns !== 'cluster',
+    staleTime: 15_000,
+    retry: 0,
+    queryFn: async () =>
+      (await list<RbacBindingDoc>(cluster, `/apis/rbac.authorization.k8s.io/v1/namespaces/${encodeURIComponent(ns)}/rolebindings`)).items,
+  })
+  const crbQ = useQuery({
+    queryKey: ['sa-perms-crb', cluster],
+    staleTime: 15_000,
+    retry: 0,
+    queryFn: async () => (await list<RbacBindingDoc>(cluster, '/apis/rbac.authorization.k8s.io/v1/clusterrolebindings')).items,
+  })
+  const rows = useMemo<SaBindingRow[]>(() => {
+    const out: SaBindingRow[] = []
+    for (const b of rbQ.data ?? []) {
+      if (b.roleRef?.name && (b.subjects ?? []).some(s => s.kind === 'ServiceAccount' && s.name === name && (s.namespace ?? ns) === ns))
+        out.push({ bindingKind: 'RoleBinding', bindingName: b.metadata.name, bindingNs: ns, roleKind: b.roleRef.kind ?? '', roleName: b.roleRef.name })
+    }
+    for (const b of crbQ.data ?? []) {
+      if (b.roleRef?.name && (b.subjects ?? []).some(s => s.kind === 'ServiceAccount' && s.name === name && s.namespace === ns))
+        out.push({ bindingKind: 'ClusterRoleBinding', bindingName: b.metadata.name, bindingNs: 'cluster', roleKind: b.roleRef.kind ?? '', roleName: b.roleRef.name })
+    }
+    return out
+  }, [rbQ.data, crbQ.data, name, ns])
+  // 角色反查按行挂 useQueries（NS 清点同款）：每条绑定独立成功/失败独立渲染
+  const roleQs = useQueries({
+    queries: rows.map(r => {
+      const def = RESOURCE_MAP[r.roleKind]
+      const roleNs = def?.scope === 'cluster' ? 'cluster' : r.bindingNs
+      return {
+        queryKey: ['rbac-role-rules', cluster, r.roleKind, roleNs, r.roleName],
+        enabled: def !== undefined,
+        staleTime: 30_000,
+        retry: 0,
+        queryFn: () => get<K8sObject & { rules?: unknown[] }>(cluster, itemPath(def!, roleNs, r.roleName)),
+      }
+    }),
+  })
+  const listsLoading = rbQ.isPending || crbQ.isPending
+  const rbFailed = rbQ.isError ? tf('rbac:listFailed', { kind: 'RoleBindings', msg: rbQ.error?.message ?? t('res:unknownError') }) : null
+  const crbFailed = crbQ.isError ? tf('rbac:listFailed', { kind: 'ClusterRoleBindings', msg: crbQ.error?.message ?? t('res:unknownError') }) : null
+  return (
+    <Card>
+      <CardContent className="pt-3">
+        <SectionTitle>{t('rbac:saPermsTitle')}</SectionTitle>
+        {(rbFailed || crbFailed) && (
+          // 取不全 ≠ 没有：报错条明示缺哪侧，绝不塌成「无显式授权」
+          <Alert variant="destructive" className="mb-2">
+            <AlertDescription>{[rbFailed, crbFailed].filter(Boolean).join(' · ')}</AlertDescription>
+          </Alert>
+        )}
+        {rows.length > 0 ? (
+          <>
+            <div className="mb-2 text-[13px] text-muted-foreground">{tf('rbac:saBindingsCount', { n: rows.length })}</div>
+            <div className="space-y-1">
+              {rows.map((r, i) => {
+                const bDef = RESOURCE_MAP[r.bindingKind]
+                const rDef = RESOURCE_MAP[r.roleKind]
+                const roleNs = rDef?.scope === 'cluster' ? 'cluster' : r.bindingNs
+                const rq = roleQs[i]
+                return (
+                  <div key={`${r.bindingKind}/${r.bindingName}`} className={RBAC_ROW_CLS}>
+                    <Badge variant="outline" className="shrink-0 font-mono text-[11px]">{r.bindingKind}</Badge>
+                    {bDef && (
+                      <Link
+                        to={detailRoute(bDef, cluster, r.bindingKind === 'ClusterRoleBinding' ? 'cluster' : r.bindingNs, r.bindingName)}
+                        className="min-w-0 shrink truncate rounded font-mono hover:underline"
+                        title={`${r.bindingKind}/${r.bindingName}`}
+                      >
+                        {r.bindingName}
+                      </Link>
+                    )}
+                    <ChevronRight className="size-3 shrink-0 text-muted-foreground" />
+                    {rDef ? (
+                      <Link
+                        to={detailRoute(rDef, cluster, roleNs, r.roleName)}
+                        className="min-w-0 shrink truncate rounded font-mono hover:underline"
+                        title={`${r.roleKind}/${r.roleName}`}
+                      >
+                        {r.roleName}
+                      </Link>
+                    ) : (
+                      <span className="min-w-0 shrink truncate font-mono text-muted-foreground" title={`${r.roleKind}/${r.roleName}`}>
+                        {r.roleKind ? `${r.roleKind}/${r.roleName}` : r.roleName}
+                      </span>
+                    )}
+                    <span className="ml-auto shrink-0">
+                      {rq.isPending && rDef ? (
+                        <Skeleton className="h-3 w-12 rounded-sm" aria-label={t('sys:loading')} />
+                      ) : rq.isSuccess ? (
+                        <span className="font-mono text-xs tabular-nums text-muted-foreground" title={tf('rbac:rulesOf', { n: rq.data.rules?.length ?? 0 })}>
+                          {tf('rbac:rulesOf', { n: rq.data.rules?.length ?? 0 })}
+                        </span>
+                      ) : (
+                        // 反查失败/未知角色 kind：'-'（不造 0，NS 清点同款口径）
+                        <span className="text-xs text-muted-foreground" title={t('rbac:roleLookupFailed')}>-</span>
+                      )}
+                    </span>
+                  </div>
+                )
+              })}
+            </div>
+          </>
+        ) : listsLoading && rbFailed === null && crbFailed === null ? (
+          <div className="space-y-1.5" aria-busy="true">
+            <Skeleton className="h-4 w-44" />
+            <Skeleton className="h-9 w-full" />
+            <Skeleton className="h-9 w-4/5" />
+          </div>
+        ) : rbQ.isSuccess && crbQ.isSuccess ? (
+          // 双侧 LIST 确证 0 绑定：真口径（kubectl auth can-i 同为隐式基线）
+          <div className="text-[13px] text-muted-foreground">{t('rbac:saNoGrants')}</div>
+        ) : null}
       </CardContent>
     </Card>
   )

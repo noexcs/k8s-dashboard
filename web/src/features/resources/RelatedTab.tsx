@@ -90,6 +90,71 @@ export function useSelectorPods(cluster: string, ns: string, matchLabels: Record
   return { pods: data ?? [], labelSelector, loading: !!labelSelector && isPending, isError, error }
 }
 
+// ---- RBAC 反向绑定（「被绑定引用」边，Role/ClusterRole 详情，RBAC 报告 Top3#2）----
+// Role/CR 对象里没有指回绑定的字段，事实在 RB/CRB 的 roleRef 上——反向 LIST join：
+// Role ← 同 ns RB（roleRef.kind=Role）；ClusterRole ← CRB + 全 ns RB（RB 引 ClusterRole
+// 是真实的 ns 级授权，只查 CRB 会对「仅被 RB 引用的 CR」说谎，行 note 标其 ns）。
+// 任一侧 LIST 失败 = 视图不全，报错条，绝不塌成「未被任何绑定引用」假空态。
+const RBAC_API = '/apis/rbac.authorization.k8s.io/v1'
+
+/** RB/CRB 列表行只取反查用到的字段面（API 原样，同 ConfigConsumers 就地声明口径） */
+interface BindingListRow extends K8sObject {
+  roleRef?: { kind?: string; name?: string }
+}
+
+const MAX_BIND_ROWS = 50
+
+function useRoleBindingRefs(cluster: string, kind: string | undefined, ns: string, name: string | undefined) {
+  const active = (kind === 'Role' || kind === 'ClusterRole') && !!name && !!cluster
+  const rbEnabled = active && (kind === 'ClusterRole' || ns !== 'cluster')
+  const crbEnabled = active && kind === 'ClusterRole'
+  const crbQ = useQuery({
+    queryKey: ['rbac-binding-refs-crb', cluster],
+    enabled: crbEnabled,
+    staleTime: 15_000,
+    retry: 0,
+    queryFn: async () => (await list<BindingListRow>(cluster, `${RBAC_API}/clusterrolebindings`)).items,
+  })
+  const rbQ = useQuery({
+    queryKey: ['rbac-binding-refs-rb', cluster, kind === 'ClusterRole' ? '*' : ns],
+    enabled: rbEnabled,
+    staleTime: 15_000,
+    retry: 0,
+    queryFn: async () =>
+      (
+        await list<BindingListRow>(
+          cluster,
+          kind === 'ClusterRole' ? `${RBAC_API}/rolebindings` : `${RBAC_API}/namespaces/${encodeURIComponent(ns)}/rolebindings`,
+        )
+      ).items,
+  })
+  const bindings = useMemo(() => {
+    if (!active) return []
+    const wantRoleKind = kind === 'ClusterRole' ? 'ClusterRole' : 'Role'
+    const out: { kind: string; name: string; ns: string; note?: string }[] = []
+    for (const b of crbQ.data ?? []) {
+      if (b.roleRef?.kind === 'ClusterRole' && b.roleRef.name === name)
+        out.push({ kind: 'ClusterRoleBinding', name: b.metadata.name, ns: 'cluster' })
+    }
+    for (const b of rbQ.data ?? []) {
+      if (b.roleRef?.kind !== wantRoleKind || b.roleRef.name !== name) continue
+      const bns = b.metadata.namespace ?? ''
+      out.push({ kind: 'RoleBinding', name: b.metadata.name, ns: bns, note: kind === 'ClusterRole' ? bns : undefined })
+    }
+    return out.sort(
+      (a, x) => a.kind.localeCompare(x.kind) || a.ns.localeCompare(x.ns) || a.name.localeCompare(x.name),
+    )
+  }, [active, kind, name, crbQ.data, rbQ.data])
+  const pending = (crbEnabled && crbQ.isPending) || (rbEnabled && rbQ.isPending)
+  const err = crbQ.error ?? rbQ.error
+  return {
+    active,
+    bindings,
+    pending,
+    error: active && err != null ? (err instanceof Error ? err.message : String(err)) : null,
+  }
+}
+
 function RelRow({ cluster, kind, name, ns, defMap, note }: { cluster: string; kind: string; name: string; ns: string; defMap: Record<string, AnyResourceDef>; note?: string }) {
   const Icon = kindIconFor(kind)
   const def = defMap[kind]
@@ -145,6 +210,9 @@ export function RelatedTab({
   const defMap = useMemo(() => ({ ...Object.fromEntries(crds.map(d => [d.kind, d])), ...RESOURCE_MAP }), [crds])
   const chainQ = useOwnerChain(cluster, ns, owners, defMap)
   const { pods, labelSelector, loading: podsLoading, isError: podsFailed, error } = useSelectorPods(cluster, ns, matchLabels)
+  // Role/ClusterRole 反查绑定（其余 kind 内部 disabled，零请求）；触发 kind 借
+  // workloadKind/workloadName——TopologyTab 恒以当前 kind/name 传入
+  const roleBinds = useRoleBindingRefs(cluster, workloadKind, ns, workloadName)
   const isWl = workloadKind === 'Deployment' || workloadKind === 'StatefulSet' || workloadKind === 'DaemonSet'
   const ctrlQ = useQuery({
     queryKey: ['wl-control-plane', cluster, ns, workloadName, workloadKind],
@@ -177,13 +245,49 @@ export function RelatedTab({
   // 直接父 + 向上链合并去重（query 结果含直接父）
   const chain: ChainItem[] = chainQ.data ?? owners?.map(o => ({ kind: o.kind, name: o.name, ns, def: defMap[o.kind] ?? null })) ?? []
 
-  if (chain.length === 0 && !labelSelector && !refs?.length && !refsPending && !refsError) {
-    // 消费者 kind（CM/Secret/SA）给出口径文案：「无工作负载引用」比通用「无关联资源」更准
-    return <div className="py-8 text-center text-[13px] text-muted-foreground">{refsEmptyNote || t('res:relatedNone')}</div>
+  if (chain.length === 0 && !labelSelector && !refs?.length && !refsPending && !refsError && roleBinds.bindings.length === 0 && !roleBinds.pending && roleBinds.error === null) {
+    // 消费者 kind（CM/Secret/SA）给出口径文案：「无工作负载引用」比通用「无关联资源」更准；
+    // Role/CR 双侧 LIST 确证 0 绑定同理给「未被任何绑定引用」（cluster-admin 假空态修口）
+    return (
+      <div className="py-8 text-center text-[13px] text-muted-foreground">
+        {roleBinds.active ? t('rbac:noBindingsRef') : refsEmptyNote || t('res:relatedNone')}
+      </div>
+    )
   }
 
   return (
     <div className="space-y-3">
+      {/* 被绑定引用（Role/CR）：RB/CRB roleRef 反查；骨架/报错/行三态，行可点开绑定详情 */}
+      {roleBinds.active && (
+        <Card>
+          <CardContent className="pt-3">
+            <SectionTitle>{t('rbac:boundToTitle')}</SectionTitle>
+            {roleBinds.error !== null ? (
+              <Alert variant="destructive">
+                <AlertDescription>{tf('res:loadFailed', { msg: roleBinds.error })}</AlertDescription>
+              </Alert>
+            ) : roleBinds.bindings.length === 0 ? (
+              roleBinds.pending ? (
+                <div className="space-y-1" aria-busy="true">
+                  <Skeleton className="h-8 w-full" />
+                  <Skeleton className="h-8 w-4/5" />
+                </div>
+              ) : (
+                <div className="text-[13px] text-muted-foreground">{t('rbac:noBindingsRef')}</div>
+              )
+            ) : (
+              <div className="space-y-1">
+                {roleBinds.bindings.slice(0, MAX_BIND_ROWS).map(b => (
+                  <RelRow key={`${b.kind}/${b.ns}/${b.name}`} cluster={cluster} kind={b.kind} name={b.name} ns={b.ns} defMap={defMap} note={b.note} />
+                ))}
+                {roleBinds.bindings.length > MAX_BIND_ROWS && (
+                  <div className="text-xs text-muted-foreground">{tf('rbac:moreBindings', { n: roleBinds.bindings.length - MAX_BIND_ROWS })}</div>
+                )}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
       {refs && refs.length > 0 && (
         <Card>
           <CardContent className="pt-3">
