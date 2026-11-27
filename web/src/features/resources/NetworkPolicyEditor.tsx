@@ -102,13 +102,18 @@ const NP_DEF = { group: 'networking.k8s.io', version: 'v1', resource: 'networkpo
 
 const emptyPeer = (kind: PeerKind): Peer => ({ kind, podLabels: [], nsLabels: [], cidr: '', except: [] })
 const emptyRule = (peer?: PeerKind): Rule => ({ ports: [], peers: peer ? [emptyPeer(peer)] : [] })
-/** 新建默认：选中全部 pod + 放行全部入站 —— 策略先「存在但不改变现状」，比默认全拒安全 */
+/**
+ * 新建默认：选中全部 pod + 勾选 Ingress 但规则列表为空。
+ * 空列表 = 预览 `ingress: []` = 拒绝全部入站（保守的诚实默认，配 rulesEmptyDeny 提示）；
+ * 绝不预置「全部来源」空规则——那会让刚填名字的保存产出「名为保护、实为全放行」的
+ * no-op 策略。规则只由「添加规则」/预设产生。
+ */
 const defaultForm = (): FormState => ({
   name: '',
   podAll: true,
   podLabels: [],
   policyTypes: ['Ingress'],
-  ingress: [emptyRule('all')],
+  ingress: [],
   egress: [],
 })
 
@@ -274,7 +279,7 @@ function collectLossy(obj: Record<string, unknown>): string[] {
   selector(spec.podSelector)
   for (const pt of POLICY_TYPES) {
     const dir: Direction = pt === 'Ingress' ? 'from' : 'to'
-    for (const it of asArray(spec[`${pt.toLowerCase()}Rules`])) {
+    for (const it of asArray(spec[pt.toLowerCase()])) {
       const rec = asRecord(it)
       if (!rec) {
         set.add('np:lossUnknownRule')
@@ -555,7 +560,7 @@ function RuleSection({
   onChange,
 }: {
   title: string
-  /** 无规则 = 该方向全拒的红色提示 */
+  /** 无规则 = 该方向全拒的 caution 提示（这是合法的保守配置而非表单错误，不用报错红） */
   denyHint: string
   peerTitle: string
   peerEmptyHint: string
@@ -570,7 +575,7 @@ function RuleSection({
         <span className="text-[13px] font-medium">{title}</span>
         <RowButton label={t('np:addRule')} onClick={() => onChange([...rules, emptyRule()])} />
       </div>
-      {rules.length === 0 && <p className="text-[13px] text-destructive">{denyHint}</p>}
+      {rules.length === 0 && <p className="text-[13px] text-caution">{denyHint}</p>}
       {rules.map((r, i) => (
         <div key={i} className="space-y-2 rounded-md border p-2">
           <div className="flex items-center gap-2">
@@ -621,6 +626,9 @@ export function NetworkPolicyEditor({
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
   const [form, setForm] = useState<FormState>(defaultForm)
+  // 名称错误的显形门控：首次编辑名称或尝试过保存之前不预先挂红字（首屏不是报错现场）
+  const [nameDirty, setNameDirty] = useState(false)
+  const [submitAttempted, setSubmitAttempted] = useState(false)
 
   const isEdit = obj !== undefined
 
@@ -629,6 +637,8 @@ export function NetworkPolicyEditor({
     const next = obj ? parseObj(obj) : defaultForm()
     if (obj && name) next.name = name
     setForm(next)
+    setNameDirty(false)
+    setSubmitAttempted(false)
     setConfirm(false)
     setOpen(true)
   }
@@ -641,10 +651,12 @@ export function NetworkPolicyEditor({
   const warnings = useMemo(() => (obj ? collectLossy(obj) : []), [obj])
 
   const yamlLines = useHighlightedCode(yamlText, 'yaml')
-  const errors = [
-    ...(!NAME_RE.test(form.name.trim()) || form.name.trim().length > 253 ? [t('np:invalidName')] : []),
-    ...invalidPorts.map(v => tf('np:invalidPort', { value: v })),
-  ]
+  const nameTrimmed = form.name.trim()
+  const nameError = !NAME_RE.test(nameTrimmed) || nameTrimmed.length > 253 ? t('np:invalidName') : ''
+  // 名称错误显示在名称框正下方（见表单区），不进右侧错误块；保存拦截仍用完整 errors
+  const showNameError = !isEdit && !!nameError && (nameDirty || submitAttempted)
+  const portErrors = invalidPorts.map(v => tf('np:invalidPort', { value: v }))
+  const errors = [...(nameError ? [nameError] : []), ...portErrors]
   const path = itemPath(NP_DEF, ns, form.name.trim() || '-')
 
   // 预设都只改 podSelector + policyTypes + ingress，命名空间/名称留给用户
@@ -747,8 +759,12 @@ export function NetworkPolicyEditor({
                     className="font-mono text-[13px]"
                     value={form.name}
                     placeholder={t('np:namePlaceholder')}
-                    onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
+                    onChange={e => {
+                      setNameDirty(true)
+                      setForm(f => ({ ...f, name: e.target.value }))
+                    }}
                   />
+                  {showNameError && <p className="text-[13px] text-destructive">{nameError}</p>}
                 </label>
               )}
 
@@ -831,9 +847,9 @@ export function NetworkPolicyEditor({
                   <span>{tf('np:lossyWarning', { fields: warnings.map(w => t(w)).join(', ') })}</span>
                 </p>
               )}
-              {errors.length > 0 && (
+              {portErrors.length > 0 && (
                 <ul className="space-y-0.5 rounded-md border border-destructive/40 bg-destructive/10 p-2 text-[13px] text-destructive">
-                  {errors.map(e => (
+                  {portErrors.map(e => (
                     <li key={e}>{e}</li>
                   ))}
                 </ul>
@@ -862,7 +878,13 @@ export function NetworkPolicyEditor({
               allowed={allowed}
               variant="default"
               busy={busy}
-              onClick={() => (errors.length ? toast.error(errors[0]!) : setConfirm(true))}
+              onClick={() => {
+                if (errors.length) {
+                  // 尝试保存即视为交互完成：名称错误就地显形，错误清单仍走 toast
+                  setSubmitAttempted(true)
+                  toast.error(errors[0]!)
+                } else setConfirm(true)
+              }}
             >
               {busy && <Loader2 className="animate-spin" />}
               {t('np:save')}

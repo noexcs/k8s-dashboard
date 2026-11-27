@@ -32,6 +32,8 @@ export const STRINGS_INGRESS: Record<string, Entry> = {
   'ing:loading': { zh: '加载中…', en: 'Loading…' },
   // 类回显诚实信号：现值不在集群类列表（详情页 banner + 编辑下拉追加项）
   'ing:bannerClassMissing': { zh: '集群中不存在 IngressClass「{name}」，没有 controller 会处理该 Ingress。', en: 'IngressClass "{name}" does not exist in this cluster; no controller will serve this Ingress.' },
+  // 列表 class 列 hover 释义：banner 文案的无参短版（列内逐行提示，不带对象名）
+  'ing:classMissingShort': { zh: '集群中不存在该 IngressClass，没有 controller 会处理', en: 'IngressClass not found in cluster; no controller will serve this' },
   'ing:bannerSecretMissing': { zh: 'TLS 引用的 Secret「{name}」在命名空间 {ns} 中不存在，证书无法下发。', en: 'TLS secret "{name}" does not exist in namespace {ns}; the certificate cannot be served.' },
   'ing:classStaleOption': { zh: '{name}（当前值，集群中不存在）', en: '{name} (current value, class not in cluster)' },
 

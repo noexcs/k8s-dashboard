@@ -95,6 +95,7 @@ import type {
 } from '@/api/types'
 import { age, fmtTime, shortTime } from '@/lib/format'
 import { NodeUsageCell } from '@/components/UsageCell'
+import { IngressClassCell } from '@/components/IngressClassCell'
 import { t } from '@/i18n'
 
 type ResourceScope = 'namespaced' | 'cluster'
@@ -220,7 +221,7 @@ const serviceCols: Col<Service>[] = [
 const ingressCols: Col<Ingress>[] = [
   { key: 'name', label: 'res:colName', value: o => o.metadata.name, filter: 'text', render: o => <span className="min-w-0 truncate font-medium" title={o.metadata.name}>{o.metadata.name}</span> },
   { key: 'ns', label: 'res:colNs', width: '100px', value: o => o.metadata.namespace, filter: 'select', render: o => cell(o.metadata.namespace, 'text-muted-foreground') },
-  { key: 'class', label: 'res:colClass', width: '90px', value: o => o.spec?.ingressClassName, filter: 'text', render: o => cell(o.spec?.ingressClassName, 'font-mono text-xs') },
+  { key: 'class', label: 'res:colClass', width: '90px', value: o => o.spec?.ingressClassName, filter: 'text', render: o => (o.spec?.ingressClassName ? <IngressClassCell name={o.spec.ingressClassName} /> : cell(o.spec?.ingressClassName, 'font-mono text-xs')) },
   { key: 'host', label: 'res:colHost', width: '120px', value: o => o.spec?.rules?.[0]?.host, filter: 'text', render: o => cell(o.spec?.rules?.[0]?.host, 'font-mono text-xs') },
   { key: 'age', label: 'res:colAge', width: '60px', align: 'right', value: o => o.metadata.creationTimestamp, render: o => cell(age(o.metadata.creationTimestamp), 'text-xs text-muted-foreground') },
 ]
