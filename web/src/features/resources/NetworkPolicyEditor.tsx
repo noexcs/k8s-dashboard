@@ -83,7 +83,8 @@ const SOURCE_KINDS: PeerKind[] = ['all', 'pods', 'namespaces', 'nsPods', 'ipBloc
 const INGRESS_NS = 'ingress-nginx'
 const NS_LABEL_KEY = 'kubernetes.io/metadata.name'
 /** 表单能识别的字段，其余算「有损」并告警（Ingress 规则带 `to` / Egress 规则带 `from` 也是不认识的） */
-const KNOWN_SPEC_KEYS = ['podSelector', 'policyTypes', 'ingressRules', 'egressRules']
+// K8s spec 只有 ingress/egress 两个规则键（不带 Rules 后缀），写成 xxxRules 服务端会静默丢弃
+const KNOWN_SPEC_KEYS = ['podSelector', 'policyTypes', 'ingress', 'egress']
 const KNOWN_RULE_KEYS: Record<Direction, string[]> = { from: ['from', 'ports'], to: ['to', 'ports'] }
 /** 对象名（DNS subdomain）与命名端口（宽松版 IANA_SVC_NAME） */
 const NAME_RE = /^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$/
@@ -201,10 +202,14 @@ function peerToForm(entry: unknown): Peer {
   return { kind, podLabels, nsLabels, cidr: '', except: [] }
 }
 function rulesFrom(v: unknown, dir: Direction): Rule[] {
-  return asArray(v).map(it => ({
-    ports: portRowsFrom(asRecord(it)?.ports),
-    peers: asArray(asRecord(it)?.[dir]).map(peerToForm),
-  }))
+  return asArray(v).map(it => {
+    const raw = asArray(asRecord(it)?.[dir])
+    return {
+      ports: portRowsFrom(asRecord(it)?.ports),
+      // 缺 dir 段 = 该方向全部来源放行,回显为「全部来源」而非一条空规则(空规则保存会丢语义)
+      peers: raw.length ? raw.map(peerToForm) : [emptyPeer('all')],
+    }
+  })
 }
 /** 解析既有对象 → 表单（不支持的字段交给 collectLossy 告警，不静默改写） */
 function parseObj(obj: Record<string, unknown>): FormState {
@@ -214,15 +219,15 @@ function parseObj(obj: Record<string, unknown>): FormState {
   const declared = asArray(spec.policyTypes).filter((x): x is PolicyType => x === 'Ingress' || x === 'Egress')
   // policyTypes 在 API 里可省略（由 rules 是否存在推断）：省略时按规则回填勾选，否则保存会把规则丢掉
   const policyTypes = POLICY_TYPES.filter(
-    pt => declared.includes(pt) || asArray(spec[`${pt.toLowerCase()}Rules`]).length > 0,
+    pt => declared.includes(pt) || asArray(spec[pt.toLowerCase()]).length > 0,
   )
   return {
     name: typeof metaName === 'string' ? metaName : '',
     podAll: Object.keys(selector).length === 0,
     podLabels: labelsToRows(selector.matchLabels),
     policyTypes,
-    ingress: rulesFrom(spec.ingressRules, 'from'),
-    egress: rulesFrom(spec.egressRules, 'to'),
+    ingress: rulesFrom(spec.ingress, 'from'),
+    egress: rulesFrom(spec.egress, 'to'),
   }
 }
 /** 列出表单不支持、保存会被覆盖丢失的字段（返回 i18n key，渲染时再翻译） */
@@ -315,14 +320,17 @@ function buildBody(form: FormState, ns: string): { body: Record<string, unknown>
   for (const pt of POLICY_TYPES) {
     if (!form.policyTypes.includes(pt)) continue
     const dir: Direction = pt === 'Ingress' ? 'from' : 'to'
-    spec[`${pt.toLowerCase()}Rules`] = (pt === 'Ingress' ? form.ingress : form.egress).map(r => {
+    spec[pt.toLowerCase()] = (pt === 'Ingress' ? form.ingress : form.egress).map(r => {
       const rule: Record<string, unknown> = {}
       const { ports, invalid } = portsOf(r.ports)
       invalidPorts.push(...invalid)
       if (ports.length) rule.ports = ports
-      const peers = r.peers
-        .map(peerOf)
-        .filter((p): p is Record<string, unknown> => p !== null)
+      // 「全部来源」在 K8s 里的合法表达是整段省略 from/to——写出空 peer {} 会被 API 判
+      // "must specify a peer"(422);其余来源逐条生成,全被过滤掉时同样省略该段
+      const hasAll = r.peers.some(p => p.kind === 'all')
+      const peers = hasAll
+        ? []
+        : r.peers.map(peerOf).filter((p): p is Record<string, unknown> => p !== null)
       if (peers.length) rule[dir] = peers
       return rule
     })
