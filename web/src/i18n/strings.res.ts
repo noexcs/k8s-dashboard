@@ -241,7 +241,13 @@ export const STRINGS_RES: Record<string, Entry> = {
   'res:relatedOwners': { zh: '所有者（ownerReferences 链）', en: 'Owners (ownerReferences chain)' },
   'res:relatedPods': { zh: 'selector 匹配的 Pod（{sel}）', en: 'Pods matching selector ({sel})' },
   'res:relatedNoPods': { zh: 'selector 未匹配到 Pod', en: 'No pods match the selector' },
-  'res:relatedRefs': { zh: '引用（后端 Service）', en: 'References (backend services)' },
+  'res:relatedRefs': { zh: '引用(spec 声明的关联对象)', en: 'References (declared in spec)' },
+  'res:relatedSameService': { zh: '同名 Service', en: 'Same-name Service' },
+
+  // —— 行级「操作」基元（RowOps，全站列表共用；文案随基元从 pods 字典迁入）——
+  'res:colOps': { zh: '操作', en: 'Actions' },
+  'res:rowOpsMenu': { zh: '{name} 的行操作', en: 'Row actions for {name}' },
+  'res:menuDetail': { zh: '查看详情', en: 'View details' },
 
   // —— 网络 P0：Service 后端端点卡 / Endpoints 详情 subsets ——
   'res:endpointsTitle': { zh: '后端端点', en: 'Backend endpoints' },

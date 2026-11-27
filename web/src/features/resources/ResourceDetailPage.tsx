@@ -242,9 +242,26 @@ function DetailBody({
     return vals.length > 0 && vals.every(v => typeof v === 'string') ? (sel as Record<string, string>) : undefined
   }, [parsed])
 
+  // Endpoints「关联」：k8s 语义 Endpoints 与 Service 同名同 ns 成对存在，但对象里
+  // 没有指回 Service 的字段——GET 同名 Service 确证存在才链（404=确证没有→诚实空态；
+  // 其他失败=未知→报错条，绝不拿「查询失败」当「不存在」）
+  const sameSvcQ = useQuery({
+    queryKey: ['eps-same-service', cluster, ns, name],
+    queryFn: () => get<K8sObject>(cluster, `/api/v1/namespaces/${encodeURIComponent(ns)}/services/${encodeURIComponent(name)}`),
+    enabled: def.kind === 'Endpoints' && ns !== 'cluster',
+    staleTime: 15_000,
+    retry: 0,
+  })
+  // 404 是确证的「没有」，不是取不到：不报错条，走诚实空态
+  const sameSvcMissing = sameSvcQ.error instanceof ApiError && sameSvcQ.error.status === 404
+
   // Ingress「关联」：后端 Service 无 ownerRef/selector，此前一律显示「无关联资源」——
   // rules/defaultBackend 里的 service 引用本身就是关联资源，提取出来逐条链接
   const relatedRefs = useMemo(() => {
+    if (def.kind === 'Endpoints') {
+      // 存在（GET 成功）才有 ref；在途/失败时数组为空，三态由 refsPending/refsError 表达
+      return sameSvcQ.isSuccess ? [{ kind: 'Service', name, note: t('res:relatedSameService') }] : []
+    }
     if (def.kind !== 'Ingress') return undefined
     type IngSpec = {
       rules?: { http?: { paths?: { backend?: { service?: { name?: string } } }[] } }[]
@@ -256,7 +273,13 @@ function DetailBody({
     const db = spec?.defaultBackend?.service?.name
     if (db) names.add(db)
     return [...names].map(n => ({ kind: 'Service', name: n }))
-  }, [parsed, def.kind])
+  }, [parsed, def.kind, sameSvcQ.isSuccess, name, t])
+  // 引用三态的「在途/失败」通道（Endpoints→同名 Service；Ingress 无此查询，恒 false/null）
+  const relatedRefsPending = def.kind === 'Endpoints' && ns !== 'cluster' && sameSvcQ.isPending
+  const relatedRefsError =
+    def.kind === 'Endpoints' && sameSvcQ.error != null && !sameSvcMissing
+      ? sameSvcQ.error instanceof Error ? sameSvcQ.error.message : String(sameSvcQ.error)
+      : null
 
   // 克隆：剥除服务端字段后的源 YAML（打开对话框预填）
   const cloneYaml = useMemo(() => (parsed ? stripForClone(parsed as unknown as Record<string, unknown>) : undefined), [parsed])
@@ -514,6 +537,8 @@ function DetailBody({
               owners={parsed.metadata.ownerReferences as { apiVersion?: string; kind: string; name: string }[] | undefined}
               matchLabels={relatedMatchLabels}
               refs={relatedRefs}
+              refsPending={relatedRefsPending}
+              refsError={relatedRefsError}
             />
           </TabsContent>
         )}

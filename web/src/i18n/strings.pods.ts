@@ -15,9 +15,7 @@ export const STRINGS_PODS: Record<string, Entry> = {
   'pods:colRestarts': { zh: '重启', en: 'Restarts' },
   'pods:colReady': { zh: '就绪', en: 'Ready' },
   'pods:colNode': { zh: '节点', en: 'Node' },
-  'pods:colOps': { zh: '操作', en: 'Actions' },
-  'pods:rowMenu': { zh: '{name} 的行操作', en: 'Row actions for {name}' },
-  'pods:menuDetail': { zh: '查看详情', en: 'View details' },
+  // 操作列/菜单项文案随行操作基元迁至 res 字典（res:colOps / res:rowOpsMenu / res:menuDetail）
 
   // ---- 删除处置（详情头 + 列表行级共用；有无控制器属主两套如实文案）----
   'pods:deleteDescOwner': {

@@ -2,7 +2,7 @@
 // 任意注册表 kind：watch 实时 + 名称过滤 + 行点击进详情。
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { Lock, PackageOpen, Plus, RotateCcw, Search, SearchX, Trash2, X } from 'lucide-react'
+import { Copy, FileSearch, Loader2, Lock, PackageOpen, Plus, RotateCcw, ScrollText, Search, SearchX, Trash2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { deleteObject, podsPath } from '@/api/client'
 import { usePermissions, type PermissionCheck } from '@/hooks/usePermissions'
@@ -12,13 +12,15 @@ import { tf, useT } from '@/i18n'
 import { askAi } from '@/features/ai/askBus'
 import type { K8sObject } from '@/api/types'
 import { cn } from '@/lib/utils'
-import { AnyResourceDef, colsFor, detailRoute, listPath, listRoute, RESOURCE_MAP } from '@/resources/registry'
+import { AnyResourceDef, colsFor, detailRoute, itemPath, listPath, listRoute, RESOURCE_MAP } from '@/resources/registry'
 import { useCrds } from '@/resources/crds'
 import { findWorkloadPods, RESTARTABLE, restartWorkloadRollout, ROLLOUT_RESTARTABLE } from './WorkloadActions'
 import { GatedButton } from '@/components/GatedButton'
 import { Button } from '@/components/ui/button'
 import { NodeUsageContext } from '@/components/UsageCell'
-import { CreateResourceDialog, useDefMap } from './CreateResourceDialog'
+import { CreateResourceDialog, stripForClone, useDefMap } from './CreateResourceDialog'
+import { WorkloadLogsDialog } from './WorkloadLogsDialog'
+import { rowOpsCol, type RowOp } from '@/components/RowOps'
 import { BUILTIN_TEMPLATES } from './kindTemplates'
 import { ExportButton } from './ExportButton'
 import { NetworkPolicyEditor } from './NetworkPolicyEditor'
@@ -190,6 +192,10 @@ function ListBody({
         resource: 'pods',
         namespace: def.scope === 'namespaced' ? ns : undefined,
       },
+      // 行操作聚合日志门控（仅 Job 首批）：pods/log get，与详情页 useAggLogsGate 同口径
+      ...(def.kind === 'Job'
+        ? [{ verb: 'get', group: '', version: 'v1', resource: 'pods/log', namespace: def.scope === 'namespaced' ? ns : undefined }]
+        : []),
     ],
     [def, ns],
   )
@@ -200,6 +206,8 @@ function ListBody({
   // 批量重启：仅 RESTARTABLE kind；门随实际动作（rollout 注解=patch 本体；RS=delete pods）
   const canBulkRestart =
     def.kind in RESTARTABLE && (ROLLOUT_RESTARTABLE[def.kind] ? can(checks[4]) : can(checks[5]))
+  // 行级聚合日志入口（Job 首批）：checks[6] 只在 kind=Job 时存在（见上方条件 spread）
+  const canRowLogs = def.kind === 'Job' && can(checks[6])
   // Node 列表:注入 metrics-server 用量(registry 列经 NodeUsageContext 读取)
   const isNode = def.kind === 'Node'
   const nodeMetrics = useNodeMetrics(cluster, isNode && canList)
@@ -211,6 +219,12 @@ function ListBody({
   // 用 ref 而非 state 回传，避免「新数组 → setState → 新数组」渲染死循环）
   const filteredRowsRef = useRef<K8sObject[] | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
+  // 行操作（T3 首批）的页级对话框宿主：菜单 Content 收起即卸载子树，状态必须活在菜单外
+  // （同详情页「更多」菜单口径）——行级删除确认 / 行级聚合日志 / 克隆预填文本
+  const [rowDel, setRowDel] = useState<K8sObject | null>(null)
+  const [rowDeleting, setRowDeleting] = useState(false)
+  const [rowLogs, setRowLogs] = useState<K8sObject | null>(null)
+  const [cloneText, setCloneText] = useState<string | null>(null)
   const defMap = useDefMap(cluster)
   // 注：enabled 只能用 SSR 结果门控（canList）；error 兜底的 forbidden 在 useWatch 之后才能算出
   const { items, lastSync, reconnecting, error, forbidden: watchForbidden } = useWatch<K8sObject>({
@@ -221,9 +235,56 @@ function ListBody({
   // 403 信号直接用 useWatch 的权威判定（status===403）；旧的正则匹配文案在代理层
   // 改写错误体时会漏判，把权限拒绝渲染成「暂无资源」假空态
   const forbidden = !canList || watchForbidden
+  // 行级「操作」列（报告 T3 首批铺开：Deployments/Jobs）：kind → 操作项集合+RBAC 门+危险级
+  // 的声明式声明，渲染形态由 RowOps 基元统一。既有能力一律链过去不新建：详情=行点击同款
+  // 路由；聚合日志=WorkloadLogsDialog 原语；克隆=CreateResourceDialog+stripForClone；
+  // 删除=页级确认框（deleteObject+toast，文案同详情页）。扩缩容/重启沿用详情页既有实现
+  // （HPA 托管判定在那些对话框内），行内不重复造。
+  const rowOpsFor = useMemo<((o: K8sObject) => RowOp[]) | null>(() => {
+    if (def.kind !== 'Deployment' && def.kind !== 'Job') return null
+    const detailOp = (o: K8sObject): RowOp => ({
+      key: 'detail',
+      label: t('res:menuDetail'),
+      icon: <FileSearch className="size-3.5" />,
+      onSelect: () =>
+        navigate(detailRoute(def, cluster, def.scope === 'cluster' ? 'cluster' : (o.metadata.namespace ?? ns ?? ''), o.metadata.name)),
+    })
+    const deleteOp = (o: K8sObject): RowOp => ({
+      key: 'delete',
+      label: t('res:delete'),
+      icon: <Trash2 className="size-3.5" />,
+      danger: true,
+      allowed: canDelete,
+      onSelect: () => setRowDel(o),
+    })
+    if (def.kind === 'Deployment') return o => [detailOp(o), deleteOp(o)]
+    return o => [
+      detailOp(o),
+      { key: 'logs', label: t('res:aggLogs'), icon: <ScrollText className="size-3.5" />, allowed: canRowLogs, onSelect: () => setRowLogs(o) },
+      {
+        key: 'clone',
+        label: t('res:clone'),
+        icon: <Copy className="size-3.5" />,
+        allowed: canCreate,
+        onSelect: () => {
+          // LIST 行对象不带 kind（TypeMeta 只在列表级）；stripForClone 的 Job 特异消毒
+          // （剥 controller-uid/job-name 系统标签与 selector）按 kind 分支——补上列表
+          // def 的 kind（就是真相）才能走对分支，否则克隆预填残留计数标签
+          setCloneText(stripForClone({ ...(o as unknown as Record<string, unknown>), kind: o.kind || def.kind }))
+          setCreateOpen(true)
+        },
+      },
+      deleteOp(o),
+    ]
+    // t/navigate 稳定（全局字典/路由单例），不入 deps——同 PodsListPage cols 口径
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [def, cluster, ns, canDelete, canCreate, canRowLogs])
   // 必须 memo：colsFor 对无 d.columns 的 CRD 每次返回新数组，identity 抖动会连坐
   // ResourceDataTable 的 defs 每帧重建（rowsSig 保护全旁落）
-  const cols = useMemo(() => colsFor(def), [def])
+  const cols = useMemo(
+    () => (rowOpsFor ? [...colsFor(def), rowOpsCol<K8sObject>(rowOpsFor)] : colsFor(def)),
+    [def, rowOpsFor],
+  )
   // 首载：还没成功同步过且无数据（含首帧失败退避期）→ Skeleton，避免闪空表格/假「暂无资源」
   const loading = !forbidden && error == null && items.length === 0 && lastSync == null
 
@@ -308,6 +369,22 @@ function ListBody({
     setSelected([])
     if (failed) toast.error(tf('res:bulkRestartPartial', { done: targets.length - failed, failed }))
     else toast.success(tf('res:bulkRestartDone', { n: targets.length, pods: podN || 0 }))
+  }
+
+  // 行级删除（rowOps 的 destructive 项）：与详情页同一套原语（deleteObject+确认框+toast），
+  // 全页一个对话框实例（PodsListPage 同式）
+  const runRowDelete = async () => {
+    if (!rowDel) return
+    setRowDeleting(true)
+    try {
+      await deleteObject(cluster, objPathOf(rowDel), `UI 删除 ${def.kind}`)
+      toast.success(tf('res:deleted', { kind: def.kind, name: rowDel.metadata.name }))
+      setRowDel(null)
+    } catch (e) {
+      toast.error(tf('res:deleteFailed', { msg: e instanceof Error ? e.message : String(e) }))
+    } finally {
+      setRowDeleting(false)
+    }
   }
 
   return (
@@ -508,12 +585,45 @@ function ListBody({
       </div>
       <CreateResourceDialog
         open={createOpen}
-        onOpenChange={setCreateOpen}
+        onOpenChange={v => {
+          setCreateOpen(v)
+          // 关闭即清克隆预填：下一次「新建」回到 kind 模板，不残留克隆语境
+          if (!v) setCloneText(null)
+        }}
         cluster={cluster}
         ns={ns}
         allDefs={defMap}
-        initialText={BUILTIN_TEMPLATES[def.kind]}
+        initialText={cloneText ?? BUILTIN_TEMPLATES[def.kind]}
       />
+      {/* 行级删除确认：形态/文案同通用详情页（res:deleteTitle/deleteDesc） */}
+      <AlertDialog open={rowDel != null} onOpenChange={o => { if (!o && !rowDeleting) setRowDel(null) }}>
+        <AlertDialogContent size="sm">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="whitespace-nowrap">{tf('res:deleteTitle', { name: rowDel?.metadata.name ?? '' })}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {tf('res:deleteDesc', { kind: def.kind, name: rowDel?.metadata.name ?? '' })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('res:cancel')}</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" disabled={rowDeleting} onClick={() => void runRowDelete()}>
+              {rowDeleting ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}
+              {t('res:delete')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      {/* 行级聚合日志（Job 首批）：复用 WorkloadLogsDialog 原语；行带自己的 ns（全部命名空间视图下与列表 ns 不同） */}
+      {rowLogs && (
+        <WorkloadLogsDialog
+          open
+          onOpenChange={v => { if (!v) setRowLogs(null) }}
+          cluster={cluster}
+          ns={rowLogs.metadata.namespace ?? ns ?? 'default'}
+          path={itemPath(def, rowLogs.metadata.namespace ?? ns ?? 'default', rowLogs.metadata.name)}
+          name={rowLogs.metadata.name}
+        />
+      )}
       <AlertDialog open={bulkOpen} onOpenChange={v => !bulkBusy && setBulkOpen(v)}>
         <AlertDialogContent>
           <AlertDialogHeader>

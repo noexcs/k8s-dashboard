@@ -90,7 +90,7 @@ export function useSelectorPods(cluster: string, ns: string, matchLabels: Record
   return { pods: data ?? [], labelSelector, loading: !!labelSelector && isPending, isError, error }
 }
 
-function RelRow({ cluster, kind, name, ns, defMap }: { cluster: string; kind: string; name: string; ns: string; defMap: Record<string, AnyResourceDef> }) {
+function RelRow({ cluster, kind, name, ns, defMap, note }: { cluster: string; kind: string; name: string; ns: string; defMap: Record<string, AnyResourceDef>; note?: string }) {
   const Icon = kindIconFor(kind)
   const def = defMap[kind]
   const to = def ? detailRoute(def, cluster, def.scope === 'cluster' ? 'cluster' : ns, name) : null
@@ -101,6 +101,8 @@ function RelRow({ cluster, kind, name, ns, defMap }: { cluster: string; kind: st
       <Icon className="size-3.5 shrink-0 text-muted-foreground" />
       <span className="shrink-0 font-medium">{kind}</span>
       <span className="min-w-0 flex-1 truncate font-mono" title={name}>{name}</span>
+      {/* 关联依据说明（如 Endpoints→同名 Service）：引用是怎么成立的，读者不必猜 */}
+      {note && <span className="shrink-0 text-xs text-muted-foreground">{note}</span>}
       {to && <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />}
     </>
   )
@@ -117,6 +119,8 @@ export function RelatedTab({
   workloadKind,
   workloadName,
   refs,
+  refsPending,
+  refsError,
 }: {
   cluster: string
   ns: string
@@ -127,7 +131,11 @@ export function RelatedTab({
   workloadKind?: string
   workloadName?: string
   /** 纯引用关联（无 ownerRef/selector 的 kind，如 Ingress → 后端 Service）：调用方从 spec 提取，逐条链接 */
-  refs?: { kind: string; name: string }[]
+  refs?: { kind: string; name: string; note?: string }[]
+  /** 引用存在性查询在途（如 Endpoints → 同名 Service 的 GET）：槽位挂骨架，不得先行显示「无关联」 */
+  refsPending?: boolean
+  /** 引用查询失败（≠404 确证不存在）：诚实报错条，不塌成「无关联资源」假空态 */
+  refsError?: string | null
 }) {
   const t = useT()
   const { defs: crds } = useCrds(cluster)
@@ -166,7 +174,7 @@ export function RelatedTab({
   // 直接父 + 向上链合并去重（query 结果含直接父）
   const chain: ChainItem[] = chainQ.data ?? owners?.map(o => ({ kind: o.kind, name: o.name, ns, def: defMap[o.kind] ?? null })) ?? []
 
-  if (chain.length === 0 && !labelSelector && !refs?.length) {
+  if (chain.length === 0 && !labelSelector && !refs?.length && !refsPending && !refsError) {
     return <div className="py-8 text-center text-[13px] text-muted-foreground">{t('res:relatedNone')}</div>
   }
 
@@ -178,11 +186,23 @@ export function RelatedTab({
             <SectionTitle>{t('res:relatedRefs')}</SectionTitle>
             <div className="space-y-1">
               {refs.map(r => (
-                <RelRow key={`${r.kind}/${r.name}`} cluster={cluster} kind={r.kind} name={r.name} ns={ns} defMap={defMap} />
+                <RelRow key={`${r.kind}/${r.name}`} cluster={cluster} kind={r.kind} name={r.name} ns={ns} defMap={defMap} note={r.note} />
               ))}
             </div>
           </CardContent>
         </Card>
+      )}
+      {/* 引用存在性在途：骨架占位（数据未到不显「无关联」，同端点卡三态口径） */}
+      {refsPending && (
+        <div className="space-y-1">
+          <Skeleton className="h-9 w-full" />
+        </div>
+      )}
+      {/* 引用查询失败 ≠ 不存在：显式报错条（同 selector-pods 失败口径） */}
+      {refsError && (
+        <Alert variant="destructive">
+          <AlertDescription>{tf('res:loadFailed', { msg: refsError })}</AlertDescription>
+        </Alert>
       )}
       {(chain.length > 0 || chainQ.isPending) && (
         <Card>

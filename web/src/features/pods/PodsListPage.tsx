@@ -1,4 +1,4 @@
-import { FileSearch, Loader2, MoreHorizontal, ScrollText, Search, SearchX, Trash2, X } from 'lucide-react'
+import { FileSearch, Loader2, ScrollText, Search, SearchX, Trash2, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { deleteObject, podsPath } from '@/api/client'
@@ -19,13 +19,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
 import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -33,6 +26,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { NamespaceFilter } from '@/components/NamespaceFilter'
 import { ExportButton } from '@/features/resources/ExportButton'
 import { ResourceDataTable } from '@/components/ResourceDataTable'
+import { rowOpsCol } from '@/components/RowOps'
 import { askAi } from '@/features/ai/askBus'
 import { RESOURCE_MAP, type Col } from '@/resources/registry'
 import { tf, useT } from '@/i18n'
@@ -243,41 +237,12 @@ export function PodsListPage() {
         value: p => p.metadata.creationTimestamp,
         render: p => <span className="font-mono text-xs text-muted-foreground">{age(p.metadata.creationTimestamp)}</span>,
       },
-      {
-        // 行级「更多」：处置入口（删除），交互同尾列问 AI 钮——stopPropagation 防行点击导航
-        key: 'ops', label: 'pods:colOps', width: '44px',
-        render: p => (
-          <span className="flex justify-end" onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  className="text-muted-foreground hover:text-foreground"
-                  aria-label={tf('pods:rowMenu', { name: p.metadata.name })}
-                >
-                  <MoreHorizontal className="size-3.5" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="min-w-32 text-popover-foreground">
-                <DropdownMenuItem onSelect={() => navigate(podHref(p))}>
-                  <FileSearch className="size-3.5" />
-                  {t('pods:menuDetail')}
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => navigate(`${podHref(p)}?tab=logs`)}>
-                  <ScrollText className="size-3.5" />
-                  {t('pods:tabLogs')}
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem variant="destructive" disabled={!canDelete} onSelect={() => setDelPod(p)}>
-                  <Trash2 className="size-3.5" />
-                  {t('res:delete')}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </span>
-        ),
-      },
+      // 行级「操作」列：全站 RowOps 基元（形态/宽 44px/菜单规约唯一来源），本页只声明操作项集合
+      rowOpsCol<Pod>(p => [
+        { key: 'detail', label: t('res:menuDetail'), icon: <FileSearch className="size-3.5" />, onSelect: () => navigate(podHref(p)) },
+        { key: 'logs', label: t('pods:tabLogs'), icon: <ScrollText className="size-3.5" />, onSelect: () => navigate(`${podHref(p)}?tab=logs`) },
+        { key: 'delete', label: t('res:delete'), icon: <Trash2 className="size-3.5" />, danger: true, allowed: canDelete, onSelect: () => setDelPod(p) },
+      ]),
     )
     return cs
   }, [allNs, usageMap, canDelete])
