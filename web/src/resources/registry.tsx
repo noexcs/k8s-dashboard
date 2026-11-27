@@ -84,7 +84,6 @@ import type {
   NetworkPolicy,
   Node,
   PersistentVolume,
-  PersistentVolumeClaim,
   PodDisruptionBudget,
   PriorityClass,
   ReplicaSet,
@@ -185,6 +184,24 @@ function PvClaimCell({ ns, name }: { ns: string; name: string }) {
       className="block min-w-0 truncate rounded font-mono text-xs hover:underline"
     >
       {ns}/{name}
+    </RouterLink>
+  )
+}
+
+// PVC 列表 volume 列单元：spec.volumeName → PV 详情链（PV 是 cluster scope，
+// detailRoute 用 'cluster' 占位段）。PvClaimCell 同款：行有 onClick 导航，列内链
+// stopPropagation；mono 截断风格同款。PV 现在是否存在由目标页诚实回答，
+// 绑定状态由同表 phase 列的 tone 色承担（Pending 行 volumeName 为空 → '-'）。
+function PvcVolumeCell({ name }: { name: string }) {
+  const { cluster } = useParams()
+  return (
+    <RouterLink
+      to={detailRoute(RESOURCE_MAP.PersistentVolume, cluster ?? '', 'cluster', name)}
+      onClick={e => e.stopPropagation()}
+      title={name}
+      className="block min-w-0 truncate rounded font-mono text-xs hover:underline"
+    >
+      {name}
     </RouterLink>
   )
 }
@@ -422,12 +439,42 @@ const endpointSliceCols: Col<EndpointSliceDoc>[] = [
   { key: 'ports', label: 'res:colPorts', width: '130px', value: epsPortsText, filter: 'text', render: o => cell(epsPortsText(o), 'font-mono text-xs') },
   { key: 'age', label: 'res:colAge', width: '60px', align: 'right', value: o => o.metadata.creationTimestamp, render: o => cell(age(o.metadata.creationTimestamp), 'text-xs text-muted-foreground') },
 ]
-const pvcCols: Col<PersistentVolumeClaim>[] = [
+// types.ts 的 PVC 窄类型没有 volumeName/resources 字段面，就地扩视图
+//（同 BindingDoc/SecretDoc 口径，按 API 原样列全所需字段）。
+interface PvcDoc extends K8sObject {
+  spec?: {
+    storageClassName?: string
+    /** 绑定后由控制器写入的 PV 名；未绑定（Pending）不存在该字段 */
+    volumeName?: string
+    /** 只取 requests.storage（容量列请求侧）；limits k8s 不用于 PVC */
+    resources?: { requests?: Record<string, string> }
+  }
+  status?: { phase?: string; capacity?: { storage?: string } }
+}
+
+// PVC 容量列文案（存储报告 ③-6 后半）：请求 spec.resources.requests.storage →
+// 实际 status.capacity.storage。两者都有且不等 = 扩容已提交未生效、静态卷大于申请
+// 这类运维要盯的事实，显式双值；不特别着色不造 tone。相等或无请求显单值；
+// 无实际容量（含未绑定）显 '-'：请求值不代表已交付容量，不能摆成已交付的样子。
+const pvcCapText = (o: PvcDoc): string | undefined => {
+  const req = o.spec?.resources?.requests?.storage
+  const act = o.status?.capacity?.storage
+  if (!act) return undefined
+  return req && req !== act ? `${req} → ${act}` : act
+}
+const pvcCols: Col<PvcDoc>[] = [
   { key: 'name', label: 'res:colName', value: o => o.metadata.name, filter: 'text', render: o => <span className="min-w-0 truncate font-medium" title={o.metadata.name}>{o.metadata.name}</span> },
   { key: 'ns', label: 'res:colNs', width: '100px', value: o => o.metadata.namespace, filter: 'select', render: o => cell(o.metadata.namespace, 'text-muted-foreground') },
   // #8 与 PV 表同色:Bound 绿 / Pending 琥珀 / Lost 兜底(同 phaseTone 口径)
   { key: 'phase', label: 'res:colPhase', width: '80px', value: o => o.status?.phase, filter: 'select', render: o => cell(o.status?.phase, toneText[phaseTone(o.status?.phase)]) },
-  { key: 'cap', label: 'res:colCapacity', width: '70px', align: 'right', value: o => o.status?.capacity?.storage, filter: 'text', render: o => cell(o.status?.capacity?.storage, 'font-mono text-xs') },
+  { key: 'cap', label: 'res:colCapacity', width: '70px', align: 'right', value: pvcCapText, filter: 'text', render: o => cell(pvcCapText(o), 'font-mono text-xs whitespace-nowrap') },
+  // 「这个申请占的是哪块盘」= PV claim 列的镜像(存储报告 ③-6 后半),紧邻状态/容量;未绑定 '-'
+  {
+    key: 'volume', label: 'sc:colVolume', width: '150px',
+    value: o => o.spec?.volumeName,
+    filter: 'text',
+    render: o => (o.spec?.volumeName ? <PvcVolumeCell name={o.spec.volumeName} /> : cell(undefined)),
+  },
   { key: 'sc', label: 'res:colStorageClass', width: '130px', value: o => o.spec?.storageClassName, filter: 'text', render: o => cell(o.spec?.storageClassName, 'font-mono text-xs') },
   { key: 'age', label: 'res:colAge', width: '60px', align: 'right', value: o => o.metadata.creationTimestamp, render: o => cell(age(o.metadata.creationTimestamp), 'text-xs text-muted-foreground') },
 ]
@@ -653,7 +700,7 @@ const RESOURCES: (
   | ResourceDef<NetworkPolicy>
   | ResourceDef<Endpoints>
   | ResourceDef<EndpointSliceDoc>
-  | ResourceDef<PersistentVolumeClaim>
+  | ResourceDef<PvcDoc>
   | ResourceDef<PersistentVolume>
   | ResourceDef<StorageClass>
   | ResourceDef<Node>
