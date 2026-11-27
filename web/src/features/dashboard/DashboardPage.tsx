@@ -1,18 +1,21 @@
-// 首页 /c/:cluster = 集群数据面板，布局即 shadcn block dashboard-01：
-// SectionCards（KPI 行）+ 交互面积图（集群资源趋势）+ 工作负载表（ResourceDataTable，与资源列表页同一渲染路径）。
+// 首页 /c/:cluster = 集群数据面板，布局即 shadcn block dashboard-01（行序按值班动线重排）：
+// SectionCards（KPI 行，卡可点直达对应列表）→ 值班一屏 + 最近改动 → 工作负载表（异常找红色的
+// 本职站第一排）→ 图表行（Prometheus 趋势、15s 自采样趋势等全部下沉，不再占黄金位）。
 // 全部真实数据：react-query 30s 轮询；趋势图 = 15s 采样查询缓存积累 30 分钟滚动窗口。
-import { useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { Loader2, TriangleAlert } from 'lucide-react'
 import { askAi } from '@/features/ai/askBus'
 import { useQuery } from '@tanstack/react-query'
 import { NavLink, useNavigate, useParams } from 'react-router-dom'
 import { list, namespacesPath } from '@/api/client'
 import { tf, useT } from '@/i18n'
-import type { Deployment, K8sObject, Node, Pod } from '@/api/types'
+import type { Deployment, Event as K8sEvent, K8sObject, Node, Pod } from '@/api/types'
 import { age, shortTime } from '@/lib/format'
 import { dispStale } from '@/lib/disp'
+import { LIST_GRID_ROW } from '@/lib/listGrid'
 import { cn } from '@/lib/utils'
-import { detailRoute, type Col } from '@/resources/registry'
+import { detailRoute, RESOURCE_MAP, type Col } from '@/resources/registry'
+import { DESTRUCTIVE, VERB_LABELS, type AuditEntry } from '@/features/audit/ChangeLogPage'
 import { ClusterTrendChart } from '@/components/dashboard/chart-area-interactive'
 import { ResourceDataTable } from '@/components/ResourceDataTable'
 import { WorkloadRowPods } from '@/features/resources/WorkloadRowPods'
@@ -284,6 +287,15 @@ return [
 ]
 }
 
+/** 值班卡行：全站列表行基元（h-10/border/hover 底色）同一来源，行即链接/按钮 */
+const DUTY_ROW = cn(
+  'flex last:border-b-0 disabled:cursor-default disabled:hover:bg-transparent',
+  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
+  LIST_GRID_ROW,
+)
+
+const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
 export function DashboardPage() {
   const t = useT()
   const navigate = useNavigate()
@@ -326,6 +338,19 @@ export function DashboardPage() {
     },
     refetchInterval: POLL_MS,
   })
+
+  // 值班卡「Warning 事件」行:Events 页同一 API 面(集群级 LIST),同页 30s 轮询节奏;
+  // 失败该行显式「–」,不塌成「没有事件」
+  const warnEvents = useQuery({
+    queryKey: ['dashboard', c, 'events'],
+    queryFn: () => list<K8sEvent>(c, '/api/v1/events'),
+    refetchInterval: POLL_MS,
+    retry: 0,
+  })
+  const warnCount = useMemo(
+    () => (warnEvents.data?.items ?? []).filter(e => e.type === 'Warning').length,
+    [warnEvents.data],
+  )
 
   // 工作负载表数据：4 个 kind 全部命名空间
   const workloads = useQuery({
@@ -447,6 +472,12 @@ export function DashboardPage() {
     const rows = workloads.data?.rows ?? []
     return onlyBad ? rows.filter((r) => !r.readyOk && !claimedOf(r, dispMap).state) : rows
   }, [onlyBad, workloads.data, dispMap])
+  // 值班卡「未认领异常工作负载」行=表上 onlyBad 的同页入口：开启筛选并把表格滚进视野
+  const workloadsRef = useRef<HTMLElement>(null)
+  const showBadWorkloads = () => {
+    setOnlyBad(true)
+    workloadsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
   const phaseCounts = useMemo(() => {
     const m: Record<string, number> = {}
     for (const p of s?.pods ?? []) m[p.status.phase] = (m[p.status.phase] ?? 0) + 1
@@ -520,6 +551,7 @@ export function DashboardPage() {
   const cards: KpiCard[] = [
     {
       label: t('sys:kpiNodes'),
+      to: `/c/${encodeURIComponent(c)}/r/Node`,
       value: s ? `${s.nodesReady}/${s.nodesTotal}` : '–',
       sub: s && s.nodesReady === s.nodesTotal && s.nodesTotal > 0 ? t('sys:allNodesReady') : t('sys:nodeReadiness'),
       hint: t('sys:nodeHint'),
@@ -532,16 +564,26 @@ export function DashboardPage() {
     },
     {
       label: t('sys:kpiPods'),
+      to: `/c/${encodeURIComponent(c)}/pods`,
       value: s ? String(s.pods.length) : '–',
-      // 语义色只落在异常 phase:整串 amber 会把 Running 11 / Succeeded 3 一起演成告警
+      // 语义色只落在异常 phase:整串 amber 会把 Running 11 / Succeeded 3 一起演成告警。
+      // 每个 phase 段=直达 ?status= 过滤的链接（?status= 是状态列的 URL 原语，见 PodsListPage）;
+      // relative z 浮在整卡覆盖层之上,段级直达优先于卡级直达
       sub: (() => {
         if (!s) return t('sys:podTotal')
         const segs = ['Running', 'Pending', 'Succeeded', 'Failed', 'Unknown']
           .filter((ph) => (phaseCounts[ph] ?? 0) > 0)
           .map((ph) => (
-            <span key={ph} className={cn('whitespace-nowrap', ph === 'Pending' || ph === 'Failed' || ph === 'Unknown' ? 'text-caution' : undefined)}>
+            <NavLink
+              key={ph}
+              to={`/c/${encodeURIComponent(c)}/pods?status=${encodeURIComponent(ph)}`}
+              className={cn(
+                'relative z-[2] whitespace-nowrap rounded-sm underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+                ph === 'Pending' || ph === 'Failed' || ph === 'Unknown' ? 'text-caution' : undefined,
+              )}
+            >
               {ph} {phaseCounts[ph]}
-            </span>
+            </NavLink>
           ))
         if (!segs.length) return t('sys:podTotal')
         return segs.reduce<ReactNode[]>((acc, el, i) => (i ? [...acc, ' · ', el] : [el]), [])
@@ -553,6 +595,7 @@ export function DashboardPage() {
     },
     {
       label: t('sys:kpiDeployments'),
+      to: `/c/${encodeURIComponent(c)}/r/Deployment`,
       value: s ? `${s.depReady}/${s.depDesired}` : '–',
       sub: s && s.depReady === s.depDesired ? t('sys:allReplicasReady') : t('sys:replicaReadiness'),
       hint: t('sys:replicasRatio'),
@@ -565,6 +608,7 @@ export function DashboardPage() {
     },
     {
       label: t('sys:kpiNamespaces'),
+      to: `/c/${encodeURIComponent(c)}/r/Namespace`,
       value: s ? String(s.namespaces) : '–',
       sub: t('sys:namespaceTotal'),
       hint: t('sys:allNamespaces'),
@@ -579,69 +623,100 @@ export function DashboardPage() {
       {summary.isError && (
         // 概览失败此前表现为 KPI 卡永久骨架「–」，用户只会以为慢——错误必须可见
         <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-[13px] text-destructive-on-primary">
-          {tf('sys:loadFailed', { msg: summary.error instanceof Error ? summary.error.message : String(summary.error) })}
+          {tf('sys:loadFailed', { msg: errMsg(summary.error) })}
         </div>
       )}
       <SectionCards cards={cards} />
       {/* 巡检状态条按用户要求整段移除(含「上一次巡检/已开启/下一次约」心跳);
-          巡检动态仍可见:表头「上次巡检 +N 新异常」chip(:714)与巡检页本身 */}
-      <PromClusterTrend cluster={c} />
-      {/* 图表层级:趋势为主图占 3 列,副本柱状图为次、更小且不同形态(横条排行),并排不抢戏 */}
+          巡检动态仍可见:工作负载表头「上次巡检 +N 新异常」chip 与巡检页本身。
+          值班动线行序(报告 P0-2):KPI→值班一屏+最近改动→工作负载表→图表行;
+          自采样趋势开屏 15-30s 必空白,整行下沉出黄金位,卡的形态一概不动 */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
-        <div className="lg:col-span-3">
-          <ClusterTrendChart
-            samples={hist}
-            loading={histLoading}
-            error={metrics.isError ? t('sys:metricsFailed') : undefined}
-          />
-        </div>
-        <div className="lg:col-span-2">
-          <ChartCard title={tf('sys:barReplicasTitle')} sub={tf('sys:barReplicasSub', { n: Math.min(8, replicaBars.length) })} bodyClassName="flex-1 min-h-0">
-            {workloads.isLoading ? (
-              <Skeleton className="h-[300px]" />
-            ) : replicaBars.length ? (
-              <WorkloadReplicaBars items={replicaBars} fill />
-            ) : (
-              <div className="flex h-[300px] items-center justify-center px-6 text-center text-sm text-muted-foreground">
-                {tf('sys:barReplicasEmpty')}
-              </div>
-            )}
-          </ChartCard>
-        </div>
-      </div>
-      {/* 第二行图表:重启榜=谁在 CrashLoop(常态只有零星几根柱,占 2 列),ns 分布=体量在哪(柱多,占 3 列) */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
-        <div className="lg:col-span-2">
-          <ChartCard title={tf('sys:barRestartsTitle')} sub={tf('sys:barRestartsSub', { n: Math.min(8, restartBars.length) })}>
-            {summary.isLoading ? (
-              <Skeleton className="h-[250px]" />
-            ) : restartBars.length ? (
-              <RestartBars items={restartBars} />
-            ) : (
-              <div className="flex h-[250px] items-center justify-center text-sm text-muted-foreground">
-                {tf('sys:barRestartsEmpty')}
-              </div>
-            )}
-          </ChartCard>
-        </div>
-        <div className="lg:col-span-3">
-          <ChartCard title={tf('sys:barNsTitle')} sub={tf('sys:barNsSub', { n: Math.min(8, nsBars.length) })}>
-            {workloads.isLoading ? (
-              <Skeleton className="h-[250px]" />
-            ) : nsBars.length ? (
-              <WorkloadReplicaBars items={nsBars} />
-            ) : (
-              <div className="flex h-[250px] items-center justify-center px-6 text-center text-sm text-muted-foreground">
-                {tf('sys:barReplicasEmpty')}
-              </div>
-            )}
-          </ChartCard>
-        </div>
+        {/* 值班一屏:四类异常一行一问,每行直达对应过滤视图;数据全部来自本页既有查询面
+            (summary/events/workloads+处置态 join),零新请求面。诚实三态:未到=骨架、
+            读不到=「–」(title 给原因)、真·没有才显 0/「无」 */}
+        <ChartCard title={t('dash:dutyTitle')} sub={t('dash:dutySub')} className="lg:col-span-3">
+          <div className="-mx-3">
+            <NavLink to={`/c/${encodeURIComponent(c)}/r/Node`} className={DUTY_ROW}>
+              <span className="text-muted-foreground">{t('dash:dutyNodes')}</span>
+              {s ? (
+                <span className={cn('ml-auto font-medium tabular-nums', s.nodesTotal - s.nodesReady > 0 && 'text-caution')}>
+                  {s.nodesTotal - s.nodesReady}
+                </span>
+              ) : summary.isError ? (
+                <span className="ml-auto text-muted-foreground" title={tf('sys:loadFailed', { msg: errMsg(summary.error) })}>–</span>
+              ) : (
+                <Skeleton className="ml-auto h-4 w-8" />
+              )}
+            </NavLink>
+            <NavLink to={`/c/${encodeURIComponent(c)}/pods?status=${encodeURIComponent('Failed,Succeeded')}`} className={DUTY_ROW}>
+              <span className="text-muted-foreground">{t('dash:dutyTerminal')}</span>
+              {s ? (
+                <span className="ml-auto flex items-center gap-1.5 tabular-nums">
+                  {/* 尸体(可清)与成功(多半留档)分开读, Failed>0 才配 caution */}
+                  <span className={cn('font-medium', (phaseCounts.Failed ?? 0) > 0 ? 'text-caution' : 'text-muted-foreground')}>
+                    Failed {phaseCounts.Failed ?? 0}
+                  </span>
+                  <span className="text-muted-foreground/60">·</span>
+                  <span className="text-muted-foreground">Succeeded {phaseCounts.Succeeded ?? 0}</span>
+                </span>
+              ) : summary.isError ? (
+                <span className="ml-auto text-muted-foreground" title={tf('sys:loadFailed', { msg: errMsg(summary.error) })}>–</span>
+              ) : (
+                <Skeleton className="ml-auto h-4 w-24" />
+              )}
+            </NavLink>
+            <NavLink to={`/c/${encodeURIComponent(c)}/events`} className={DUTY_ROW}>
+              <span className="text-muted-foreground">{t('dash:dutyWarn')}</span>
+              {warnEvents.data ? (
+                warnCount === 0 ? (
+                  <span className="ml-auto text-muted-foreground">{t('dash:dutyWarnNone')}</span>
+                ) : (
+                  <span className="ml-auto font-medium tabular-nums text-caution">{warnCount}</span>
+                )
+              ) : warnEvents.isError ? (
+                <span className="ml-auto text-muted-foreground" title={tf('sys:loadFailed', { msg: errMsg(warnEvents.error) })}>–</span>
+              ) : (
+                <Skeleton className="ml-auto h-4 w-8" />
+              )}
+            </NavLink>
+            {/* 异常工作负载=同页动作:开启表上「仅看异常」并滚到表;计数口径与工作负载表头
+                chip 完全同源(未认领=异常∩无处置态),两屏同数 */}
+            <button
+              type="button"
+              onClick={showBadWorkloads}
+              title={t('dash:dutyWorkloadsTitle')}
+              disabled={!workloads.data || workloads.isError || badCount === 0}
+              className={DUTY_ROW}
+            >
+              <span className="text-muted-foreground">{t('dash:dutyWorkloads')}</span>
+              {workloads.data ? (
+                dispQ.isPending ? (
+                  // 未认领=行集∩处置态:处置态未到先给骨架——按空处置态硬算会把全部异常演成「未认领」
+                  <Skeleton className="ml-auto h-4 w-8" />
+                ) : dispQ.isError ? (
+                  <span className="ml-auto font-medium tabular-nums text-caution" title={tf('sys:onlyBadUnreadable', { total: badCount })}>
+                    {badCount}
+                  </span>
+                ) : (
+                  <span className={cn('ml-auto font-medium tabular-nums', unackCount > 0 ? 'text-caution' : 'text-muted-foreground')}>
+                    {unackCount}
+                  </span>
+                )
+              ) : workloads.isError ? (
+                <span className="ml-auto text-muted-foreground" title={tf('sys:loadFailed', { msg: errMsg(workloads.error) })}>–</span>
+              ) : (
+                <Skeleton className="ml-auto h-4 w-8" />
+              )}
+            </button>
+          </div>
+        </ChartCard>
+        <RecentChangesCard cluster={c} />
       </div>
       {/* 工作负载表：与资源列表页共用 ResourceDataTable（排序/列筛选/分页/行选择一体）。
           行点击进通用详情页；高频三件（是哪个 pod 卡住/聚合日志/重启）已在行内 Pods 弹层就地可做，
           副本调整·删除仍在详情页。 */}
-      <section className="flex flex-col gap-2">
+      <section ref={workloadsRef} className="flex flex-col gap-2">
         <div className="flex items-center gap-2">
           <div className="text-base font-medium">{t('ui:workloads')}</div>
           {badCount > 0 && (
@@ -742,11 +817,145 @@ export function DashboardPage() {
         />
         )}
       </section>
+      {/* 以下整片为图表区(值班动线降位后的位置):真实历史在前、自采样滚动窗在后 */}
+      <PromClusterTrend cluster={c} />
+      {/* 图表层级:趋势为主图占 3 列,副本柱状图为次、更小且不同形态(横条排行),并排不抢戏 */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
+        <div className="lg:col-span-3">
+          <ClusterTrendChart
+            samples={hist}
+            loading={histLoading}
+            error={metrics.isError ? t('sys:metricsFailed') : undefined}
+          />
+        </div>
+        <div className="lg:col-span-2">
+          <ChartCard title={tf('sys:barReplicasTitle')} sub={tf('sys:barReplicasSub', { n: Math.min(8, replicaBars.length) })} bodyClassName="flex-1 min-h-0">
+            {workloads.isLoading ? (
+              <Skeleton className="h-[300px]" />
+            ) : replicaBars.length ? (
+              <WorkloadReplicaBars items={replicaBars} fill />
+            ) : (
+              <div className="flex h-[300px] items-center justify-center px-6 text-center text-sm text-muted-foreground">
+                {tf('sys:barReplicasEmpty')}
+              </div>
+            )}
+          </ChartCard>
+        </div>
+      </div>
+      {/* 第二行图表:重启榜=谁在 CrashLoop(常态只有零星几根柱,占 2 列),ns 分布=体量在哪(柱多,占 3 列) */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
+        <div className="lg:col-span-2">
+          <ChartCard title={tf('sys:barRestartsTitle')} sub={tf('sys:barRestartsSub', { n: Math.min(8, restartBars.length) })}>
+            {summary.isLoading ? (
+              <Skeleton className="h-[250px]" />
+            ) : restartBars.length ? (
+              <RestartBars items={restartBars} />
+            ) : (
+              <div className="flex h-[250px] items-center justify-center text-sm text-muted-foreground">
+                {tf('sys:barRestartsEmpty')}
+              </div>
+            )}
+          </ChartCard>
+        </div>
+        <div className="lg:col-span-3">
+          <ChartCard title={tf('sys:barNsTitle')} sub={tf('sys:barNsSub', { n: Math.min(8, nsBars.length) })}>
+            {workloads.isLoading ? (
+              <Skeleton className="h-[250px]" />
+            ) : nsBars.length ? (
+              <WorkloadReplicaBars items={nsBars} />
+            ) : (
+              <div className="flex h-[250px] items-center justify-center px-6 text-center text-sm text-muted-foreground">
+                {tf('sys:barReplicasEmpty')}
+              </div>
+            )}
+          </ChartCard>
+        </div>
+      </div>
     </div>
   )
 }
 
 const RANGE_LABELS: Record<number, string> = { 3600: 'sys:promRange1h', 86_400: 'sys:promRange24h', 604_800: 'sys:promRange7d' }
+
+/**
+ * 首屏「最近改动」卡:J1 第三问「最近改了什么」不出首屏(报告 P1-2)。
+ * 数据=变更账面既有查询,与审计页同一 query key/同一请求形态(['audit-log', cluster, 'all']),
+ * 点「查看全部」跳过去命中缓存零重复请求。面板自身设置变更(verb=config,llmProviders 之类
+ * 自家配置流水)对值班是噪声,过滤后取最近 5 条;对象名与账面同款一跳详情。
+ * 审计 API 失败→可见错误行,绝不塌成「没有改动」。
+ */
+function RecentChangesCard({ cluster }: { cluster: string }) {
+  const t = useT()
+  const q = useQuery({
+    queryKey: ['audit-log', cluster, 'all'],
+    queryFn: async (): Promise<AuditEntry[]> => {
+      const res = await fetch(`/ai/audit?${new URLSearchParams({ limit: '300', cluster })}`)
+      if (!res.ok) throw new Error(String(res.status))
+      const data = (await res.json()) as { items?: AuditEntry[] }
+      // 后端异常可能 200 + {error} 形态;非数组进缓存会渲染崩,查询期就拒(审计页同款)
+      if (!Array.isArray(data?.items)) throw new Error('bad /ai/audit payload')
+      return data.items
+    },
+    refetchInterval: 15_000,
+    retry: 0,
+  })
+  const rows = useMemo(
+    () => (q.data ?? []).filter(e => e.cluster === cluster && e.verb !== 'config').slice(0, 5),
+    [q.data, cluster],
+  )
+  return (
+    <ChartCard
+      title={t('dash:changesTitle')}
+      sub={t('dash:changesSub')}
+      className="lg:col-span-2"
+      actions={
+        <NavLink to={`/c/${encodeURIComponent(cluster)}/audit`} className="shrink-0 text-xs text-muted-foreground hover:underline">
+          {t('dash:viewAll')}
+        </NavLink>
+      }
+    >
+      <div className="-mx-3">
+        {q.isPending && (
+          <div className="space-y-2 px-3 py-1">
+            {[0, 1, 2, 3].map(i => <Skeleton key={i} className="h-5 w-full" />)}
+          </div>
+        )}
+        {q.isError && (
+          <div className="mx-3 mb-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-[13px] text-destructive-on-primary">
+            {tf('sys:loadFailed', { msg: errMsg(q.error) })}
+          </div>
+        )}
+        {!q.isPending && !q.isError && rows.length === 0 && (
+          // 账面可达且过滤后确无集群写才说「没有」；读不到走上分支
+          <div className="px-3 py-3 text-sm text-muted-foreground">{t('dash:changesEmpty')}</div>
+        )}
+        {rows.map(e => {
+          const verb = VERB_LABELS[e.verb ?? ''] ? t(VERB_LABELS[e.verb ?? '']) : e.verb
+          // 对象链接与账面同判据：kind 在注册表且有 name 才一跳详情，否则保持纯文本
+          const def = e.kind ? RESOURCE_MAP[e.kind] : undefined
+          const link = def && e.name ? detailRoute(def, e.cluster ?? cluster, e.ns ?? 'cluster', e.name) : null
+          return (
+            <div key={`${e.ts}|${e.verb}|${e.target ?? ''}`} className={cn(LIST_GRID_ROW, 'h-9 flex last:border-b-0')}>
+              <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">{shortTime(e.ts, true)}</span>
+              <span className={cn('w-14 shrink-0 truncate text-xs', DESTRUCTIVE[e.verb ?? ''] && 'text-caution')} title={e.verb}>
+                {verb}
+              </span>
+              {link ? (
+                <NavLink to={link} className="min-w-0 flex-1 truncate font-mono text-[13px] hover:underline" title={`${e.target ?? ''}${e.summary ? ` · ${e.summary}` : ''}`}>
+                  {e.target ?? `${e.kind}/${e.name}`}
+                </NavLink>
+              ) : (
+                <span className="min-w-0 flex-1 truncate font-mono text-[13px] text-muted-foreground" title={e.summary ?? e.target}>
+                  {e.target ?? '–'}
+                </span>
+              )}
+            </div>
+          )
+        })}
+      </div>
+    </ChartCard>
+  )
+}
 
 /** Prometheus 真实历史（档位 1h/24h/7d，集群 CPU 总核数 / 内存总和工作集）；未配置/不可达整卡隐藏 */
 function PromClusterTrend({ cluster }: { cluster: string }) {

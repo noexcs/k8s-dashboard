@@ -7,6 +7,7 @@ import { STRINGS_INSPECT } from './strings.inspect'
 import { STRINGS_AI } from './strings.ai'
 import { STRINGS_CORE } from './strings.core'
 import { STRINGS_CRON } from './strings.cron'
+import { STRINGS_DASH } from './strings.dash'
 import { STRINGS_EXPORT } from './strings.export'
 import { STRINGS_HELM } from './strings.helm'
 import { STRINGS_PODS } from './strings.pods'
@@ -30,6 +31,7 @@ export type Entry = { zh: string; en: string }
 
 export const STRINGS: Record<string, Entry> = {
   ...STRINGS_CORE,
+  ...STRINGS_DASH,
   ...STRINGS_UI,
   ...STRINGS_AI,
   ...STRINGS_AICTX,

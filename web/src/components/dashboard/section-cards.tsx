@@ -1,4 +1,5 @@
 import type { ReactNode } from "react"
+import { Link } from "react-router-dom"
 import {
   Card,
   CardAction,
@@ -22,6 +23,10 @@ export interface KpiCard {
   /** 异常着色目标：'value' = 大数字本身即状态（如 0/1）；副行状态改为 sub 内嵌分段着色 */
   warn?: 'value'
   loading?: boolean
+  /** 直达目标列表路由：传入则整卡为真链接——悬停描边高亮、Tab+Enter 可达、Cmd/中键开新页
+   *  （与列表名称格同一键盘语义）。卡内更细的段级链接（如 Pod 卡 phase 段）自行
+   *  relative z-[2] 浮到覆盖层之上，二者互不吞点击 */
+  to?: string
 }
 
 function DeltaBadge({ delta, warn }: { delta: NonNullable<KpiCard['delta']>; warn?: boolean }) {
@@ -53,7 +58,23 @@ export function SectionCards({ cards }: { cards: KpiCard[] }) {
   return (
     <div className="grid grid-cols-1 gap-4 *:data-[slot=card]:bg-card *:data-[slot=card]:shadow-xs @xl/main:grid-cols-2 @5xl/main:grid-cols-4">
       {cards.map((c) => (
-        <Card key={c.label} className="@container/card">
+        <Card
+          key={c.label}
+          className={cn(
+            '@container/card',
+            // 可点卡悬停高亮:描边+阴影走既有 token,与 chip hover(bg-accent/50)同强度不抢戏
+            c.to && 'relative transition-colors hover:border-primary/40 hover:shadow-sm',
+          )}
+        >
+          {c.to && (
+            // stretched link(真 <a> 盖卡面):Enter/Cmd-点/中键开新页全部白得,无需自造键盘逻辑;
+            // 透明层不拦视觉,段级链接以更高 z-index 浮于其上各自直达
+            <Link
+              to={c.to}
+              aria-label={c.label}
+              className="absolute inset-0 z-[1] rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+            />
+          )}
           <CardHeader>
             <CardDescription>{c.label}</CardDescription>
             <CardTitle

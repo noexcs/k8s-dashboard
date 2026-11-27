@@ -17,7 +17,7 @@ import { shortTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { RESOURCE_MAP, detailRoute } from '@/resources/registry'
 
-interface AuditEntry {
+export interface AuditEntry {
   ts: string
   source: 'ai' | 'ui'
   cluster?: string
@@ -33,8 +33,9 @@ interface AuditEntry {
 }
 
 /** 账面 verb → i18n 标签。工具类复用 AI 页 ai:tool* 键（两页同词），审批/处置/交接类走 audit:verb*；
- *  未知 verb 原样显示（后端新增工具时账面不空洞），mono 原文留 title */
-const VERB_LABELS: Record<string, string> = {
+ *  未知 verb 原样显示（后端新增工具时账面不空洞），mono 原文留 title。
+ *  export：首屏「最近改动」卡同词渲染 verb，两页一本字典，禁止第二份表 */
+export const VERB_LABELS: Record<string, string> = {
   exec_pod: 'ai:toolExecPod',
   scale: 'ai:toolScale',
   patch: 'ai:toolPatchResource',
@@ -62,8 +63,8 @@ const VERB_LABELS: Record<string, string> = {
   handover_ack: 'audit:verbHandoverAck',
   config: 'audit:verbConfig',
 }
-/** 破坏性动作用 caution（与全站状态色一致）；其余中性 */
-const DESTRUCTIVE: Record<string, true> = {
+/** 破坏性动作用 caution（与全站状态色一致）；其余中性。export 同 VERB_LABELS（首屏摘要卡共用） */
+export const DESTRUCTIVE: Record<string, true> = {
   // UI 侧 verb（client.ts reportWrite）
   delete: true,
   evict: true,

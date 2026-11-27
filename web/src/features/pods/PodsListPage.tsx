@@ -1,5 +1,6 @@
 import { FileSearch, Loader2, ScrollText, Search, SearchX, Trash2, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { ColumnFiltersState } from '@tanstack/react-table'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { deleteObject, podsPath } from '@/api/client'
 import { toast } from 'sonner'
@@ -65,6 +66,32 @@ export function PodsListPage() {
     lastQ.current = v
     setFilterState(v)
   }
+  // ?status=：状态列筛选纳入 URL（?q/?p 同款原语：URL 单一来源、replace 写入不污染历史、
+  // lastX 守卫让前进后退照常回填、刷新/分享首屏即已过滤）。总览 KPI 卡 Failed 段 1 击直达
+  // 落地即此参数；此后列漏斗勾选/清空与本参数双向同步，表上永不出现「看不见的过滤」。
+  const [colFilters, setColFilters] = useState<ColumnFiltersState>(() => {
+    const s = searchParams.get('status')
+    return s ? [{ id: 'status', value: s.split(',').filter(Boolean) }] : []
+  })
+  const lastStatus = useRef(searchParams.get('status') ?? '')
+  useEffect(() => {
+    const cur = searchParams.get('status') ?? ''
+    if (cur === lastStatus.current) return
+    lastStatus.current = cur
+    setColFilters(prev => {
+      const rest = prev.filter(f => f.id !== 'status')
+      const value = cur.split(',').filter(Boolean)
+      return value.length ? [...rest, { id: 'status', value }] : rest
+    })
+  }, [searchParams])
+  useEffect(() => {
+    const value = (colFilters.find(f => f.id === 'status')?.value as string[] | undefined) ?? []
+    const want = value.join(',')
+    if (want === lastStatus.current) return
+    lastStatus.current = want
+    setSearchParams(s => { if (want) s.set('status', want); else s.delete('status'); return s }, { replace: true })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [colFilters])
   const [nsFilter, setNsFilter] = useState<string | null>(null)
   // 失效深链落地提示（App.tsx 通配符重定向时拼 ?lost=1）：本页就是通配符的落地页，
   // 不接这个参数用户只会看到地址被悄悄换掉。关闭即去参
@@ -337,6 +364,8 @@ export function PodsListPage() {
             nameHref={podHref}
             getRowClassName={p => ((highlight.current.get(p.metadata.uid) ?? 0) > Date.now() ? 'bg-accent' : undefined)}
             onFilteredCount={setFilteredCount}
+            columnFilters={colFilters}
+            onColumnFiltersChange={setColFilters}
             askRow={p => askAi(tf('ai:askDiagnoseRow', { kind: 'Pod', ns: p.metadata.namespace ?? '-', name: p.metadata.name }))}
           />
         )}

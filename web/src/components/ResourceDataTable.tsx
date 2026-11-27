@@ -13,6 +13,7 @@ import * as React from "react"
 import {
   columnFilteringFeature,
   columnVisibilityFeature,
+  constructFilterFn,
   createFilteredRowModel,
   createPaginatedRowModel,
   createSortedRowModel,
@@ -85,10 +86,15 @@ const features = tableFeatures({
   sortedRowModel: createSortedRowModel(),
   filterFns: {
     includesString: filterFn_includesString,
-    // 内置 arrIncludesSome 要求行值是数组（facets 场景）；k8s 列值是标量，
-    // 这里用「标量 ∈ 选中值数组」的语义
-    inSelected: (row, columnId, filterValue) =>
-      Array.isArray(filterValue) && filterValue.includes(String(row.getValue(columnId) ?? "")),
+    // 「标量 ∈ 选中值数组」语义（facets 场景内置 arrIncludesSome 要求行值是数组，k8s 列值是标量）。
+    // autoRemove 必须显式声明——内置 filterFns 全都有：取消末个勾选/点「清除」后 v9 把
+    // {value:null} 原样存进筛选态，行过滤仍按真筛选跑 filterFn，整表被误滤成 0 行。
+    inSelected: constructFilterFn({
+      filter: (dataValue, filterValue) =>
+        Array.isArray(filterValue) && filterValue.includes(String(dataValue ?? "")),
+      autoRemove: filterValue =>
+        filterValue == null || (Array.isArray(filterValue) && filterValue.length === 0),
+    }),
   },
   sortFns: {
     text: sortFn_text,
@@ -410,6 +416,8 @@ export function ResourceDataTable<T extends K8sObject>({
   nameHref,
   pageIndex,
   onPageIndexChange,
+  columnFilters: externalColumnFilters,
+  onColumnFiltersChange,
 }: {
   columns: Col<T>[]
   rows: T[]
@@ -432,9 +440,18 @@ export function ResourceDataTable<T extends K8sObject>({
   pageIndex?: number
   /** 页码变化回传（1 基；含越界钳位后的修正值，页面据此 replace 写 ?p=） */
   onPageIndexChange?: (pageIndex: number) => void
+  /** 列筛选同步（?status=，?q/?p 同款 URL 原语外推）：传入则列筛选唯一来源=页面状态
+   *  （Pods 列表把状态列接进 URL，KPI 卡 Failed 段 1 击直达即此机制）；列漏斗照常读写。
+   *  不传 = 内部状态（总览/事件/通用列表维持原样） */
+  columnFilters?: ColumnFiltersState
+  onColumnFiltersChange?: React.Dispatch<React.SetStateAction<ColumnFiltersState>>
 }) {
   const [sorting, setSorting] = React.useState<SortingState>([])
-  const [columnFilters, setColumnFilters] = React.useState<ColumnFiltersState>([])
+  // 列筛选来源二选一：页面受控（URL 接线）时内部 state 整个旁路，清空筛选/漏斗勾选都走回传；
+  // 非受控时维持原内部状态（同 pageIndex 的取舍）
+  const [innerColumnFilters, setInnerColumnFilters] = React.useState<ColumnFiltersState>([])
+  const columnFilters = externalColumnFilters ?? innerColumnFilters
+  const setColumnFilters = onColumnFiltersChange ?? setInnerColumnFilters
   const [columnVisibility, setColumnVisibility] = React.useState<ColumnVisibilityState>({})
   const [rowSelection, setRowSelection] = React.useState<RowSelectionState>({})
   // 每页行数跨会话持久化（参考 CLI）：全局一个值，切 kind/集群都沿用。
