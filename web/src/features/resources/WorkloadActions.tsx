@@ -31,7 +31,7 @@ import { Field, FieldContent, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { t, tf, useT } from '@/i18n'
 
-const WORKLOAD_KINDS: Record<string, true> = {
+export const WORKLOAD_KINDS: Record<string, true> = {
   Deployment: true,
   StatefulSet: true,
   DaemonSet: true,

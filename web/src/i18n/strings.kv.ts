@@ -49,6 +49,17 @@ export const STRINGS_KV: Record<string, Entry> = {
   },
   'kv:secretWarnConfirm': { zh: '确认保存', en: 'Save' },
 
+  // ---- 保存影响面（引用工作负载的后果提示，数据来自消费者索引） ----
+  'kv:cmImpactTitle': { zh: '确认保存 ConfigMap？', en: 'Save this ConfigMap?' },
+  'kv:impactEnv': {
+    zh: '{n} 个工作负载以环境变量引用：保存不会更新运行中 Pod 的环境变量，需重启其 Pod 生效',
+    en: '{n} workloads read it via env vars — running Pods need a restart to pick up new values',
+  },
+  'kv:impactVolume': {
+    zh: '挂载卷由 kubelet 同步后生效（约 1 分钟）',
+    en: 'Mounted volumes take effect once kubelet syncs them (~1 min)',
+  },
+
   // ---- 保存 ----
   'kv:save': { zh: '保存', en: 'Save' },
   'kv:saved': { zh: '已保存 {name}', en: 'Saved {name}' },

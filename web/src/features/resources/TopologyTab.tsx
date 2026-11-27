@@ -38,6 +38,7 @@ export function TopologyTab({
   refs,
   refsPending,
   refsError,
+  refsEmptyNote,
 }: {
   cluster: string
   ns: string
@@ -50,6 +51,8 @@ export function TopologyTab({
   /** 引用存在性查询在途 / 失败（Endpoints → 同名 Service 等）：透传给 RelatedTab 三态渲染 */
   refsPending?: boolean
   refsError?: string | null
+  /** 确证 0 引用时的口径文案（消费者 kind）：透传给 RelatedTab 空态 */
+  refsEmptyNote?: string
 }) {
   const t = useT()
   const params = useParams()
@@ -115,7 +118,7 @@ export function TopologyTab({
   // refs（如 Ingress 后端 Service）也算关联但无 ownerRef/selector 边可画：
   // 此时图形视图只剩孤立中心节点，直接落 RelatedTab 列表渲染引用行
   if (chain.length === 0 && !labelSelector) {
-    return <RelatedTab cluster={cluster} ns={ns} owners={owners} matchLabels={matchLabels} workloadKind={currentKind} workloadName={currentName} refs={refs} refsPending={refsPending} refsError={refsError} />
+    return <RelatedTab cluster={cluster} ns={ns} owners={owners} matchLabels={matchLabels} workloadKind={currentKind} workloadName={currentName} refs={refs} refsPending={refsPending} refsError={refsError} refsEmptyNote={refsEmptyNote} />
   }
 
   return (
@@ -134,7 +137,7 @@ export function TopologyTab({
       </TabsContent>
       <TabsContent value="list">
         {/* 列表 = RelatedTab 原样渲染（含加载骨架/空态文案） */}
-        <RelatedTab cluster={cluster} ns={ns} owners={owners} matchLabels={matchLabels} workloadKind={currentKind} workloadName={currentName} refs={refs} refsPending={refsPending} refsError={refsError} />
+        <RelatedTab cluster={cluster} ns={ns} owners={owners} matchLabels={matchLabels} workloadKind={currentKind} workloadName={currentName} refs={refs} refsPending={refsPending} refsError={refsError} refsEmptyNote={refsEmptyNote} />
       </TabsContent>
     </Tabs>
   )

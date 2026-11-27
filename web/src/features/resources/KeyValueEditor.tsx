@@ -20,6 +20,7 @@ import { ApiError, get, putObject } from '@/api/client'
 import type { K8sObject } from '@/api/types'
 import { tf, useT } from '@/i18n'
 import { itemPath } from '@/resources/registry'
+import type { ConfigConsumersState } from './ConfigConsumers'
 import { GatedButton } from '@/components/GatedButton'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -187,6 +188,7 @@ export function KeyValueEditor({
   obj,
   allowed,
   onSaved,
+  consumers,
 }: {
   cluster: string
   ns: string
@@ -196,6 +198,8 @@ export function KeyValueEditor({
   obj: Record<string, unknown>
   allowed: boolean
   onSaved?: () => void
+  /** 消费者索引（详情页传入）：保存确认追加「env 需重启 / 卷走 kubelet 同步」后果行；缺省=不提示 */
+  consumers?: ConfigConsumersState
 }) {
   const t = useT()
   const queryClient = useQueryClient()
@@ -280,14 +284,21 @@ export function KeyValueEditor({
 
   if (!kind) return null
 
+  // 保存影响面（P1#3）：env/envFrom 的值注入后不随保存更新（要重启 Pod），卷挂载由
+  // kubelet 同步。数据未到/失败时不提——没有确证数字就一个引用都不说。
+  const impactReady = consumers != null && !consumers.loading && consumers.error === null
+  const nEnv = impactReady ? consumers!.workloads.filter(w => w.methods.includes('env') || w.methods.includes('envFrom')).length : 0
+  const nVol = impactReady ? consumers!.workloads.filter(w => w.methods.includes('volume')).length : 0
+
   const Icon = kind === 'Secret' ? Lock : FileText
   const saveClick = () => {
     if (errors.length) {
       toast.error(errors[0]!)
       return
     }
-    // Secret 明文上传 + 集群内可见（base64 非加密）值得一次显式确认；ConfigMap 本无秘密性
-    if (kind === 'Secret') setConfirm(true)
+    // Secret 明文上传 + 集群内可见（base64 非加密）值得一次显式确认；ConfigMap 本无秘密性，
+    // 但被工作负载引用时保存前给一次后果确认（env 需重启 / 卷 kubelet 同步）
+    if (kind === 'Secret' || nEnv + nVol > 0) setConfirm(true)
     else void save()
   }
 
@@ -410,12 +421,23 @@ export function KeyValueEditor({
         </DialogContent>
       </Dialog>
 
-      {/* Secret 明文 value 的暴露面（TLS 传输 + 集群内 base64 可读）保存前强制确认一次 */}
+      {/* 保存确认：Secret = base64 非加密警告（强制）；ConfigMap = 仅被引用时出现。
+          下方追加消费者后果行（env 不自动更新需重启 / 卷由 kubelet 同步） */}
       <AlertDialog open={confirm} onOpenChange={v => !busy && setConfirm(v)}>
         <AlertDialogContent className="sm:max-w-lg">
           <AlertDialogHeader>
-            <AlertDialogTitle className="text-sm">{t('kv:secretWarnTitle')}</AlertDialogTitle>
-            <AlertDialogDescription className="text-[13px] leading-5">{t('kv:secretWarnDesc')}</AlertDialogDescription>
+            <AlertDialogTitle className="text-sm">
+              {kind === 'Secret' ? t('kv:secretWarnTitle') : t('kv:cmImpactTitle')}
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-[13px] leading-5">
+              {kind === 'Secret' && t('kv:secretWarnDesc')}
+              {nEnv > 0 && (
+                <span className="mt-2 block text-caution">{tf('kv:impactEnv', { n: nEnv })}</span>
+              )}
+              {nVol > 0 && (
+                <span className="mt-2 block">{t('kv:impactVolume')}</span>
+              )}
+            </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={busy}>{t('res:cancel')}</AlertDialogCancel>

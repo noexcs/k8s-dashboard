@@ -10,7 +10,7 @@ import { PauseRolloutButton } from './PauseRolloutButton'
 import { SetImageButton } from './SetImageButton'
 import { ExposeButton } from './ExposeButton'
 
-const ROLLBACKABLE: Record<string, true> = { Deployment: true, StatefulSet: true, DaemonSet: true }
+export const ROLLBACKABLE: Record<string, true> = { Deployment: true, StatefulSet: true, DaemonSet: true }
 
 export function WorkloadDeployActions({
   def,

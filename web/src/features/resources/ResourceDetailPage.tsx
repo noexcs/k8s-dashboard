@@ -17,17 +17,18 @@ import type { Event, K8sObject } from '@/api/types'
 import { cn } from '@/lib/utils'
 import { detailRoute, fmtCreated, itemPath, listRoute, RESOURCE_MAP, type AnyResourceDef } from '@/resources/registry'
 import { useCrds } from '@/resources/crds'
-import { ActionMenuItem, WorkloadActions, useAggLogsGate, WorkloadLogsMenuItem } from './WorkloadActions'
+import { ActionMenuItem, WorkloadActions, WORKLOAD_KINDS, useAggLogsGate, WorkloadLogsMenuItem } from './WorkloadActions'
 import { WorkloadLogsDialog } from './WorkloadLogsDialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { WorkloadDeployActions } from './WorkloadDeployActions'
+import { WorkloadDeployActions, ROLLBACKABLE } from './WorkloadDeployActions'
 import { eventReasonLabel, eventTypeLabel } from '@/lib/eventL10n'
 import { SectionTitle } from '@/components/SectionTitle'
 import { SetImageDialog } from './SetImageButton'
 import { ExposeDialog } from './ExposeButton'
 import { REVISION_KINDS, RevisionsTab } from './RevisionsTab'
 import { TopologyTab } from './TopologyTab'
-import { SecretValues } from './SecretValues'
+import { ConfigMapValues, SecretValues } from './SecretValues'
+import { CONFIG_CONSUMER_KINDS, ConfigConsumersCard, methodLabel, useConfigConsumers, type ConfigConsumersState } from './ConfigConsumers'
 import { ChangeTraceCard } from './ChangeTraceCard'
 import { CronJobActions } from './CronJobActions'
 import { JobActions } from './JobActions'
@@ -185,6 +186,11 @@ function DetailBody({
   const [cloneOpen, setCloneOpen] = useState(false)
   // 头栏唯一「更多」：聚合日志/暂停/改镜像/暴露/克隆统一收纳（F10，11 按钮等权墙）
   const canLogs = useAggLogsGate(cluster, ns)
+  // 菜单除噪（P1#7）：聚合日志只对「有自己的 Pod 且日志弹窗支持聚合」的 kind 渲染——RBAC 通过≠kind 适用，
+  // Secret 名找 Pod 只会点开空弹窗；Job 不在 WORKLOAD_KINDS(无 scale/restart)但 Pod 日志真实存在,
+  // 且 Jobs 行菜单同源可用——详情不给即倒退,单独并入;克隆前的分隔线仅在上方确有动作项时出现
+  const menuLogs = WORKLOAD_KINDS[def.kind] !== undefined || def.kind === 'Job'
+  const menuAboveClone = menuLogs || ROLLBACKABLE[def.kind] !== undefined
   const [logsOpen, setLogsOpen] = useState(false)
   // 「更多」菜单项的对话框宿主（菜单收起会卸载 Content，状态必须在这里）
   const [imageOpen, setImageOpen] = useState(false)
@@ -255,9 +261,42 @@ function DetailBody({
   // 404 是确证的「没有」，不是取不到：不报错条，走诚实空态
   const sameSvcMissing = sameSvcQ.error instanceof ApiError && sameSvcQ.error.status === 404
 
-  // Ingress「关联」：后端 Service 无 ownerRef/selector，此前一律显示「无关联资源」——
-  // rules/defaultBackend 里的 service 引用本身就是关联资源，提取出来逐条链接
+  // 消费者索引（P0#1）：CM/Secret/SA 的「引用工作负载」卡与关联 tab 共用这一次 hook 调用
+  //（同数据源），数据来自同 ns Pod watch，Pod 消失后卡与 refs 自动归零。
+  const consumers = useConfigConsumers(cluster, ns, def.kind, name)
+  const trackedConsumers = CONFIG_CONSUMER_KINDS[def.kind] === true && ns !== 'cluster'
+  const { workloads: consumerWorkloads, pods: consumerPods, loading: consumersLoading, error: consumersError } = consumers
+
+  // 删 PVC 的后果行（P1#4）：回收策略写在绑定的 PV 上，spec.volumeName → 1 次 GET 即得
+  const pvcVolumeName =
+    def.kind === 'PersistentVolumeClaim' && ns !== 'cluster'
+      ? String((parsed?.spec as { volumeName?: unknown } | undefined)?.volumeName ?? '')
+      : ''
+  const pvQ = useQuery({
+    queryKey: ['pv-reclaim', cluster, pvcVolumeName],
+    enabled: pvcVolumeName !== '',
+    staleTime: 30_000,
+    retry: 0,
+    queryFn: () =>
+      get<K8sObject & { spec?: { persistentVolumeReclaimPolicy?: string } }>(
+        cluster,
+        `/api/v1/persistentvolumes/${encodeURIComponent(pvcVolumeName)}`,
+      ),
+  })
+  const reclaimPolicy = pvQ.data?.spec?.persistentVolumeReclaimPolicy ?? ''
+
+  // 引用三态（在途/失败/确证为空）统一走 refs/refsPending/refsError 通道。
+  // Ingress 补充：后端 Service 无 ownerRef/selector，rules/defaultBackend 里的引用即关联
   const relatedRefs = useMemo(() => {
+    if (trackedConsumers) {
+      // 在途/失败时数组给空，三态由 refsPending/refsError 表达（Endpoints 同款口径）
+      if (consumersLoading || consumersError !== null) return []
+      return [...consumerWorkloads, ...consumerPods].map(c => ({
+        kind: c.kind,
+        name: c.name,
+        note: c.methods.length > 0 ? c.methods.map(m => methodLabel(m, t)).join(' · ') : undefined,
+      }))
+    }
     if (def.kind === 'Endpoints') {
       // 存在（GET 成功）才有 ref；在途/失败时数组为空，三态由 refsPending/refsError 表达
       return sameSvcQ.isSuccess ? [{ kind: 'Service', name, note: t('res:relatedSameService') }] : []
@@ -273,13 +312,17 @@ function DetailBody({
     const db = spec?.defaultBackend?.service?.name
     if (db) names.add(db)
     return [...names].map(n => ({ kind: 'Service', name: n }))
-  }, [parsed, def.kind, sameSvcQ.isSuccess, name, t])
-  // 引用三态的「在途/失败」通道（Endpoints→同名 Service；Ingress 无此查询，恒 false/null）
-  const relatedRefsPending = def.kind === 'Endpoints' && ns !== 'cluster' && sameSvcQ.isPending
-  const relatedRefsError =
-    def.kind === 'Endpoints' && sameSvcQ.error != null && !sameSvcMissing
+  }, [parsed, def.kind, sameSvcQ.isSuccess, name, t, trackedConsumers, consumersLoading, consumersError, consumerWorkloads, consumerPods])
+  const relatedRefsPending =
+    (def.kind === 'Endpoints' && ns !== 'cluster' && sameSvcQ.isPending) || (trackedConsumers && consumersLoading)
+  const relatedRefsError = trackedConsumers
+    ? consumersError
+    : def.kind === 'Endpoints' && sameSvcQ.error != null && !sameSvcMissing
       ? sameSvcQ.error instanceof Error ? sameSvcQ.error.message : String(sameSvcQ.error)
       : null
+  // 消费者 kind 确证 0 引用：关联 tab 空态用「无工作负载引用」口径（而非通用「无关联资源」）
+  const relatedRefsEmptyNote =
+    trackedConsumers && !consumersLoading && consumersError === null ? t('res:consumersNone') : undefined
 
   // 克隆：剥除服务端字段后的源 YAML（打开对话框预填）
   const cloneYaml = useMemo(() => (parsed ? stripForClone(parsed as unknown as Record<string, unknown>) : undefined), [parsed])
@@ -398,6 +441,7 @@ function DetailBody({
                   name={name}
                   obj={parsed as unknown as Record<string, unknown>}
                   allowed={canUpdate}
+                  consumers={consumers}
                 />
               )}
               {/* HPA：指标 target/behavior 手写易错，表单化（编辑保留未知键并告警） */}
@@ -422,12 +466,12 @@ function DetailBody({
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="min-w-36 text-popover-foreground">
-                  <WorkloadLogsMenuItem allowed={canLogs} onSelect={() => setLogsOpen(true)} />
-                  <DropdownMenuSeparator />
+                  {menuLogs && <WorkloadLogsMenuItem allowed={canLogs} onSelect={() => setLogsOpen(true)} />}
+                  {menuLogs && <DropdownMenuSeparator />}
                   {def.scope === 'namespaced' && ns !== 'cluster' && (
                     <WorkloadDeployActions def={def} cluster={cluster} ns={ns} name={name} paused={deployPaused} menuMode onImage={() => setImageOpen(true)} onExpose={() => setExposeOpen(true)} />
                   )}
-                  {parsed && <DropdownMenuSeparator />}
+                  {parsed && menuAboveClone && <DropdownMenuSeparator />}
                   {parsed && (
                     <ActionMenuItem allowed={canCreate} onSelect={() => setCloneOpen(true)} icon={<Copy className="size-3.5" />} label={t('res:clone')} />
                   )}
@@ -525,7 +569,7 @@ function DetailBody({
           </div>
         )}
         <TabsContent value="overview" className={TAB_CONTENT_CLS}>
-          <Overview yamlText={yamlText} def={def} cluster={cluster} ns={ns} name={name} />
+          <Overview yamlText={yamlText} def={def} cluster={cluster} ns={ns} name={name} consumers={consumers} />
         </TabsContent>
         {parsed && (
           <TabsContent value="related" className={TAB_CONTENT_CLS}>
@@ -539,6 +583,7 @@ function DetailBody({
               refs={relatedRefs}
               refsPending={relatedRefsPending}
               refsError={relatedRefsError}
+              refsEmptyNote={relatedRefsEmptyNote}
             />
           </TabsContent>
         )}
@@ -600,6 +645,29 @@ function DetailBody({
             <AlertDialogTitle className="whitespace-nowrap">{tf('res:deleteTitle', { name })}</AlertDialogTitle>
             <AlertDialogDescription>
               {tf('res:deleteDesc', { kind: def.kind, name })}
+              {/* 后果行（P1#4）：引用数只报确证结果——在途/失败时沉默，绝不猜 0 */}
+              {(def.kind === 'ConfigMap' || def.kind === 'Secret') && !consumersLoading && consumersError === null && (
+                <span className={cn('mt-1.5 block', consumerWorkloads.length > 0 && 'text-caution')}>
+                  {tf('res:deleteRefCount', { n: consumerWorkloads.length })}
+                </span>
+              )}
+              {pvcVolumeName !== '' && (pvQ.isPending ? (
+                <span className="mt-1.5 block" role="note" aria-busy="true">{t('res:pvLoading')}</span>
+              ) : pvQ.isSuccess ? (
+                <span className={cn('mt-1.5 block', reclaimPolicy === 'Delete' && 'text-caution')}>
+                  {reclaimPolicy === 'Delete' || reclaimPolicy === 'Retain'
+                    ? tf('res:deletePvcBound', {
+                        pv: pvcVolumeName,
+                        policy: reclaimPolicy,
+                        effect: reclaimPolicy === 'Delete' ? t('res:reclaimDeleteEffect') : t('res:reclaimRetainEffect'),
+                      })
+                    : tf('res:deletePvcBoundShort', { pv: pvcVolumeName, policy: reclaimPolicy || '?' })}
+                </span>
+              ) : (
+                <span className="mt-1.5 block text-caution">
+                  {tf('res:queryFailed', { msg: pvQ.error?.message ?? t('res:unknownError') })}
+                </span>
+              ))}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -632,12 +700,15 @@ function Overview({
   cluster,
   ns,
   name,
+  consumers,
 }: {
   yamlText: string
   def: AnyResourceDef
   cluster: string
   ns: string
   name: string
+  /** CM/Secret/SA 消费者索引（DetailBody 的单次 hook 结果，关联 tab 同数据源） */
+  consumers: ConfigConsumersState
 }) {
   const t = useT()
   const obj = useMemo(() => {
@@ -748,6 +819,12 @@ function Overview({
           <ServiceEndpointsCard cluster={cluster} ns={ns} name={name} />
         )}
 
+        {/* 消费者卡（P0#1）：状态卡后、规格区前——改配置/删对象前要先知道「谁在用它」；
+            骨架/报错/「无工作负载引用」三态由卡内诚实渲染 */}
+        {CONFIG_CONSUMER_KINDS[def.kind] && ns !== 'cluster' && (
+          <ConfigConsumersCard cluster={cluster} consumers={consumers} />
+        )}
+
         {/* 语义密度上移至状态之后：13" 首屏必须能看到「跑什么版本/探针/配额」，
             UID/resourceVersion 这类低频追溯字段让位（评审外围建议 A） */}
         <PodSpecSection obj={obj as unknown as Record<string, unknown>} />
@@ -817,6 +894,9 @@ function Overview({
 
       {/* Secret：data 各键 base64 解码视图（掩码/展开/复制，仅本机解码） */}
       {obj.kind === 'Secret' && <SecretValues obj={obj as unknown as Record<string, unknown>} />}
+
+      {/* ConfigMap：data 明文卡（与 Secret 解码卡对称，P0#2：概览直接读值，不必进编辑弹窗） */}
+      {obj.kind === 'ConfigMap' && <ConfigMapValues obj={obj as unknown as Record<string, unknown>} />}
 
       {/* 变更追溯（managedFields）：全 kind 通用，看各控制器/客户端最后一次写入时间 */}
       <ChangeTraceCard cluster={cluster} path={itemPath(def, ns, name)} />

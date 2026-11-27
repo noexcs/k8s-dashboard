@@ -121,6 +121,7 @@ export function RelatedTab({
   refs,
   refsPending,
   refsError,
+  refsEmptyNote,
 }: {
   cluster: string
   ns: string
@@ -136,6 +137,8 @@ export function RelatedTab({
   refsPending?: boolean
   /** 引用查询失败（≠404 确证不存在）：诚实报错条，不塌成「无关联资源」假空态 */
   refsError?: string | null
+  /** 确证 0 引用时替代通用「无关联资源」的口径文案（消费者 kind：「无工作负载引用」） */
+  refsEmptyNote?: string
 }) {
   const t = useT()
   const { defs: crds } = useCrds(cluster)
@@ -175,7 +178,8 @@ export function RelatedTab({
   const chain: ChainItem[] = chainQ.data ?? owners?.map(o => ({ kind: o.kind, name: o.name, ns, def: defMap[o.kind] ?? null })) ?? []
 
   if (chain.length === 0 && !labelSelector && !refs?.length && !refsPending && !refsError) {
-    return <div className="py-8 text-center text-[13px] text-muted-foreground">{t('res:relatedNone')}</div>
+    // 消费者 kind（CM/Secret/SA）给出口径文案：「无工作负载引用」比通用「无关联资源」更准
+    return <div className="py-8 text-center text-[13px] text-muted-foreground">{refsEmptyNote || t('res:relatedNone')}</div>
   }
 
   return (
@@ -204,7 +208,8 @@ export function RelatedTab({
           <AlertDescription>{tf('res:loadFailed', { msg: refsError })}</AlertDescription>
         </Alert>
       )}
-      {(chain.length > 0 || chainQ.isPending) && (
+      {/* owners 不存在时 disabled query 恒 pending，不能据此渲染空卡（refs-only kind 露馅） */}
+      {(chain.length > 0 || (chainQ.isPending && !!owners?.length)) && (
         <Card>
           <CardContent className="pt-3">
             <SectionTitle>{t('res:relatedOwners')}</SectionTitle>

@@ -246,6 +246,14 @@ export const STRINGS_RES: Record<string, Entry> = {
   'res:relatedRefs': { zh: '引用(spec 声明的关联对象)', en: 'References (declared in spec)' },
   'res:relatedSameService': { zh: '同名 Service', en: 'Same-name Service' },
 
+  // —— 消费者索引（CM/Secret/SA 详情「引用工作负载」卡 + 关联 tab 同数据源） ——
+  'res:consumersTitle': { zh: '引用工作负载', en: 'Referenced by' },
+  'res:consumersCount': { zh: '被 {n} 个工作负载引用', en: 'Referenced by {n} workloads' },
+  'res:consumersPods': { zh: '{n} 个 Pod', en: '{n} Pods' },
+  'res:consumersNone': { zh: '无工作负载引用', en: 'Not referenced by any workload' },
+  'res:consumersMorePods': { zh: '另有 {n} 个 Pod 未列出', en: '{n} more Pods hidden' },
+  'res:methodVolume': { zh: '卷', en: 'volume' },
+
   // —— 行级「操作」基元（RowOps，全站列表共用；文案随基元从 pods 字典迁入）——
   'res:colOps': { zh: '操作', en: 'Actions' },
   'res:rowOpsMenu': { zh: '{name} 的行操作', en: 'Row actions for {name}' },
@@ -271,6 +279,13 @@ export const STRINGS_RES: Record<string, Entry> = {
   'res:reload': { zh: '重新加载', en: 'Reload' },
   'res:deleteTitle': { zh: '删除 {name}', en: 'Delete {name}' },
   'res:deleteDesc': { zh: '将永久删除 {kind}「{name}」，此操作不可恢复。确认删除？', en: 'Permanently delete {kind} "{name}"? This action cannot be undone.' },
+  // 删除确认的后果行（P1#4）：引用数（CM/Secret）与绑定 PV 回收策略（PVC），通用文案之外的事实补充
+  'res:deleteRefCount': { zh: '当前被 {n} 个工作负载引用', en: 'It is currently referenced by {n} workloads' },
+  'res:deletePvcBound': { zh: '绑定 PV {pv}，回收策略 {policy}——{effect}', en: 'Bound PV {pv}, reclaim policy {policy}: {effect}' },
+  'res:deletePvcBoundShort': { zh: '绑定 PV {pv}，回收策略 {policy}', en: 'Bound PV {pv}, reclaim policy {policy}' },
+  'res:reclaimDeleteEffect': { zh: 'PV 与数据将一并删除', en: 'the PV and its data will be deleted too' },
+  'res:reclaimRetainEffect': { zh: 'PV 将保留，数据不丢', en: 'the PV will be kept, data survives' },
+  'res:pvLoading': { zh: '绑定 PV 信息读取中…', en: 'Loading bound PV info…' },
   'res:yamlMissingKind': { zh: 'YAML 缺少 kind 字段', en: 'YAML is missing the kind field' },
   'res:yamlApplied': { zh: 'YAML 已应用', en: 'YAML applied' },
   'res:yamlParseFailed': { zh: 'YAML 解析失败', en: 'Failed to parse YAML' },
