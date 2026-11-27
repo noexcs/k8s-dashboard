@@ -42,6 +42,16 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import {
+  CodeBlock,
+  CodeBlockActions,
+  CodeBlockContent,
+  CodeBlockCopyButton,
+  CodeBlockHeader,
+  CodeBlockLine,
+  CodeBlockTitle,
+} from '@/components/ui/code-block'
+import { useHighlightedCode } from '@/hooks/use-highlighted-code'
 
 // ---------- 表单模型 ----------
 
@@ -387,6 +397,7 @@ export function HpaEditor({
   const yamlText = useMemo(() => stringify(body), [body])
   const warnings = useMemo(() => (obj ? collectLossy(obj) : []), [obj])
 
+  const yamlLines = useHighlightedCode(yamlText, 'yaml')
   const errors = [
     ...(!isEdit && (!NAME_RE.test(form.name.trim()) || form.name.trim().length > 253) ? [t('hpa:invalidName')] : []),
     ...[...new Set(issues)].map(k => t(k)),
@@ -586,7 +597,6 @@ export function HpaEditor({
             </div>
 
             <div className="flex min-h-0 flex-col gap-2 md:sticky md:top-0">
-              <span className="text-[13px] font-medium text-muted-foreground">{t('hpa:preview')}</span>
               {warnings.length > 0 && (
                 <p className="flex gap-1.5 rounded-md border border-caution/40 bg-caution/10 p-2 text-[13px] text-caution">
                   <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
@@ -600,9 +610,19 @@ export function HpaEditor({
                   ))}
                 </ul>
               )}
-              <pre className="max-h-[46vh] overflow-auto rounded-md bg-muted p-2 font-mono text-[13px]">
-                {yamlText}
-              </pre>
+              <CodeBlock size="sm" className="min-h-0">
+                <CodeBlockHeader>
+                  <CodeBlockTitle className="text-xs font-medium text-muted-foreground">{t('hpa:preview')}</CodeBlockTitle>
+                  <CodeBlockActions>
+                    <CodeBlockCopyButton value={yamlText} />
+                  </CodeBlockActions>
+                </CodeBlockHeader>
+                <CodeBlockContent wrap className="max-h-[46vh]">
+                  {yamlLines.map((line, i) => (
+                    <CodeBlockLine key={i}>{line}</CodeBlockLine>
+                  ))}
+                </CodeBlockContent>
+              </CodeBlock>
             </div>
           </div>
 

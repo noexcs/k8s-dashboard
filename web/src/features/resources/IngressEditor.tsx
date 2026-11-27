@@ -43,6 +43,7 @@ import {
   CodeBlockLine,
   CodeBlockTitle,
 } from '@/components/ui/code-block'
+import { useHighlightedCode } from '@/hooks/use-highlighted-code'
 import {
   Dialog,
   DialogContent,
@@ -646,6 +647,8 @@ export function IngressEditor({
 
   const { body, issues } = useMemo(() => buildBody(form, ns), [form, ns])
   const yamlText = useMemo(() => yamlStringify(body, { lineWidth: 0 }), [body])
+  // 与详情 YAML tab 同一 shiki 高亮链路（hook 内部未加载完时回退纯文本行）
+  const yamlLines = useHighlightedCode(yamlText, 'yaml')
   const warnings = useMemo(() => (obj ? collectLossy(obj) : []), [obj])
   const hostCandidates = useMemo(() => [...new Set(form.rules.map(r => r.host.trim()).filter(Boolean))], [form.rules])
 
@@ -839,7 +842,7 @@ export function IngressEditor({
                   </CodeBlockActions>
                 </CodeBlockHeader>
                 <CodeBlockContent wrap className="max-h-[46vh]">
-                  {yamlText.split('\n').map((line, i) => (
+                  {yamlLines.map((line, i) => (
                     <CodeBlockLine key={i}>{line}</CodeBlockLine>
                   ))}
                 </CodeBlockContent>
