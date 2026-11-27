@@ -2,6 +2,8 @@
 // 通用列表页/详情页/侧栏导航都从这里取数（Phase A 核心）。
 // 列渲染按 kind 窄类型（types.ts「通用资源页」节）；列表页在唯一渲染边界做一次转换。
 import type { ReactNode } from 'react'
+// lucide 已占用 Link(导航图标),路由链组件改名 RouterLink
+import { Link as RouterLink, useParams } from 'react-router-dom'
 import {
   Anchor,
   Bell,
@@ -94,6 +96,9 @@ import type {
   StorageClass,
 } from '@/api/types'
 import { age, fmtTime, shortTime } from '@/lib/format'
+import { severityTone, toneChip, toneText, type Tone } from '@/lib/tone'
+import { cn } from '@/lib/utils'
+import { Badge } from '@/components/ui/badge'
 import { NodeUsageCell } from '@/components/UsageCell'
 import { IngressClassCell } from '@/components/IngressClassCell'
 import { t } from '@/i18n'
@@ -145,6 +150,40 @@ function readyRatio(a: number | undefined, d: number | undefined): ReactNode {
   const total = d ?? 0
   const ok = total > 0 && avail >= total
   return <span className={`tabular-nums ${ok ? 'text-positive' : total > 0 && avail === 0 ? 'text-negative' : 'text-caution'}`}>{avail}/{total}</span>
+}
+
+// SC 默认判定口径 = 注解（含已弃用 beta 前缀键）值为 "true"，与 k8s 文档/kubectl/
+// headlamp 一致。只看注解不看 labels：真实集群（本地经 API 只读核实）只在
+// annotations 携带该信号，labels 口径会让徽章对真默认永远不亮。
+const SC_DEFAULT_KEYS = [
+  'storageclass.kubernetes.io/is-default-class',
+  'storageclass.beta.kubernetes.io/is-default-class',
+]
+const isDefaultSc = (o: StorageClass): boolean =>
+  SC_DEFAULT_KEYS.some(k => o.metadata.annotations?.[k] === 'true')
+
+// PV phase tone 口径:Bound=真实绑定(positive);Released=PVC 已删而卷仍挂着 claimRef,
+// 常需管理员介入清理→caution(severityTone 不认识该词, muted 兜底会漏报);
+// Available=空闲中性、Pending/Failed 交 severityTone 查表。
+const pvPhaseTone = (phase: string | undefined): Tone =>
+  phase === 'Bound' ? 'positive' : phase === 'Released' ? 'caution' : severityTone(phase)
+
+// PV 列表 claim 列单元:claimRef → PVC 详情链。Released 行照链——claimRef 仍是该卷
+// 最近的绑定事实,PVC 现在是否存在由目标页诚实回答,卷状态由同表 phase 列的 tone 色承担。
+// 行本身有 onClick 导航,列内链必须 stopPropagation(ResourceDataTable nameHref 格同款);
+// cluster 就地取自路由段,同 IngressClassCell/NsQuotaChip。
+function PvClaimCell({ ns, name }: { ns: string; name: string }) {
+  const { cluster } = useParams()
+  return (
+    <RouterLink
+      to={detailRoute(RESOURCE_MAP.PersistentVolumeClaim, cluster ?? '', ns, name)}
+      onClick={e => e.stopPropagation()}
+      title={`${ns}/${name}`}
+      className="block min-w-0 truncate rounded font-mono text-xs hover:underline"
+    >
+      {ns}/{name}
+    </RouterLink>
+  )
 }
 
 // ---------- 各 kind 的列 ----------
@@ -247,14 +286,35 @@ const pvcCols: Col<PersistentVolumeClaim>[] = [
 ]
 const pvCols: Col<PersistentVolume>[] = [
   { key: 'name', label: 'res:colName', value: o => o.metadata.name, filter: 'text', render: o => <span className="min-w-0 truncate font-medium" title={o.metadata.name}>{o.metadata.name}</span> },
-  { key: 'phase', label: 'res:colPhase', width: '90px', value: o => o.status?.phase, filter: 'select', render: o => cell(o.status?.phase) },
+  { key: 'phase', label: 'res:colPhase', width: '90px', value: o => o.status?.phase, filter: 'select', render: o => cell(o.status?.phase, toneText[pvPhaseTone(o.status?.phase)]) },
   { key: 'cap', label: 'res:colCapacity', width: '70px', align: 'right', value: o => o.spec?.capacity?.storage, filter: 'text', render: o => cell(o.spec?.capacity?.storage, 'font-mono text-xs') },
+  // 「这块盘是谁的」= PV 最重要的事实(存储报告 ③-6),紧邻容量/状态; Released 也链得到
+  {
+    key: 'claim', label: 'sc:colClaim', width: '150px',
+    value: o => (o.spec?.claimRef?.name ? `${o.spec.claimRef.namespace ?? ''}/${o.spec.claimRef.name}` : undefined),
+    filter: 'text',
+    render: o => (o.spec?.claimRef?.name ? <PvClaimCell ns={o.spec.claimRef.namespace ?? ''} name={o.spec.claimRef.name} /> : cell(undefined)),
+  },
   { key: 'reclaim', label: 'res:colReclaim', width: '80px', value: o => o.spec?.persistentVolumeReclaimPolicy, filter: 'select', render: o => cell(o.spec?.persistentVolumeReclaimPolicy) },
   { key: 'sc', label: 'res:colStorageClass', width: '130px', value: o => o.spec?.storageClassName, filter: 'text', render: o => cell(o.spec?.storageClassName, 'font-mono text-xs') },
   { key: 'age', label: 'res:colAge', width: '60px', align: 'right', value: o => o.metadata.creationTimestamp, render: o => cell(age(o.metadata.creationTimestamp), 'text-xs text-muted-foreground') },
 ]
 const storageClassCols: Col<StorageClass>[] = [
-  { key: 'name', label: 'res:colName', value: o => o.metadata.name, filter: 'text', render: o => <span className="min-w-0 truncate font-medium" title={o.metadata.name}>{o.metadata.name}</span> },
+  {
+    // 「默认」= 注解 is-default-class=true(SC_DEFAULT_KEYS 口径)。纯视觉标记:不进
+    // 排序/筛选 value;无默认时零噪声。多 SC 同标 true 是合法病态数据,徽章照显不警告。
+    key: 'name', label: 'res:colName', value: o => o.metadata.name, filter: 'text',
+    render: o => (
+      <span className="flex min-w-0 items-center gap-1.5">
+        <span className="min-w-0 truncate font-medium" title={o.metadata.name}>{o.metadata.name}</span>
+        {isDefaultSc(o) && (
+          <Badge variant="secondary" className={cn('h-4 shrink-0 px-1.5 py-0 text-xs font-normal', toneChip.positive)}>
+            {t('sc:valDefault')}
+          </Badge>
+        )}
+      </span>
+    ),
+  },
   { key: 'prov', label: 'res:colProvisioner', width: '180px', value: o => o.provisioner, filter: 'text', render: o => cell(o.provisioner, 'font-mono text-xs') },
   { key: 'reclaim', label: 'res:colReclaim', width: '80px', value: o => o.reclaimPolicy, filter: 'select', render: o => cell(o.reclaimPolicy) },
   { key: 'age', label: 'res:colAge', width: '60px', align: 'right', value: o => o.metadata.creationTimestamp, render: o => cell(age(o.metadata.creationTimestamp), 'text-xs text-muted-foreground') },

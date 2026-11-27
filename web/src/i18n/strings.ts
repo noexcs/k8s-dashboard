@@ -12,6 +12,7 @@ import { STRINGS_HELM } from './strings.helm'
 import { STRINGS_PODS } from './strings.pods'
 import { STRINGS_PF } from './strings.pf'
 import { STRINGS_RES } from './strings.res'
+import { STRINGS_SC } from './strings.sc'
 import { STRINGS_SECRET } from './strings.secret'
 import { STRINGS_SHELL } from './strings.shell'
 import { STRINGS_SYS } from './strings.sys'
@@ -40,6 +41,7 @@ export const STRINGS: Record<string, Entry> = {
   ...STRINGS_PODS,
   ...STRINGS_PF,
   ...STRINGS_RES,
+  ...STRINGS_SC,
   ...STRINGS_SECRET,
   ...STRINGS_SHELL,
   ...STRINGS_SYS,
