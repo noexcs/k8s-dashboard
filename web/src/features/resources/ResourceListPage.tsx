@@ -2,15 +2,16 @@
 // 任意注册表 kind：watch 实时 + 名称过滤 + 行点击进详情。
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { Copy, FileSearch, Loader2, Lock, PackageOpen, Plus, RotateCcw, ScrollText, Search, SearchX, Trash2, X } from 'lucide-react'
+import { Copy, FileSearch, FileText, HardDriveUpload, Loader2, Lock, PackageOpen, Plus, RotateCcw, ScrollText, Search, SearchX, Trash2, X } from 'lucide-react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { deleteObject, podsPath } from '@/api/client'
+import { deleteObject, list, podsPath } from '@/api/client'
 import { usePermissions, type PermissionCheck } from '@/hooks/usePermissions'
 import { useNodeMetrics } from '@/hooks/useMetrics'
 import { useWatch } from '@/hooks/useWatch'
 import { tf, useT } from '@/i18n'
 import { askAi } from '@/features/ai/askBus'
-import type { K8sObject } from '@/api/types'
+import type { K8sObject, PersistentVolumeClaim } from '@/api/types'
 import { cn } from '@/lib/utils'
 import { AnyResourceDef, colsFor, detailRoute, itemPath, listPath, listRoute, RESOURCE_MAP } from '@/resources/registry'
 import { useCrds } from '@/resources/crds'
@@ -20,6 +21,8 @@ import { Button } from '@/components/ui/button'
 import { NodeUsageContext } from '@/components/UsageCell'
 import { CreateResourceDialog, stripForClone, useDefMap } from './CreateResourceDialog'
 import { WorkloadLogsDialog } from './WorkloadLogsDialog'
+import { KeyValueEditor } from './KeyValueEditor'
+import { PvcExpandButton } from './PvcExpandButton'
 import { rowOpsCol, type RowOp } from '@/components/RowOps'
 import { BUILTIN_TEMPLATES } from './kindTemplates'
 import { ExportButton } from './ExportButton'
@@ -95,6 +98,9 @@ export function ResourceListPage() {
 
   return <ListBody def={def} cluster={cluster!} ns={ns} filter={filter} setFilter={setFilter} />
 }
+
+/** SC 行只取扩容相关字段（与 PvcExpandButton 的 StorageClassLike 同一事实来源） */
+type StorageClassRow = K8sObject & { allowVolumeExpansion?: boolean }
 
 function ListBody({
   def,
@@ -203,6 +209,9 @@ function ListBody({
   const canList = can(checks[0])
   const canCreate = can(checks[1])
   const canDelete = can(checks[2])
+  // 行级「编辑键值」（PUT）与「扩容」（PATCH 本体）的门：与详情页 KeyValueEditor /
+  // PvcExpandButton 接的 update 权限同一 SSAR 口径
+  const canUpdate = can(checks[3])
   // 批量重启：仅 RESTARTABLE kind；门随实际动作（rollout 注解=patch 本体；RS=delete pods）
   const canBulkRestart =
     def.kind in RESTARTABLE && (ROLLOUT_RESTARTABLE[def.kind] ? can(checks[4]) : can(checks[5]))
@@ -215,6 +224,24 @@ function ListBody({
     if (!isNode || !nodeMetrics.data) return null
     return new Map(nodeMetrics.data.map(m => [m.metadata.name, m]))
   }, [isNode, nodeMetrics.data])
+  // PVC 行「扩容」项的前提事实：全量 StorageClass 的 allowVolumeExpansion。
+  // 与详情页扩容按钮读的是同一事实，只是整页一次 LIST 摊薄；非 PVC 页不发这个请求。
+  const queryClient = useQueryClient()
+  const { data: scList } = useQuery({
+    queryKey: ['storageclasses', cluster],
+    queryFn: () => list<StorageClassRow>(cluster, '/apis/storage.k8s.io/v1/storageclasses'),
+    enabled: def.kind === 'PersistentVolumeClaim',
+    staleTime: 60_000,
+  })
+  const expandableScs = useMemo(
+    () => new Set((scList?.items ?? []).filter(s => s.allowVolumeExpansion === true).map(s => s.metadata.name)),
+    [scList],
+  )
+  // 把事实灌进 PvcExpandButton 自己的单 SC useQuery 缓存：宿主挂载瞬间数据就位，
+  // 否则预填时按钮正处于「检查 SC」禁用态，程序化触发会被吞（用户要再点第二次才出对话框）
+  useEffect(() => {
+    for (const sc of scList?.items ?? []) queryClient.setQueryData(['storageclass', cluster, sc.metadata.name], sc)
+  }, [scList, cluster, queryClient])
   // 导出用：列筛选后的行对象由表格在渲染期写入（列筛选状态在 ResourceDataTable 内部，
   // 用 ref 而非 state 回传，避免「新数组 → setState → 新数组」渲染死循环）
   const filteredRowsRef = useRef<K8sObject[] | null>(null)
@@ -226,6 +253,20 @@ function ListBody({
   const [rowLogs, setRowLogs] = useState<K8sObject | null>(null)
   // 克隆预填文本 + 源对象（标题「克隆自 kind/名」用）：同一动作设置、同一动作清空，合并一个 state 防错配
   const [clone, setClone] = useState<{ text: string; kind: string; name: string } | null>(null)
+  // 行级「编辑键值」（ConfigMap/Secret）与「扩容」（PVC）的页级宿主：KeyValueEditor /
+  // PvcExpandButton 是详情页「自带触发按钮、点开对话框」形态的原语，列表侧不复制对话框
+  // 也不新增组件——渲染进隐藏层，菜单选中后程序化触发。对话框本体走 Portal 渲染，不受
+  // hidden 影响；n 随每次选中自增，重复选同一行也能重新触发。
+  const [kvEdit, setKvEdit] = useState<{ o: K8sObject; n: number } | null>(null)
+  const kvHostRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (kvEdit) kvHostRef.current?.querySelector('button')?.click()
+  }, [kvEdit])
+  const [expandPvc, setExpandPvc] = useState<{ o: K8sObject; n: number } | null>(null)
+  const expandHostRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (expandPvc) expandHostRef.current?.querySelector('button')?.click()
+  }, [expandPvc])
   const defMap = useDefMap(cluster)
   // 注：enabled 只能用 SSR 结果门控（canList）；error 兜底的 forbidden 在 useWatch 之后才能算出
   const { items, lastSync, reconnecting, error, forbidden: watchForbidden } = useWatch<K8sObject>({
@@ -236,13 +277,19 @@ function ListBody({
   // 403 信号直接用 useWatch 的权威判定（status===403）；旧的正则匹配文案在代理层
   // 改写错误体时会漏判，把权限拒绝渲染成「暂无资源」假空态
   const forbidden = !canList || watchForbidden
-  // 行级「操作」列（报告 T3 首批铺开：Deployments/Jobs）：kind → 操作项集合+RBAC 门+危险级
-  // 的声明式声明，渲染形态由 RowOps 基元统一。既有能力一律链过去不新建：详情=行点击同款
-  // 路由；聚合日志=WorkloadLogsDialog 原语；克隆=CreateResourceDialog+stripForClone；
-  // 删除=页级确认框（deleteObject+toast，文案同详情页）。扩缩容/重启沿用详情页既有实现
-  // （HPA 托管判定在那些对话框内），行内不重复造。
+  // 行级「操作」列（报告 T3 首批 Deployments/Jobs → 报告⑥ 存储/配置域铺开）：kind →
+  // 操作项集合+RBAC 门+危险级的声明式声明，渲染形态由 RowOps 基元统一。既有能力一律链
+  // 过去不新建：详情=行点击同款路由；聚合日志=WorkloadLogsDialog 原语；编辑键值=
+  // KeyValueEditor 隐藏宿主；扩容=PvcExpandButton 隐藏宿主（SC 预检/只增校验都在其内）；
+  // 克隆=CreateResourceDialog+stripForClone；删除=页级确认框（deleteObject+toast，文案同
+  // 详情页）。扩缩容/重启沿用详情页既有实现（HPA 托管判定在那些对话框内），行内不重复造。
   const rowOpsFor = useMemo<((o: K8sObject) => RowOp[]) | null>(() => {
-    if (def.kind !== 'Deployment' && def.kind !== 'Job') return null
+    if (
+      def.kind !== 'Deployment' && def.kind !== 'Job' &&
+      def.kind !== 'ConfigMap' && def.kind !== 'Secret' &&
+      def.kind !== 'PersistentVolumeClaim' && def.kind !== 'PersistentVolume' &&
+      def.kind !== 'StorageClass' && def.kind !== 'ServiceAccount'
+    ) return null
     const detailOp = (o: K8sObject): RowOp => ({
       key: 'detail',
       label: t('res:menuDetail'),
@@ -258,29 +305,68 @@ function ListBody({
       allowed: canDelete,
       onSelect: () => setRowDel(o),
     })
-    if (def.kind === 'Deployment') return o => [detailOp(o), deleteOp(o)]
-    return o => [
-      detailOp(o),
-      { key: 'logs', label: t('res:aggLogs'), icon: <ScrollText className="size-3.5" />, allowed: canRowLogs, onSelect: () => setRowLogs(o) },
-      {
-        key: 'clone',
-        label: t('res:clone'),
-        icon: <Copy className="size-3.5" />,
-        allowed: canCreate,
-        onSelect: () => {
-          // LIST 行对象不带 kind（TypeMeta 只在列表级）；stripForClone 的 Job 特异消毒
-          // （剥 controller-uid/job-name 系统标签与 selector）按 kind 分支——补上列表
-          // def 的 kind（就是真相）才能走对分支，否则克隆预填残留计数标签
-          const kind = o.kind || def.kind
-          setClone({ text: stripForClone({ ...(o as unknown as Record<string, unknown>), kind }), kind, name: o.metadata.name })
-          setCreateOpen(true)
-        },
+    const cloneOp = (o: K8sObject): RowOp => ({
+      key: 'clone',
+      label: t('res:clone'),
+      icon: <Copy className="size-3.5" />,
+      allowed: canCreate,
+      onSelect: () => {
+        // LIST 行对象不带 kind（TypeMeta 只在列表级）；stripForClone 的 Job 特异消毒
+        // （剥 controller-uid/job-name 系统标签与 selector）按 kind 分支——补上列表
+        // def 的 kind（就是真相）才能走对分支，否则克隆预填残留计数标签
+        const kind = o.kind || def.kind
+        setClone({ text: stripForClone({ ...(o as unknown as Record<string, unknown>), kind }), kind, name: o.metadata.name })
+        setCreateOpen(true)
       },
-      deleteOp(o),
-    ]
+    })
+    if (def.kind === 'Deployment') return o => [detailOp(o), deleteOp(o)]
+    if (def.kind === 'Job') {
+      return o => [
+        detailOp(o),
+        { key: 'logs', label: t('res:aggLogs'), icon: <ScrollText className="size-3.5" />, allowed: canRowLogs, onSelect: () => setRowLogs(o) },
+        cloneOp(o),
+        deleteOp(o),
+      ]
+    }
+    if (def.kind === 'ConfigMap' || def.kind === 'Secret') {
+      // immutable 的对象 API 层拒 update（要先删重建）：编辑项与详情页的禁用按钮同样灰置，
+      // 不把用户领去撞 422
+      const kvOp = (o: K8sObject): RowOp => ({
+        key: 'kv',
+        label: t('kv:edit'),
+        icon: def.kind === 'Secret' ? <Lock className="size-3.5" /> : <FileText className="size-3.5" />,
+        allowed: canUpdate && !('immutable' in o && o.immutable === true),
+        onSelect: () => setKvEdit(p => ({ o, n: (p?.n ?? 0) + 1 })),
+      })
+      return o => [detailOp(o), kvOp(o), cloneOp(o), deleteOp(o)]
+    }
+    if (def.kind === 'ServiceAccount') return o => [detailOp(o), cloneOp(o), deleteOp(o)]
+    if (def.kind === 'PersistentVolume' || def.kind === 'StorageClass') return o => [detailOp(o), deleteOp(o)]
+    // PVC：「扩容」项沿用 PvcExpandButton 的 visible 判定（Bound + 绑定 SC）；
+    // allowVolumeExpansion 真相来自页级 SC 列表——已知不可扩容不出该项；真相未到
+    // （SC 列表加载中或读取失败/无权限）项灰置，不假装可操作
+    const scKnown = scList !== undefined
+    return o => {
+      const pvc = o as unknown as PersistentVolumeClaim
+      const sc = pvc.spec?.storageClassName ?? ''
+      if (pvc.status?.phase !== 'Bound' || sc === '') return [detailOp(o), deleteOp(o)]
+      const expandable = expandableScs.has(sc)
+      const ops: RowOp[] = [detailOp(o)]
+      if (expandable || !scKnown) {
+        ops.push({
+          key: 'expand',
+          label: t('pvc:expand'),
+          icon: <HardDriveUpload className="size-3.5" />,
+          allowed: canUpdate && expandable,
+          onSelect: () => setExpandPvc(p => ({ o, n: (p?.n ?? 0) + 1 })),
+        })
+      }
+      ops.push(deleteOp(o))
+      return ops
+    }
     // t/navigate 稳定（全局字典/路由单例），不入 deps——同 PodsListPage cols 口径
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [def, cluster, ns, canDelete, canCreate, canRowLogs])
+  }, [def, cluster, ns, canDelete, canCreate, canUpdate, canRowLogs, expandableScs, scList])
   // 必须 memo：colsFor 对无 d.columns 的 CRD 每次返回新数组，identity 抖动会连坐
   // ResourceDataTable 的 defs 每帧重建（rowsSig 保护全旁落）
   const cols = useMemo(
@@ -626,6 +712,33 @@ function ListBody({
           path={itemPath(def, rowLogs.metadata.namespace ?? ns ?? 'default', rowLogs.metadata.name)}
           name={rowLogs.metadata.name}
         />
+      )}
+      {/* 行级「编辑键值」（ConfigMap/Secret）：隐藏宿主 + 程序化触发直达对话框（见
+          kvEdit state 注释）。obj 必须补 kind——LIST 行不带 TypeMeta，组件认不出 kind
+          会渲染 null；保存后列表由 watch 收敛，无需 onSaved 刷新 */}
+      {kvEdit && (
+        <div ref={kvHostRef} className="hidden">
+          <KeyValueEditor
+            cluster={cluster}
+            ns={kvEdit.o.metadata.namespace ?? ns ?? 'default'}
+            name={kvEdit.o.metadata.name}
+            obj={{ ...(kvEdit.o as unknown as Record<string, unknown>), kind: def.kind }}
+            allowed={canUpdate}
+          />
+        </div>
+      )}
+      {/* 行级「扩容」（PVC）：PvcExpandButton 自带 SC 预检/只增校验/异步 resize 提示，
+          宿主只按行对象喂参（全部命名空间视图下 ns 取行自己的） */}
+      {expandPvc && (
+        <div ref={expandHostRef} className="hidden">
+          <PvcExpandButton
+            cluster={cluster}
+            ns={expandPvc.o.metadata.namespace ?? ns ?? 'default'}
+            name={expandPvc.o.metadata.name}
+            pvc={expandPvc.o as unknown as Record<string, unknown>}
+            allowed={canUpdate}
+          />
+        </div>
       )}
       <AlertDialog open={bulkOpen} onOpenChange={v => !bulkBusy && setBulkOpen(v)}>
         <AlertDialogContent>
