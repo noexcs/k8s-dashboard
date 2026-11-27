@@ -1,12 +1,31 @@
-import { Search, SearchX, X } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { FileSearch, Loader2, MoreHorizontal, ScrollText, Search, SearchX, Trash2, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { podsPath } from '@/api/client'
+import { deleteObject, podsPath } from '@/api/client'
+import { toast } from 'sonner'
 import type { Pod, WatchEvent } from '@/api/types'
+import { usePermissions, type PermissionCheck } from '@/hooks/usePermissions'
 import { usePodMetrics } from '@/hooks/useMetrics'
 import { useWatch } from '@/hooks/useWatch'
 import { age, fmtBytes, fmtCpu, parseQty, podHealth } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -42,6 +61,30 @@ export function PodsListPage() {
   }
   // Pod 详情路由：名称格链接（键盘/Cmd-点）与行点击共用
   const podHref = (p: Pod) => `/c/${cluster!}/ns/${p.metadata.namespace}/pods/${p.metadata.name}`
+
+  // 行级删除：与详情页/通用详情同一套原语（deleteObject + 确认框 + toast），全页一个对话框实例
+  const checks = useMemo<PermissionCheck[]>(
+    () => [{ verb: 'delete', group: '', version: 'v1', resource: 'pods', namespace: allNs ? undefined : ns }],
+    [allNs, ns],
+  )
+  const { can } = usePermissions(cluster!, checks)
+  const canDelete = can(checks[0])
+  const [delPod, setDelPod] = useState<Pod | null>(null)
+  const [deleting, setDeleting] = useState(false)
+  const delOwner = delPod?.metadata.ownerReferences?.[0]
+  const doDelete = useCallback(async () => {
+    if (!delPod) return
+    setDeleting(true)
+    try {
+      await deleteObject(cluster!, `${podsPath(delPod.metadata.namespace ?? 'default')}/${delPod.metadata.name}`, 'UI 删除 Pod')
+      toast.success(tf('res:deleted', { kind: 'Pod', name: delPod.metadata.name }))
+      setDelPod(null)
+    } catch (e) {
+      toast.error(tf('res:deleteFailed', { msg: e instanceof Error ? e.message : String(e) }))
+    } finally {
+      setDeleting(false)
+    }
+  }, [cluster, delPod])
 
   // watch 变更高亮：uid → 到期时间戳
   const highlight = useRef(new Map<string, number>())
@@ -179,9 +222,44 @@ export function PodsListPage() {
         value: p => p.metadata.creationTimestamp,
         render: p => <span className="font-mono text-xs text-muted-foreground">{age(p.metadata.creationTimestamp)}</span>,
       },
+      {
+        // 行级「更多」：处置入口（删除），交互同尾列问 AI 钮——stopPropagation 防行点击导航
+        key: 'ops', label: 'pods:colOps', width: '44px',
+        render: p => (
+          <span className="flex justify-end" onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="text-muted-foreground hover:text-foreground"
+                  aria-label={tf('pods:rowMenu', { name: p.metadata.name })}
+                >
+                  <MoreHorizontal className="size-3.5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="min-w-32 text-popover-foreground">
+                <DropdownMenuItem onSelect={() => navigate(podHref(p))}>
+                  <FileSearch className="size-3.5" />
+                  {t('pods:menuDetail')}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => navigate(`${podHref(p)}?tab=logs`)}>
+                  <ScrollText className="size-3.5" />
+                  {t('pods:tabLogs')}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem variant="destructive" disabled={!canDelete} onSelect={() => setDelPod(p)}>
+                  <Trash2 className="size-3.5" />
+                  {t('res:delete')}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </span>
+        ),
+      },
     )
     return cs
-  }, [allNs, usageMap])
+  }, [allNs, usageMap, canDelete])
   // 表头计数：列筛选生效后的行数（ResourceDataTable 回传）
   const [filteredCount, setFilteredCount] = useState<number | null>(null)
 
@@ -277,6 +355,27 @@ export function PodsListPage() {
           />
         )}
       </div>
+
+      {/* 行级删除确认：形态同通用详情页；文案按有无控制器属主分岔（有属主→说明会重建，裸 Pod→明确不会） */}
+      <AlertDialog open={delPod != null} onOpenChange={o => { if (!o && !deleting) setDelPod(null) }}>
+        <AlertDialogContent size="sm">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="whitespace-nowrap">{tf('res:deleteTitle', { name: delPod?.metadata.name ?? '' })}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {delOwner
+                ? tf('pods:deleteDescOwner', { name: delPod?.metadata.name ?? '', owner: `${delOwner.kind}/${delOwner.name}` })
+                : tf('pods:deleteDescBare', { name: delPod?.metadata.name ?? '' })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('res:cancel')}</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" disabled={deleting} onClick={() => void doDelete()}>
+              {deleting ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}
+              {t('res:delete')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }

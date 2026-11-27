@@ -15,6 +15,19 @@ export const STRINGS_PODS: Record<string, Entry> = {
   'pods:colRestarts': { zh: '重启', en: 'Restarts' },
   'pods:colReady': { zh: '就绪', en: 'Ready' },
   'pods:colNode': { zh: '节点', en: 'Node' },
+  'pods:colOps': { zh: '操作', en: 'Actions' },
+  'pods:rowMenu': { zh: '{name} 的行操作', en: 'Row actions for {name}' },
+  'pods:menuDetail': { zh: '查看详情', en: 'View details' },
+
+  // ---- 删除处置（详情头 + 列表行级共用；有无控制器属主两套如实文案）----
+  'pods:deleteDescOwner': {
+    zh: '将立即终止并删除 Pod「{name}」；其属主 {owner} 会自动补建一个新 Pod 顶上。确认删除？',
+    en: 'Pod "{name}" will be terminated and deleted now; its owner {owner} will recreate a replacement Pod. Delete?',
+  },
+  'pods:deleteDescBare': {
+    zh: '将立即终止并删除 Pod「{name}」。该 Pod 没有控制器属主，删除后不会重建。确认删除？',
+    en: 'Pod "{name}" will be terminated and deleted. It has no controller owner — nothing will recreate it. Delete?',
+  },
 
   // ---- PodDetailPage ----
   'pods:podNotFound': { zh: 'Pod 不存在', en: 'Pod not found' },

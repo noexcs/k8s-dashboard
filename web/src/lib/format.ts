@@ -1,4 +1,5 @@
 import type { Pod } from '@/api/types'
+import { severityTone, toneDot } from './tone'
 
 /** 人类可读时长：3d2h / 5m / 12s */
 export function age(ts?: string): string {
@@ -36,6 +37,32 @@ export function shortTime(ts?: string, sec = false): string {
   return `${date} ${sec ? `${hm}:${p(d.getSeconds())}` : hm}`
 }
 
+/** podWaitingReason 消费的容器状态子集：Pod 的 ContainerStatus 与总览 WorkloadRowPods 的宽松行形状都兼容 */
+export interface CrashEvidence {
+  restartCount?: number
+  state?: { waiting?: { reason?: string } | null; running?: unknown; terminated?: { reason?: string; exitCode?: number } | null } | null
+  lastState?: { terminated?: { reason?: string; exitCode?: number } | null } | null
+}
+
+/**
+ * 容器崩溃证据 SSOT（Pods 列表状态列 / Pod 详情头 / 总览 WorkloadRowPods 三处共用，
+ * 同一 Pod 不得在两屏给出不同说法）：waiting.reason（CrashLoopBackOff/ImagePullBackOff）
+ * 优先；刚重启的瞬时 waiting 尚未写入时退用 state.terminated（本次死因）或
+ * lastState.terminated（restartCount>0 才看上次）——phase=Running 也可能正在崩。
+ * Completed（正常退出）不算崩。
+ */
+export function podWaitingReason(cs: readonly CrashEvidence[]): string | null {
+  for (const c of cs) {
+    if (c.state?.waiting?.reason) return c.state.waiting.reason
+  }
+  for (const c of cs) {
+    // 刚崩（state.terminated）：直接给本次原因；重启窗口里（running）：给上次死因
+    const t = c.state?.terminated?.reason ?? ((c.restartCount ?? 0) > 0 ? c.lastState?.terminated?.reason : null)
+    if (t && t !== 'Completed') return t
+  }
+  return null
+}
+
 export interface PodHealth {
   key: 'running' | 'waiting' | 'crashed' | 'terminated' | 'pending'
   label: string
@@ -44,20 +71,20 @@ export interface PodHealth {
 
 export function podHealth(pod: Pod): PodHealth {
   const cs = pod.status.containerStatuses ?? []
-  const anyWaiting = cs.some(c => c.state.waiting)
-  const anyTerminated = cs.some(c => c.state.terminated)
   const allReady = cs.length > 0 && cs.every(c => c.ready)
   // 状态点一律用主题语义 token（与 PodDetailPage 容器行同色，禁止原始 Tailwind 调色板）
   if (pod.status.phase === 'Failed') return { key: 'terminated', label: 'Failed', dot: 'bg-negative' }
   if (pod.status.phase === 'Succeeded') return { key: 'terminated', label: 'Succeeded', dot: 'bg-muted-foreground' }
   if (pod.status.phase === 'Pending') return { key: 'pending', label: 'Pending', dot: 'bg-caution' }
-  if (anyWaiting) {
-    const w = cs.find(c => c.state.waiting)
-    const reason = w?.state.waiting?.reason ?? 'Waiting'
-    if (reason === 'CrashLoopBackOff') return { key: 'crashed', label: 'CrashLoopBackOff', dot: 'bg-negative' }
-    return { key: 'waiting', label: reason, dot: 'bg-caution' }
+  // 崩溃/等待原因走 podWaitingReason 单一来源：此前退避窗口落 anyTerminated→笼统
+  // 「Terminated」，phase=Running 旁自相矛盾且与总览 chip 互相变卦（报告 2.1-P1）
+  const reason = podWaitingReason(cs)
+  if (reason) {
+    const tone = severityTone(reason)
+    // 未入 severityTone 表的 reason（BackOff 类兜底等）本身就是异常事实，默认 negative
+    const t = tone === 'muted' ? ('negative' as const) : tone
+    return { key: t === 'caution' ? 'waiting' : 'crashed', label: reason, dot: toneDot[t] }
   }
-  if (anyTerminated) return { key: 'crashed', label: 'Terminated', dot: 'bg-negative' }
   if (allReady) return { key: 'running', label: 'Running', dot: 'bg-positive' }
   return { key: 'pending', label: 'Running (not ready)', dot: 'bg-caution' }
 }

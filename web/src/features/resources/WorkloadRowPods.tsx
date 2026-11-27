@@ -15,6 +15,7 @@ import { GatedButton } from '@/components/GatedButton'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { tf, useT } from '@/i18n'
+import { podWaitingReason } from '@/lib/format'
 import { severityTone, toneChip } from '@/lib/tone'
 import { useFlash } from '@/lib/useFlash'
 import type { K8sObject } from '@/api/types'
@@ -43,22 +44,6 @@ type RowPod = K8sObject & {
     phase?: string
     containerStatuses?: { restartCount?: number; state?: { waiting?: { reason?: string }; running?: unknown; terminated?: { reason?: string } }; lastState?: { terminated?: { reason?: string } } }[]
   }
-}
-
-/**
- * 容器崩溃证据：waiting.reason（CrashLoopBackOff/ImagePullBackOff）优先；刚重启的瞬时
- * waiting 尚未写入时退用 lastState.terminated（OOMKilled/Error）——phase=Running 也可能正在崩
- */
-function waitingReason(p: RowPod): string | null {
-  for (const cs of p.status?.containerStatuses ?? []) {
-    if (cs.state?.waiting?.reason) return cs.state.waiting.reason
-  }
-  for (const cs of p.status?.containerStatuses ?? []) {
-    // 刚崩（state.terminated）：直接给本次原因；重启窗口里（running）：给上次死因；Completed 不算崩
-    const t = cs.state?.terminated?.reason ?? ((cs.restartCount ?? 0) > 0 ? cs.lastState?.terminated?.reason : null)
-    if (t && t !== 'Completed') return t
-  }
-  return null
 }
 
 function restarts(p: RowPod): number {
@@ -358,7 +343,7 @@ export function WorkloadRowPods({ cluster, obj }: { cluster: string; obj: K8sObj
               {pods.map(p => {
                 const phase = p.status?.phase ?? 'Unknown'
                 const rs = restarts(p)
-                const reason = waitingReason(p)
+                const reason = podWaitingReason(p.status?.containerStatuses ?? [])
                 // 异常 chip 统一语义 bg-{tone}/10 text-{tone}：reason 走 severityTone；
                 // 未入表的 reason（BackOff 类）本身就是异常事实，默认 negative
                 const chipTone = reason ? (severityTone(reason) === 'muted' ? ('negative' as const) : severityTone(reason)) : ('caution' as const)

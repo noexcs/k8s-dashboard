@@ -1,7 +1,8 @@
-import { Check, FileQuestion, FileText, Loader2, PencilLine, RotateCcw } from 'lucide-react'
-import { useMemo, useState, type ReactNode } from 'react'
-import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { eventsPath, podsPath } from '@/api/client'
+import { Check, FileQuestion, FileText, Loader2, PencilLine, RotateCcw, Trash2 } from 'lucide-react'
+import { useCallback, useMemo, useState, type ReactNode } from 'react'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { deleteObject, eventsPath, podsPath } from '@/api/client'
+import { toast } from 'sonner'
 import type { Event, Pod } from '@/api/types'
 import { usePermissions, type PermissionCheck } from '@/hooks/usePermissions'
 import { usePodMetric } from '@/hooks/useMetrics'
@@ -49,6 +50,7 @@ import { TerminalView } from './Terminal'
 export function PodDetailPage() {
   const t = useT()
   const { lang } = useLang()
+  const navigate = useNavigate()
   const { cluster, ns, pod } = useParams()
   const { items, error, lastSync } = useWatch<Pod>({
     cluster: cluster!,
@@ -63,13 +65,15 @@ export function PodDetailPage() {
     params: { fieldSelector: `involvedObject.name=${pod}` },
   })
 
-  // YAML tab：RBAC（Apply 需 pods update）+ 共享 YAML 状态（查询/编辑/Apply/冲突）
+  // YAML tab：RBAC（Apply 需 pods update；头部处置需 pods delete）+ 共享 YAML 状态（查询/编辑/Apply/冲突）
   // 注意：与 useWatch 一样必须位于早退分支之前，否则 podObj 出现/消失时 hook 数量变化
   const checks = useMemo<PermissionCheck[]>(() => [
     { verb: 'update', group: '', version: 'v1', resource: 'pods', namespace: ns! },
+    { verb: 'delete', group: '', version: 'v1', resource: 'pods', namespace: ns! },
   ], [ns])
   const { can } = usePermissions(cluster!, checks)
   const canUpdate = can(checks[0])
+  const canDelete = can(checks[1])
   // tab ↔ URL 双向：?tab= 派生 + replace 写回。此前只挂载时读一次——PortLinks 同页
   // 跳「端口转发」的链接、刷新、分享链接全部失效（同路由 query 变化不 remount）。
   const [sp, setSp] = useSearchParams()
@@ -81,6 +85,22 @@ export function PodDetailPage() {
   const yaml = useYamlEdit({ cluster: cluster!, path: `${podsPath(ns!)}/${pod}` })
   // metrics-server 实时用量（Resources 卡 Usage 列）；无 metrics-server → 该列 '-'
   const podMetric = usePodMetric(cluster!, ns!, pod!)
+
+  // 删除处置：与通用详情同一套原语（deleteObject + 确认框 + toast），成功后回列表
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const doDelete = useCallback(async () => {
+    setDeleting(true)
+    try {
+      await deleteObject(cluster!, `${podsPath(ns!)}/${pod}`, 'UI 删除 Pod')
+      toast.success(tf('res:deleted', { kind: 'Pod', name: pod }))
+      navigate(`/c/${cluster}/ns/${ns}/pods`)
+    } catch (e) {
+      toast.error(tf('res:deleteFailed', { msg: e instanceof Error ? e.message : String(e) }))
+    } finally {
+      setDeleting(false)
+    }
+  }, [cluster, ns, pod, navigate])
 
   // 三态：error（RBAC/网络）→ 错误条；已同步但查无此 Pod → 404 空态；未同步 → 骨架
   if (error && !podObj) {
@@ -186,6 +206,16 @@ export function PodDetailPage() {
             >
               <PencilLine />
               {t('res:editYaml')}
+            </GatedButton>
+            <GatedButton
+              allowed={canDelete}
+              variant="ghost"
+              destructive
+              className="shrink-0"
+              onClick={() => setConfirmDelete(true)}
+            >
+              <Trash2 />
+              {t('res:delete')}
             </GatedButton>
           </>
         )}
@@ -513,6 +543,28 @@ export function PodDetailPage() {
           </AlertDialog>
         </TabsContent>
       </Tabs>
+
+      {/* 删除确认：形态同通用详情页（size=sm + destructive 动作钮）。文案按有无控制器属主
+          分岔——有属主如实说明「删除后由 XX 重建」，裸 Pod 明确「不会重建」，不粉饰后果 */}
+      <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
+        <AlertDialogContent size="sm">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="whitespace-nowrap">{tf('res:deleteTitle', { name: pod })}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {owner
+                ? tf('pods:deleteDescOwner', { name: pod, owner: `${owner.kind}/${owner.name}` })
+                : tf('pods:deleteDescBare', { name: pod })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('res:cancel')}</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" disabled={deleting} onClick={() => void doDelete()}>
+              {deleting ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}
+              {t('res:delete')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }
