@@ -699,6 +699,11 @@ function Overview({
         {def.kind === 'Ingress' && ns !== 'cluster' && (
           <IngressTrafficCard cluster={cluster} ns={ns} obj={obj as unknown as Record<string, unknown>} />
         )}
+        {/* CronJob 执行卡（P0）：人话状态摘要（上次调度/最近成功/运行中）+ 最近执行列表，
+            补上「列表有、详情没有」的执行史倒挂；置于 Pod 规格前——cron 用户先关心跑没跑成 */}
+        {def.kind === 'CronJob' && ns !== 'cluster' && (
+          <CronRunsCard cluster={cluster} ns={ns} obj={obj as unknown as CronRunsDoc} />
+        )}
 
         {/* 语义密度上移至状态之后：13" 首屏必须能看到「跑什么版本/探针/配额」，
             UID/resourceVersion 这类低频追溯字段让位（评审外围建议 A） */}
@@ -1007,6 +1012,143 @@ function HpaOwnerRow({ cluster, ns, kind, name }: { cluster: string; ns: string;
         </NavLink>
       }
     />
+  )
+}
+
+// ---- CronJobs 执行历史卡（P0，JTBD-3 主路径）----
+
+/** CronJob 执行卡读到的字段（api/types 的 CronJob 缺 lastSuccessTime/active，就地声明） */
+interface CronRunsDoc extends K8sObject {
+  status?: {
+    lastScheduleTime?: string
+    lastSuccessTime?: string
+    /** 在跑 Job 的 ObjectReference 数组：generic statusScalars 会跳过对象数组，这里数个数 */
+    active?: unknown[]
+  }
+}
+
+/** 反查到的 Job 用到的字段（K8sObject 不带 spec/status，batch/v1 Job 形状就地声明） */
+interface RunJob extends K8sObject {
+  spec?: { suspend?: boolean }
+  status?: {
+    conditions?: { type?: string; status?: string }[]
+    startTime?: string
+    completionTime?: string
+  }
+}
+
+type RunState = 'succeeded' | 'failed' | 'suspended' | 'running'
+
+const RUN_STATE_META: Record<RunState, { labelKey: string; tone: Tone }> = {
+  succeeded: { labelKey: 'res:succeededLabel', tone: 'positive' },
+  failed: { labelKey: 'res:colFailed', tone: 'negative' },
+  suspended: { labelKey: 'res:valSuspended', tone: 'caution' },
+  running: { labelKey: 'sys:jobRunning', tone: 'muted' },
+}
+
+/**
+ * Job 三态判定（+手动暂停）：conditions Complete/Failed 为准而非 failed 计数——
+ * backoffLimit 内 failed>0 仍在重试的 Job 说「失败」是造假。
+ */
+function jobRunState(j: RunJob): RunState {
+  const conds = j.status?.conditions ?? []
+  if (conds.some(c => c.type === 'Complete' && c.status === 'True')) return 'succeeded'
+  if (conds.some(c => c.type === 'Failed' && c.status === 'True')) return 'failed'
+  if (j.spec?.suspend === true) return 'suspended'
+  return 'running'
+}
+
+/** 执行时长：完成-开始（在跑的按当下钟，会随刷新变，与 age 列同语义）；无开始时间不编 */
+function runDuration(start?: string, end?: string): string | null {
+  if (!start) return null
+  const ms = (end ? new Date(end).getTime() : Date.now()) - new Date(start).getTime()
+  if (!Number.isFinite(ms) || ms < 0) return null
+  const s = Math.round(ms / 1000)
+  if (s < 60) return `${s}s`
+  const m = Math.floor(s / 60)
+  if (m < 60) return `${m}m${s % 60 ? ` ${s % 60}s` : ''}`
+  const h = Math.floor(m / 60)
+  return `${h}h${m % 60 ? ` ${m % 60}m` : ''}`
+}
+
+/**
+ * CronJob 概览执行卡：状态摘要（上次调度/最近成功/运行中——数据在当前对象 status 里，
+ * 零新增请求）+ 最近执行列表（列 ns 的 Jobs 客户端反查，同 HpaOwnerRow 套路：
+ * K8s≥1.27 调度 Job 带 batch.kubernetes.io/controller-uid=<cj uid> 标签，面板手动
+ * 触发的 Job 只挂 ownerRef——两路都认，否则「立即触发」那条会在自己的卡上失踪）。
+ */
+function CronRunsCard({ cluster, ns, obj }: { cluster: string; ns: string; obj: CronRunsDoc }) {
+  const t = useT()
+  const st = obj.status
+  const jobsQ = useQuery({
+    queryKey: ['cron-runs', cluster, ns],
+    queryFn: () => list<RunJob>(cluster, `/apis/batch/v1/namespaces/${encodeURIComponent(ns)}/jobs`),
+    staleTime: 30_000,
+    retry: 0,
+  })
+  const runs = useMemo(() => {
+    const uid = obj.metadata.uid
+    const isRun = (j: RunJob) =>
+      (j.metadata.labels?.['batch.kubernetes.io/controller-uid'] ?? '') === uid ||
+      (j.metadata.ownerReferences ?? []).some(r => r.kind === 'CronJob' && r.name === obj.metadata.name)
+    const sortKey = (j: RunJob) => j.status?.startTime ?? j.metadata.creationTimestamp ?? ''
+    return (jobsQ.data?.items ?? [])
+      .filter(isRun)
+      .sort((a, b) => sortKey(b).localeCompare(sortKey(a)))
+  }, [jobsQ.data, obj.metadata.uid, obj.metadata.name])
+
+  return (
+    <Card>
+      <CardContent className="pt-3">
+        <SectionTitle>{t('res:cronRunsTitle')}</SectionTitle>
+        <dl className="grid grid-cols-1 gap-x-8 gap-y-0 text-[13px] leading-5 sm:grid-cols-3">
+          <Item k={t('res:colLastSchedule')} v={fmtTime(st?.lastScheduleTime)} />
+          <Item k={t('sys:lastSuccess')} v={st?.lastSuccessTime ? fmtTime(st.lastSuccessTime) : t('sys:neverSucceeded')} />
+          <Item k={t('res:cronActiveRuns')} v={String(st?.active?.length ?? 0)} />
+        </dl>
+        {jobsQ.isPending ? (
+          // 数据未到给骨架：此刻显示「暂无执行记录」是拿未知冒充没有（诚实原则）
+          <div className="mt-3 space-y-1.5" aria-busy>
+            <Skeleton className="h-9 w-full" />
+            <Skeleton className="h-9 w-full opacity-60" />
+          </div>
+        ) : jobsQ.isError ? (
+          // 403/网络失败绝不塌成假空态——无权限看 Jobs 恰是最需要执行史的时刻
+          <Alert variant="destructive" className="mt-3">
+            <AlertTitle>{t('res:listError')}</AlertTitle>
+            <AlertDescription>
+              {tf('res:loadFailed', { msg: jobsQ.error instanceof Error ? jobsQ.error.message : String(jobsQ.error) })}
+            </AlertDescription>
+          </Alert>
+        ) : runs.length === 0 ? (
+          <div className="mt-2 text-[13px] text-muted-foreground">{t('res:cronNoRuns')}</div>
+        ) : (
+          <div className="mt-3 space-y-1.5">
+            {runs.map(j => {
+              const meta = RUN_STATE_META[jobRunState(j)]
+              const dur = runDuration(j.status?.startTime, j.status?.completionTime)
+              return (
+                <div key={j.metadata.uid} className="flex items-center gap-2 rounded-md border px-3 py-1.5 text-[13px]">
+                  <span className={cn('size-2 shrink-0 rounded-full', toneDot[meta.tone])} />
+                  <Link
+                    to={detailRoute(RESOURCE_MAP.Job, cluster, ns, j.metadata.name)}
+                    className="min-w-0 truncate font-mono text-xs hover:underline"
+                    title={j.metadata.name}
+                  >
+                    {j.metadata.name}
+                  </Link>
+                  <span className={cn('shrink-0', toneText[meta.tone])}>{t(meta.labelKey)}</span>
+                  <span className="ml-auto shrink-0 text-xs tabular-nums text-muted-foreground">
+                    {fmtTime(j.status?.startTime)} → {j.status?.completionTime ? fmtTime(j.status.completionTime) : '…'}
+                    {dur ? ` · ${dur}` : ''}
+                  </span>
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </CardContent>
+    </Card>
   )
 }
 

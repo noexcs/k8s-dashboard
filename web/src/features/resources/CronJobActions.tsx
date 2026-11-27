@@ -1,6 +1,7 @@
 // CronJob 头部动作：暂停/恢复调度（PATCH spec.suspend）+ 立即触发一次（等价
-// kubectl create job --from=cronjob/<name>）：从 spec.jobTemplate 复制出一次性 Job，
-// 挂 ownerReference 指向 CronJob，使手动 Job 随 CronJob 删除一起清理。
+// kubectl create job --from=cronjob/<name>，写集群动作，先 AlertDialog 确认再发请求）：
+// 从 spec.jobTemplate 复制出一次性 Job，挂 ownerReference 指向 CronJob，使手动 Job
+// 随 CronJob 删除一起清理。
 // 与 WorkloadActions 同款紧凑按钮；各自独立 RBAC 门控（suspend=cronjobs update，
 // trigger=jobs create），外层 allowed 是父级粗粒度门（false 时整块不渲染）。
 import { Loader2, Pause, Play, Zap } from 'lucide-react'
@@ -14,6 +15,16 @@ import { tf, useT } from '@/i18n'
 import type { K8sObject } from '@/api/types'
 import { detailRoute, itemPath, listPath, RESOURCE_MAP } from '@/resources/registry'
 import { GatedButton } from '@/components/GatedButton'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 
 // batch/v1 路径直接由 registry 的 def 字段拼出，避免手写出错
 const CRONJOB_DEF = { group: 'batch', version: 'v1', resource: 'cronjobs', scope: 'namespaced' } as const
@@ -83,6 +94,10 @@ export function CronJobActions({ cluster, ns, name, suspend, allowed }: CronJobA
 
   const [suspendBusy, setSuspendBusy] = useState(false)
   const [triggerBusy, setTriggerBusy] = useState(false)
+  // 触发是即时写集群（立刻起一个真跑的 Job）：轻确认后再发请求（形态同 NetworkPolicyEditor
+  // 写确认）；Job 名在打开确认框时定下，框内预览名即实际创建名，所见即所得。
+  const [confirmTrigger, setConfirmTrigger] = useState(false)
+  const [pendingJobName, setPendingJobName] = useState('')
 
   if (!allowed) return null
 
@@ -104,7 +119,7 @@ export function CronJobActions({ cluster, ns, name, suspend, allowed }: CronJobA
     }
   }
 
-  const doTrigger = async () => {
+  const doTrigger = async (jobName: string) => {
     setTriggerBusy(true)
     try {
       const cj = await get<CronJobFull>(cluster, cronjobPath)
@@ -130,7 +145,6 @@ export function CronJobActions({ cluster, ns, name, suspend, allowed }: CronJobA
           metadata: { ...templateMeta.metadata, labels: { ...(templateMeta.metadata?.labels ?? {}), ...extraLabels } },
         }
       }
-      const jobName = sanitizeName(`${name}-manual-${randSuffix()}`)
       await postObject(
         cluster,
         listPath(JOBS_LIST_DEF, ns),
@@ -151,6 +165,8 @@ export function CronJobActions({ cluster, ns, name, suspend, allowed }: CronJobA
         `手动触发 CronJob「${name}」`,
       )
       invalidate()
+      // 概览「执行历史」卡（ResourceDetailPage CronRunsCard 同键）：新 Job 落定即刷出
+      void queryClient.invalidateQueries({ queryKey: ['cron-runs', cluster, ns] })
       toast.success(tf('cron:triggerDone', { job: jobName }), {
         action: {
           label: t('cron:viewJob'),
@@ -170,10 +186,35 @@ export function CronJobActions({ cluster, ns, name, suspend, allowed }: CronJobA
         {suspendBusy ? <Loader2 className="size-3.5 animate-spin" /> : suspend ? <Play className="size-3.5" /> : <Pause className="size-3.5" />}
         {suspend ? t('cron:resume') : t('cron:suspend')}
       </GatedButton>
-      <GatedButton allowed={canTrigger} variant="outline" busy={triggerBusy} onClick={() => void doTrigger()}>
+      <GatedButton
+        allowed={canTrigger}
+        variant="outline"
+        busy={triggerBusy}
+        onClick={() => {
+          setPendingJobName(sanitizeName(`${name}-manual-${randSuffix()}`))
+          setConfirmTrigger(true)
+        }}
+      >
         {triggerBusy ? <Loader2 className="size-3.5 animate-spin" /> : <Zap className="size-3.5" />}
         {triggerBusy ? t('cron:triggering') : t('cron:trigger')}
       </GatedButton>
+      {/* 确认框形态对齐 NetworkPolicyEditor 写确认；预览名即 doTrigger 实际创建名 */}
+      <AlertDialog open={confirmTrigger} onOpenChange={v => !triggerBusy && setConfirmTrigger(v)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-sm">{t('res:cronTriggerTitle')}</AlertDialogTitle>
+            <AlertDialogDescription className="text-[13px] leading-5">
+              {tf('res:cronTriggerDesc', { job: pendingJobName })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={triggerBusy}>{t('res:cancel')}</AlertDialogCancel>
+            <AlertDialogAction disabled={triggerBusy} onClick={() => void doTrigger(pendingJobName)}>
+              {t('res:cronTriggerGo')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   )
 }

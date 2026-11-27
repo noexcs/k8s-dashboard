@@ -84,14 +84,26 @@ function parseDocs(text: string): YamlDoc[] {
 }
 
 /**
+ * Job 控制面注入的归属标签（kubectl create job --from 语义）：克隆时全部剥除——
+ * 残留 controller-uid/job-name 会让新 Job 的 selector 撞上现存 Job（Apply 必 422），
+ * 即便侥幸建出，新 Pod 也会带着源 Job 的标签被计入源 Job 的成败计数。
+ */
+const JOB_SYSTEM_LABELS = ['controller-uid', 'job-name', 'batch.kubernetes.io/controller-uid', 'batch.kubernetes.io/job-name']
+
+/**
  * 克隆源对象 → 可提交的 YAML（参考 CLI Clone）：剥除服务端生成字段
  * （uid/rv/creationTimestamp/managedFields/status/ownerReferences/生成类 label 与注解），
  * 名称加 -copy 后缀提示用户改名。
+ * kind 特异消毒：Job 额外剥 controller-uid/job-name 标签与 selector（见 JOB_SYSTEM_LABELS；
+ * spec.completions/parallelism 是用户意图字段，原样保留）；其余 kind 行为不变。
  */
 export function stripForClone(obj: Record<string, unknown>, newName?: string): string {
   const o: Record<string, unknown> = { ...obj }
   delete o.status
-  const spec = o.spec as { template?: { metadata?: { annotations?: Record<string, unknown> } } } | undefined
+  const spec = o.spec as {
+    template?: { metadata?: { annotations?: Record<string, unknown>; labels?: Record<string, unknown> } }
+    selector?: { matchLabels?: Record<string, unknown> }
+  } | undefined
   delete spec?.template?.metadata?.annotations?.['kubectl.kubernetes.io/last-applied-configuration']
   const m = { ...(o.metadata as Record<string, unknown>) }
   for (const k of ['uid', 'resourceVersion', 'creationTimestamp', 'deletionTimestamp', 'deletionGracePeriodSeconds', 'managedFields', 'ownerReferences', 'generateName', 'generation']) delete m[k]
@@ -106,8 +118,31 @@ export function stripForClone(obj: Record<string, unknown>, newName?: string): s
     const lb = { ...(m.labels as Record<string, unknown>) }
     delete lb['controller-revision-hash']
     delete lb['pod-template-hash']
+    if (o.kind === 'Job') for (const k of JOB_SYSTEM_LABELS) delete lb[k]
     if (Object.keys(lb).length) m.labels = lb
     else delete m.labels
+  }
+  if (o.kind === 'Job') {
+    // selector 由 Job 控制器按新 uid 重新生成：剥掉系统键后为空则整段删除（留空
+    // matchLabels 语义是「匹配所有 Pod」，比没有更危险）；template 标签同理——
+    // 残留源键会让新 Pod 被源 Job 计数。spec 层先浅拷，绝不改调用方持有的源对象。
+    const sp = spec ? { ...spec } : undefined
+    if (sp) {
+      const sel = sp.selector?.matchLabels
+      if (sel) {
+        const kept = Object.fromEntries(Object.entries(sel).filter(([k]) => !JOB_SYSTEM_LABELS.includes(k)))
+        if (Object.keys(kept).length) sp.selector = { ...sp.selector, matchLabels: kept }
+        else delete sp.selector
+      }
+      const tmeta = sp.template?.metadata
+      const tl = tmeta?.labels
+      if (tmeta && tl && Object.keys(tl).some(k => JOB_SYSTEM_LABELS.includes(k))) {
+        const keptLabels = Object.fromEntries(Object.entries(tl).filter(([k]) => !JOB_SYSTEM_LABELS.includes(k)))
+        const { labels: _strip, ...metaRest } = tmeta
+        sp.template = { ...sp.template, metadata: Object.keys(keptLabels).length ? { ...metaRest, labels: keptLabels } : metaRest }
+      }
+      o.spec = sp
+    }
   }
   m.name = newName ?? `${String(m.name ?? 'resource')}-copy`
   o.metadata = m

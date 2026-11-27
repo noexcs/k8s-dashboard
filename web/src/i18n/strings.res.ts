@@ -304,4 +304,18 @@ export const STRINGS_RES: Record<string, Entry> = {
   'res:noPodsToDelete': { zh: '没有匹配的 Pod 可删除', en: 'No matching Pods to delete' },
   'res:restartPartial': { zh: '已删除 {done}/{total} 个 Pod；{failed}', en: 'Deleted {done}/{total} Pods; {failed}' },
   'res:restartDone': { zh: '已删除 {n} 个 Pod，控制器将重建', en: 'Deleted {n} Pods; the controller will recreate them' },
+
+  // —— CronJobs：立即触发确认 + 概览执行历史卡（P0）——
+  'res:cronTriggerTitle': { zh: '立即触发一次？', en: 'Trigger one run now?' },
+  'res:cronTriggerDesc': {
+    zh: '将立即在集群创建一次性 Job「{job}」并按 jobTemplate 开始运行（等价 kubectl create job --from）。确认触发？',
+    en: 'This immediately creates a one-off Job "{job}" in the cluster and starts running it per the jobTemplate (equivalent to kubectl create job --from). Trigger now?',
+  },
+  'res:cronTriggerGo': { zh: '创建 Job', en: 'Create Job' },
+  'res:cronRunsTitle': { zh: '执行历史', en: 'Run history' },
+  'res:cronActiveRuns': { zh: '正在运行', en: 'Active runs' },
+  'res:cronNoRuns': {
+    zh: '暂无执行记录（该 CronJob 尚未被调度或手动触发）',
+    en: 'No runs yet (this CronJob has not been scheduled or triggered manually)',
+  },
 }
