@@ -283,14 +283,21 @@ export function PromptInput({
               )}
             </DropdownMenuContent>
           </DropdownMenu>
-          {!compact && (
-            // 与全局搜索 ⌘K 同一 keycap 签名(仓库已有 Kbd + index.css keycap 样式),纯文本会读成正文
-            <span className="ml-auto hidden items-center gap-1 text-[11px] text-muted-foreground md:flex">
-              <Kbd className="h-4 text-[10px]">Enter</Kbd> {t('ui:kbdSend')} ·{' '}
-              <Kbd className="h-4 px-1 text-[10px]">⇧</Kbd>
-              <Kbd className="h-4 px-1 text-[10px]">⏎</Kbd> {t('ui:kbdNewline')}
-            </span>
-          )}
+          {/* busy 态提示必须随状态变字（审计#7：流式期回车被提交守卫静默吞）：键帽位换成
+              「Enter 暂不发送」说明；非 busy 恢复键帽——与全局搜索 ⌘K 同一 keycap 签名
+              (仓库已有 Kbd + index.css keycap 样式),纯文本会读成正文 */}
+          {!compact &&
+            (busy ? (
+              <span className="ml-auto hidden items-center gap-1 text-[11px] text-muted-foreground md:flex">
+                {t('ai:busyInputHint')}
+              </span>
+            ) : (
+              <span className="ml-auto hidden items-center gap-1 text-[11px] text-muted-foreground md:flex">
+                <Kbd className="h-4 text-[10px]">Enter</Kbd> {t('ui:kbdSend')} ·{' '}
+                <Kbd className="h-4 px-1 text-[10px]">⇧</Kbd>
+                <Kbd className="h-4 px-1 text-[10px]">⏎</Kbd> {t('ui:kbdNewline')}
+              </span>
+            ))}
           {/* 发送↔停止单按钮双图标叠放：纯 opacity crossfade（键盘触发路径,去 scale）。
               aria-label + tooltip 双标识（M3：裸 ↑ 图标此前无声无名）；span 承接 hover，
               按钮禁用态下 tooltip 仍可触发（Radix 不给 disabled button 派发指针事件）。 */}
@@ -319,6 +326,10 @@ export function PromptInput({
           </TooltipProvider>
         </InputGroupAddon>
       </InputGroup>
+      {/* compact 窄容器（dock 420px）放不下 addon 行提示（md: 是视口断点不随容器）：流式期 busy 提示独立一行 */}
+      {compact && busy && (
+        <p className="mt-1 text-[11px] text-muted-foreground">{t('ai:busyInputHint')}</p>
+      )}
     </form>
   )
 }

@@ -287,6 +287,39 @@ function ToolRow({ part, streaming }: { part: ToolPart; streaming: boolean }) {
   )
 }
 
+/** 批准卡参数人话化：exec_pod 首行成「在 X 容器里执行」人话句、命令本体退 mono 副行
+ *  （数组参数按 shell 引用回拼）；其余工具把高频项（命名空间/类型名/镜像/副本数）拼一句摘要。
+ *  认不出可讲参数的输入返回 null → 卡片只剩折叠原始参数，绝不显示空当「没有参数」。 */
+function humanizeParams(name: string, input: unknown): { line: string; sub?: string } | null {
+  if (typeof input !== 'object' || input === null) return null
+  const o = input as Record<string, unknown>
+  const str = (k: string) => (typeof o[k] === 'string' && o[k] !== '' ? (o[k] as string) : '')
+  // shell 引用：含空白的元素裹单引号（["sh","-c","ls -la"] → sh -c 'ls -la'），命令原样可读
+  const cmd = Array.isArray(o.command)
+    ? o.command
+        .filter((x): x is string => typeof x === 'string')
+        .map(p => (/\s/.test(p) ? `'${p.replace(/'/g, `'\\''`)}` : p))
+        .join(' ')
+    : ''
+  const ns = str('ns') || str('namespace')
+  if (name === 'exec_pod') {
+    if (!cmd) return null
+    const where = str('container')
+      ? tf('ai:humanExecContainer', { container: str('container'), pod: str('pod') })
+      : tf('ai:humanExecPod', { pod: str('pod') })
+    return { line: [ns ? tf('ai:humanNs', { v: ns }) : '', where].filter(Boolean).join(' · '), sub: cmd }
+  }
+  const parts: string[] = []
+  if (ns) parts.push(tf('ai:humanNs', { v: ns }))
+  if (str('kind') && str('name')) parts.push(`${str('kind')} ${str('name')}`)
+  else if (str('name')) parts.push(tf('ai:humanName', { v: str('name') }))
+  if (str('pod')) parts.push(tf('ai:humanPod', { v: str('pod') }))
+  if (str('image')) parts.push(tf('ai:humanImage', { v: str('image') }))
+  if (str('chart')) parts.push(tf('ai:humanChart', { v: str('chart') }))
+  if (typeof o.replicas === 'number') parts.push(tf('ai:humanReplicas', { v: o.replicas }))
+  return parts.length > 0 ? { line: parts.join(' · ') } : null
+}
+
 /** 写确认批准卡（原生工具 part，state=approval-requested）：
  *  shadcn chat pattern：pending approval 是「提示」不是「活动」，渲染在 Trace 之外。
  *  批准/拒绝 → useChat 原生 addToolApprovalResponse（part 置 approval-responded）→
@@ -305,6 +338,9 @@ export function ApprovalRow({
   const t = useT()
   const [showNote, setShowNote] = useState(false)
   const [note, setNote] = useState('')
+  // 原始参数折叠区：默认收起（人话首行已承载决策信息）；例外=YAML 主体（apply/patch 的预览
+  // 即批准对象本身，收起等于盲批）默认展开；用户手动开合后以手动为准
+  const [rawOpen, setRawOpen] = useState<boolean | null>(null)
   const name = part.type === 'dynamic-tool' ? part.toolName : part.type.slice('tool-'.length)
   const meta = TOOL_META[name] ?? { icon: Wrench, label: name }
   const approvalId = 'state' in part && part.state === 'approval-requested' ? part.approval.id : undefined
@@ -317,6 +353,8 @@ export function ApprovalRow({
     const v = o.yaml ?? o.manifest ?? o.patch
     return typeof v === 'string' ? v : ''
   })()
+  const human = humanizeParams(name, part.input)
+  const rawShown = rawOpen ?? rawBody !== ''
   return (
     <Item
       variant="outline"
@@ -332,7 +370,31 @@ export function ApprovalRow({
             {t('ai:approvalTitle')}{t(meta.label)}
             <code className="ml-1.5 font-mono text-xs font-normal text-muted-foreground">{name}</code>
           </ItemTitle>
-          {(rawBody || inputText) && <JsonCode text={rawBody || inputText} maxH="max-h-40" />}
+          {/* 人话首行：exec_pod「在 X 容器里执行：」+ 命令 mono 副行；其余工具高频项摘要。
+              原始 JSON 收进折叠区（YAML 主体默认展开，见 rawShown 注释） */}
+          {human && (
+            <p className="text-[13px] leading-5">
+              {human.line}
+              {human.sub && (
+                <code className="mt-0.5 block max-h-24 overflow-auto whitespace-pre-wrap break-all rounded-sm bg-muted/60 px-2 py-1 font-mono text-xs text-muted-foreground">
+                  {human.sub}
+                </code>
+              )}
+            </p>
+          )}
+          {(rawBody || inputText) && (
+            <>
+              <button
+                type="button"
+                aria-expanded={rawShown}
+                onClick={() => setRawOpen(!rawShown)}
+                className="w-fit text-[11px] text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-foreground"
+              >
+                {rawShown ? t('ai:rawParamsHide') : t('ai:rawParamsShow')}
+              </button>
+              {rawShown && <JsonCode text={rawBody || inputText} maxH="max-h-40" />}
+            </>
+          )}
           <ItemDescription className="text-xs">{t('ai:approvalWarning')}</ItemDescription>
         </ItemContent>
       </div>
@@ -340,7 +402,7 @@ export function ApprovalRow({
           「拒绝并说明」「批准同类免问」降为文字链，语义全部收进各自 tooltip。 */}
       <ItemActions className="w-full flex-col items-stretch gap-1.5">
         {showNote ? (
-          // 拒绝理由是值班决策的一半：回灌模型（不再重提同一写）+ 进审计（交班可查「AI 提了什么、人否了什么」）
+          // 拒绝理由是值班决策的一半：回灌模型（不再重提同一写）+ 进审计（回看可查「AI 提了什么、人否了什么」）
           <div className="flex w-full items-center gap-1.5">
             <Input
               autoFocus

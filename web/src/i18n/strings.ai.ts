@@ -59,8 +59,8 @@ export const STRINGS_AI: Record<string, Entry> = {
     en: 'Same-kind operations will run without asking for the rest of this session (new session or permission change resets it)',
   },
   'ai:denyWithNoteHint': {
-    zh: '拒绝时附一句理由：AI 知道原因后不会反复建议同一操作，理由同时记入交班审计',
-    en: 'Deny with a one-line reason: the AI stops re-proposing it, and the reason goes into the handover audit',
+    zh: '拒绝时附一句理由：AI 知道原因后不会反复建议同一操作，理由会连同操作一起记入历史，给以后回看的人看',
+    en: 'Deny with a one-line reason: the AI stops re-proposing it, and the reason is recorded in history alongside the operation, for whoever reviews it later',
   },
   'ai:approvalStalled': {
     zh: '已裁决，等待续流；若长时间无响应（审批过期/集群切换），请重新提问',
@@ -73,7 +73,7 @@ export const STRINGS_AI: Record<string, Entry> = {
   'ai:error': { zh: '错误', en: 'Error' },
   'ai:result': { zh: '结果', en: 'Result' },
   'ai:denyWithNote': { zh: '拒绝并说明', en: 'deny with reason' },
-  'ai:denyNotePh': { zh: '为什么否决（给 AI 和交班看）', en: 'why denied (for the AI & handover)' },
+  'ai:denyNotePh': { zh: '为什么否决（给 AI 和以后回看的人看）', en: 'why denied (for the AI and whoever reviews later)' },
   'ai:staleLabel': { zh: '{label} · 中断未生效', en: '{label} · voided' },
   'ai:noOutput': { zh: '无输出', en: 'No output' },
   // ---- 写确认批准卡 ----
@@ -82,6 +82,21 @@ export const STRINGS_AI: Record<string, Entry> = {
     zh: '批准后操作将直接生效于集群',
     en: 'Once approved, the operation takes effect on the cluster directly.',
   },
+  // 批准卡参数人话摘要：exec_pod 命令行专门成人话句（命令本体退 mono 副行），其余工具拼高频项
+  'ai:humanNs': { zh: '命名空间 {v}', en: 'namespace {v}' },
+  'ai:humanName': { zh: '名称 {v}', en: 'name {v}' },
+  'ai:humanPod': { zh: 'Pod {v}', en: 'pod {v}' },
+  'ai:humanImage': { zh: '镜像 {v}', en: 'image {v}' },
+  'ai:humanChart': { zh: 'Chart {v}', en: 'chart {v}' },
+  'ai:humanReplicas': { zh: '副本数 {v}', en: 'replicas {v}' },
+  'ai:humanExecContainer': {
+    zh: '在 {pod} 的 {container} 容器里执行：',
+    en: 'run in container {container} of pod {pod}:',
+  },
+  'ai:humanExecPod': { zh: '在 Pod {pod} 里执行：', en: 'run in pod {pod}:' },
+  // 原始 JSON/参数折叠区开关（默认收起；YAML 主体预览例外保持展开——预览即批准对象）
+  'ai:rawParamsShow': { zh: '展开原始参数', en: 'Show raw parameters' },
+  'ai:rawParamsHide': { zh: '收起原始参数', en: 'Hide raw parameters' },
   'ai:deny': { zh: '拒绝', en: 'Deny' },
   'ai:approve': { zh: '批准执行', en: 'Approve & run' },
   // ---- M6 简单模式（人话层）----
@@ -92,8 +107,13 @@ export const STRINGS_AI: Record<string, Entry> = {
   },
   // 发送时追加到用户消息尾行的指令后缀；方括号前缀固定（气泡折叠附注按 [回答要求]/[Answer style] 识别回显）
   'ai:simpleSuffix': {
-    zh: '[回答要求] 请用外行能懂的话回答，术语首次出现时附一句解释，少用表格。',
-    en: '[Answer style] Answer in plain, non-jargon language; explain each technical term in one sentence on first use; avoid tables.',
+    zh: '[回答要求] 请用外行能懂的话回答，术语首次出现时附一句解释，少用表格。全程中文，包括你的分析过程；不主动推销下一步操作，除非我问。',
+    en: '[Answer style] Answer in plain, non-jargon language; explain each technical term in one sentence on first use; avoid tables. Write entirely in Chinese, including your analysis; do not pitch next steps unless I ask.',
+  },
+  // busy 态输入区提示：流式期 Enter 不发送（回车会被提交守卫吞掉，提示必须变字说明原因）
+  'ai:busyInputHint': {
+    zh: '正在生成回答，Enter 暂不发送；点停止可中断',
+    en: 'Answer is generating — Enter does not send yet; press stop to interrupt',
   },
   // 用户气泡下方折叠附注触发器：时间锚/资源上下文/回答要求行（默认收起，展开可见完整注入内容）
   'ai:injectedLines': {
