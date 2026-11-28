@@ -183,8 +183,8 @@ export const STRINGS_CORE: Record<string, Entry> = {
   'settings:promTitle': { zh: 'Prometheus', en: 'Prometheus' },
   'settings:promUnconfigured': { zh: '未配置', en: 'not configured' },
   'settings:promNoStore': {
-    zh: '浏览器禁用了本地存储:此设置仅本次会话生效,刷新后回到之前保存的状态',
-    en: 'Browser storage is disabled: this setting lasts for this session only and reverts to the saved state on reload',
+    zh: '浏览器禁用了本地存储:本次保存/清除未生效,监控配置在各页面维持原状',
+    en: 'Browser storage is disabled: this save/clear did not take effect; monitoring settings stay as they are on all pages',
   },
   'settings:promHint': { zh: '两种方式二选一，留空 = 禁用监控趋势', en: 'Pick one of the two; empty = disable trend charts' },
   'settings:promNsLabel': { zh: '命名空间', en: 'Namespace' },

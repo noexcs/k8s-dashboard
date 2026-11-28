@@ -794,7 +794,17 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
                                         {/* r7 M-1：勾只发给真·善终的 run——收尾后有拒绝/stale/停止步骤时
                                             对勾就是「演完成」的图形版，退中性圆圈，颜色让给行尾分账 */}
                                         <TraceIcon>
-                                          {errFails > 0 && !runOpen ? <AlertTriangle className="size-3.5" /> : !runOpen && deniedFails + staleSteps + stoppedSteps > 0 ? <Circle className="size-3.5" /> : <CircleCheck className="size-3.5" />}
+                                          {/* r9 低-1：runOpen(流式/挂批准卡)一律中性圈——图标兜底曾是
+                                              CircleCheck，卡批准的 run 上方演对勾，违上两条注释的图标纪律 */}
+                                          {runOpen ? (
+                                            <Circle className="size-3.5" />
+                                          ) : errFails > 0 ? (
+                                            <AlertTriangle className="size-3.5" />
+                                          ) : deniedFails + staleSteps + stoppedSteps > 0 ? (
+                                            <Circle className="size-3.5" />
+                                          ) : (
+                                            <CircleCheck className="size-3.5" />
+                                          )}
                                         </TraceIcon>
                                         <TraceTitle className="text-[13px]">{tf('ai:traceSummary', { n: seg.items.length })}</TraceTitle>
                                         {runOpen ? (
