@@ -362,6 +362,22 @@ const DELETE_TOOLS: Record<string, true> = {
   helm_uninstall: true,
 }
 
+/** 新手A：批准卡标题下一行人话「这个动作对服务意味着什么」——后果语义，与 TOOL_META
+ *  标签（动作名）互补。只收录真实会弹批准卡的写/执行工具里的高频 10 个；未收录工具
+ *  不加新行，回落既有人话参数摘要（human.line）。措辞进 strings.ai.ts（ai:act* 键）。 */
+const TOOL_ACTION_TEXT: Record<string, string> = {
+  apply_yaml: 'ai:actApplyYaml',
+  delete_resource: 'ai:actDeleteResource',
+  scale: 'ai:actScale',
+  patch_resource: 'ai:actPatchResource',
+  rollout: 'ai:actRollout',
+  drain: 'ai:actDrain',
+  exec_pod: 'ai:actExecPod',
+  k8s_request: 'ai:actK8sRequest',
+  helm_upgrade: 'ai:actHelmUpgrade',
+  helm_uninstall: 'ai:actHelmUninstall',
+}
+
 /** 服务端支持 dryRun=All 预览的写工具集——后端 ai-exec/lib/permissions.js 同名常量
  *  DRY_RUN_TOOLS 的前端镜像（round-4 高#1，两处注释互指防漂移）。只有这里的工具，
  *  dryRun===true 才是「预览不生效」的实证；其余工具（exec_pod/helm_* 等）后端没有
@@ -377,6 +393,32 @@ const DRY_RUN_TOOLS: Record<string, true> = {
   k8s_request: true,
 }
 
+/** secrets 目标判据（round-5 中#2）——后端 ai-exec/lib/permissions.js readOnlySubAction
+ *  的 secrets 排除段的前端镜像（两处注释互指防漂移，后端改这里必须同步）：后端对
+ *  「响应回显敏感面的 dryRun 预览」拒绝免批（Secret 预览响应含当前对象明文），前端若
+ *  照旧降权，卡片就替后端把「涉密」拆台成「只读·不会改动集群」。三段判据逐一对齐：
+ *  apiPath 段命中（hitsSecretsSegment 含编码等价类：%73ecrets/%63rets 还原、%2f 拼段、
+ *  坏 % 序列解码失败保守判敏感）、kind=secret（小写归一）、apply_yaml 的 YAML 体内
+ *  kind: Secret。导出仅供契约测试，组件内经 isReadOnlyIntent/isSensitiveReadIntent 消费。 */
+function hitsSecretsSegment(apiPath: string): boolean {
+  const raw = apiPath.split('?')[0] ?? ''
+  if (raw.toLowerCase().split('/').includes('secrets')) return true
+  try {
+    return decodeURIComponent(raw).toLowerCase().split('/').includes('secrets')
+  } catch {
+    return true
+  }
+}
+
+export function hitsSecretsIntent(name: string, input: unknown): boolean {
+  if (typeof input !== 'object' || input === null) return false
+  const o = input as Record<string, unknown>
+  if (typeof o.apiPath === 'string' && hitsSecretsSegment(o.apiPath)) return true
+  if (typeof o.kind === 'string' && o.kind.toLowerCase() === 'secret') return true
+  if (name === 'apply_yaml' && typeof o.yaml === 'string' && /\bkind:\s*["']?Secret\b/.test(o.yaml)) return true
+  return false
+}
+
 /** N1 批准卡降权判定：参数「确定不改集群」→ 卡片走只读措辞。
  *  两个证据源（宁保守勿误降，判不准一律维持写措辞）：
  *  - 工具属 DRY_RUN_TOOLS（后端实证有 dryRun=All 通道）且 dryRun===true；
@@ -389,6 +431,9 @@ export function isReadOnlyIntent(name: string, input: unknown): boolean {
   if (typeof input !== 'object' || input === null) return false
   const o = input as Record<string, unknown>
   if (DRY_RUN_TOOLS[name] === true && o.dryRun === true) {
+    // 中#2：后端对命中 secrets 的 dryRun 拒绝免批（预览响应回显 Secret 明文）→ 前端
+    // 同步不降权，交给 isSensitiveReadIntent 走敏感档
+    if (hitsSecretsIntent(name, o)) return false
     if (name === 'k8s_request') {
       return o.method === 'PATCH' || o.method === 'PUT' || o.method === 'DELETE'
     }
@@ -408,6 +453,16 @@ export function isReadOnlyIntent(name: string, input: unknown): boolean {
  *  rollout status/history 走 isReadOnlyIntent 降权档（先判），不在此重复。
  *  导出仅供契约测试（MessageParts.test.ts）直接喂参数，组件外无消费者。 */
 export function isSensitiveReadIntent(name: string, input: unknown): boolean {
+  // 中#2：dryRun 命中 secrets = 后端故意拒发免批弹的卡（apply/patch/delete/k8s_request
+  // 写方法也算——对 Secret 的写预览响应回显当前对象明文）→ 同款敏感档措辞，不套写措辞拆台
+  if (
+    DRY_RUN_TOOLS[name] === true &&
+    input != null &&
+    typeof input === 'object' &&
+    (input as Record<string, unknown>).dryRun === true &&
+    hitsSecretsIntent(name, input)
+  )
+    return true
   if (name === 'k8s_get') return true
   if (name === 'k8s_request') {
     return input != null && typeof input === 'object' && 'method' in input && input.method === 'GET'
@@ -454,6 +509,7 @@ export function ApprovalRow({
   // 三档措辞（round-4 M1）：dryRun/只读动作降权档 → 读类工具弹卡=敏感读档 → 其余写档
   const sensitive = !readOnly && isSensitiveReadIntent(name, part.input)
   const destructive = DELETE_TOOLS[name] === true
+  const actionKey = TOOL_ACTION_TEXT[name]
   const rawShown = rawOpen ?? (rawBody !== '' || human === null)
   return (
     <Item
@@ -470,6 +526,9 @@ export function ApprovalRow({
             {t(readOnly ? 'ai:approvalTitleReadonly' : sensitive ? 'ai:approvalTitleSensitive' : 'ai:approvalTitle')}{t(meta.label)}
             <code className="ml-1.5 font-mono text-xs font-normal text-muted-foreground">{name}</code>
           </ItemTitle>
+          {/* 新手A：标题下一行「这动作对服务意味着什么」（后果人话）；词表外工具不加行，
+              回落下方既有参数摘要 */}
+          {actionKey && <p className="text-xs leading-5 text-muted-foreground">{t(actionKey)}</p>}
           {/* 人话首行：exec_pod「在 X 容器里执行：」+ 命令 mono 副行；其余工具高频项摘要。
               原始 JSON 收进折叠区（YAML 主体默认展开，见 rawShown 注释） */}
           {human && (
@@ -532,8 +591,9 @@ export function ApprovalRow({
           </div>
         ) : (
           <TooltipProvider delayDuration={300}>
-            {/* 删类卡（删除/卸载）：批准=红主钮且尺寸拉大、拒绝降为小尺寸描边钮，
-                尺寸差即风险差（round-4 M1 按钮加重）；其余卡维持等宽双钮 */}
+            {/* 新手A 去诱导：非破坏卡「批准执行」不再用黑底主钮——等宽双钮同为 outline、
+                与「拒绝」同权重（主钮强调等于替用户预选答案）。删类卡（删除/卸载）维持
+                红主钮+尺寸差：那是警示不是诱导（round-4 M1 语义保留）。 */}
             {destructive ? (
               <div className="flex w-full items-center gap-2">
                 <Button size="xs" variant="outline" className="shrink-0 px-3" disabled={!approvalId} onClick={() => approvalId && onRespond(approvalId, false)}>
@@ -554,7 +614,7 @@ export function ApprovalRow({
                 <Button size="sm" variant="outline" className="w-full" disabled={!approvalId} onClick={() => approvalId && onRespond(approvalId, false)}>
                   {t('ai:deny')}
                 </Button>
-                <Button size="sm" className="w-full" disabled={!approvalId} onClick={() => approvalId && onRespond(approvalId, true)}>
+                <Button size="sm" variant="outline" className="w-full" disabled={!approvalId} onClick={() => approvalId && onRespond(approvalId, true)}>
                   {t('ai:approve')}
                 </Button>
               </div>

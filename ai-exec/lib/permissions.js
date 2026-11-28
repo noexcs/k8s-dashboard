@@ -130,6 +130,8 @@ export function readOnlySubAction(name, params) {
   if (name === 'rollout' && (p.action === 'status' || p.action === 'history')) return String(p.action)
   if (!DRY_RUN_TOOLS.has(name) || p.dryRun !== true) return null
   // 响应回显敏感面的 dryRun：走门（与 smart 门共用 hitsSecretsSegment，含编码等价类）
+  // ⚠ 前端批准卡镜像本排除段（web/src/features/ai/MessageParts.tsx hitsSecretsIntent +
+  // isReadOnlyIntent/isSensitiveReadIntent，round-5 中#2），改这几行必须同步那边，两处注释互指防漂移
   if (typeof p.apiPath === 'string' && hitsSecretsSegment(p.apiPath)) return null
   if (typeof p.kind === 'string' && p.kind.toLowerCase() === 'secret') return null
   if (name === 'apply_yaml' && typeof p.yaml === 'string' && /\bkind:\s*["']?Secret\b/.test(p.yaml)) return null

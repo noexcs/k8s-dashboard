@@ -50,6 +50,49 @@ export const STRINGS_AI: Record<string, Entry> = {
   'ai:toolDiagnose': { zh: '体检', en: 'Run diagnostics' },
   'ai:toolInspectReport': { zh: '看巡检报告', en: 'View inspection report' },
   'ai:toolDispositionSet': { zh: '登记处置', en: 'Record disposition' },
+  // ---- 新手A：批准卡标题下的「动作后果」人话行（高频 10 工具，见 MessageParts
+  // TOOL_ACTION_TEXT；未收录工具回落参数摘要行）。与上方工具标签互补：标签是动作名，
+  // 这里回答「批准之后我的服务会怎样」 ----
+  'ai:actApplyYaml': {
+    zh: '按下方 YAML 的内容新增或修改集群配置，内容即最终生效状态',
+    en: 'adds or changes cluster config exactly as the YAML below — it becomes the live state',
+  },
+  'ai:actDeleteResource': {
+    zh: '把该资源从集群中删除；由控制器管理的会自动重建，直接承载的数据不会回来',
+    en: 'removes the resource from the cluster; controller-managed copies come back, data it holds does not',
+  },
+  'ai:actScale': {
+    zh: '改变这个服务同时运行的实例数量（副本变少时容量随之变小）',
+    en: 'changes how many instances of this service run at once (fewer replicas = less capacity)',
+  },
+  'ai:actPatchResource': {
+    zh: '只改动该资源的几个字段，其余配置保持不变',
+    en: 'changes only the listed fields of the resource, everything else stays as is',
+  },
+  'ai:actRollout': {
+    zh: '改变服务的发布/运行方式（重启、回退或暂停更新）',
+    en: 'changes how the service is released/runs (restart, roll back, or pause updates)',
+  },
+  'ai:actDrain': {
+    zh: '先阻止新任务调度到该节点，再把节点上正在运行的 Pod 逐个迁走',
+    en: 'blocks new scheduling onto the node, then moves the pods running on it away one by one',
+  },
+  'ai:actExecPod': {
+    zh: '直接进入容器内部运行命令，能看到并能改动容器里的数据',
+    en: 'runs a command inside the container, with full access to its data',
+  },
+  'ai:actK8sRequest': {
+    zh: '直接向集群接口发一个请求，具体影响以请求内容为准',
+    en: 'sends one request straight to the cluster API; the impact is whatever the request does',
+  },
+  'ai:actHelmUpgrade': {
+    zh: '按新配置更新整个应用，过程中服务可能滚动重启',
+    en: 'updates the whole app to the new config; running services may roll-restart in the process',
+  },
+  'ai:actHelmUninstall': {
+    zh: '卸载整个应用，它创建的所有资源会一并移除',
+    en: 'uninstalls the whole app; every resource it created is removed with it',
+  },
   // ---- 工具执行状态 ----
   'ai:approvedRunning': { zh: '已批准，执行中…', en: 'approved, running…' },
   'ai:approveSession': { zh: '批准，同类操作本会话不再问', en: 'Approve; stop asking for this kind this session' },
@@ -125,10 +168,12 @@ export const STRINGS_AI: Record<string, Entry> = {
     zh: '开启后 AI 用外行能懂的话回答：术语首次出现附一句解释、少用表格。只影响之后发送的消息。',
     en: 'When on, the AI answers in plain language: jargon explained in one sentence on first use, fewer tables. Applies to messages sent after the toggle.',
   },
-  // 发送时追加到用户消息尾行的指令后缀；方括号前缀固定（气泡折叠附注按 [回答要求]/[Answer style] 识别回显）
+  // 发送时追加到用户消息尾行的指令后缀；方括号前缀固定（气泡折叠附注按 [回答要求]/[Answer style] 识别回显）。
+  // 新手C：补口径纪律——新手会把「没查到」听成「没发生」、把 A 页结论套到 B 页，
+  // 要求在结论口径上收口（只改拼接文案，不改前端逻辑）
   'ai:simpleSuffix': {
-    zh: '[回答要求] 请用外行能懂的话回答，术语首次出现时附一句解释，少用表格。全程中文，包括你的分析过程；不主动推销下一步操作，除非我问。',
-    en: '[Answer style] Answer in plain, non-jargon language; explain each technical term in one sentence on first use; avoid tables. Write entirely in Chinese, including your analysis; do not pitch next steps unless I ask.',
+    zh: '[回答要求] 请用外行能懂的话回答，术语首次出现时附一句解释，少用表格。全程中文，包括你的分析过程；不主动推销下一步操作，除非我问。结论必须注明查证范围（看过哪些页面/时间段）；没查到的不要断言未发生；不同页面、不同时点的结果可能不同，遇到冲突先对齐来源再下结论。',
+    en: '[Answer style] Answer in plain, non-jargon language; explain each technical term in one sentence on first use; avoid tables. Write entirely in Chinese, including your analysis; do not pitch next steps unless I ask. Every conclusion must state what was actually checked (which pages / time range); never assert something did not happen just because it was not found; results may differ across pages or moments — reconcile the sources before concluding.',
   },
   // busy 态输入区提示：流式期 Enter 不发送（回车会被提交守卫吞掉，提示必须变字说明原因）
   'ai:busyInputHint': {
@@ -145,10 +190,12 @@ export const STRINGS_AI: Record<string, Entry> = {
     zh: '回答中，可点击停止',
     en: 'Answering — click to stop',
   },
-  // 用户气泡下方折叠附注触发器：时间锚/资源上下文/回答要求行（默认收起，展开可见完整注入内容）
+  // 用户气泡下方折叠附注触发器：时间锚/资源上下文/回答要求行（默认收起，展开可见完整注入内容）。
+  // 新手B：「注入」是系统视角黑话，新手读不懂且疑心被塞了东西——改「附带屏幕信息」，
+  // 说清内容就是屏幕上的信息、点开后原样可查
   'ai:injectedLines': {
-    zh: '随消息注入 {n} 行（点开查看）',
-    en: '{n} lines injected with this message (tap to view)',
+    zh: '随消息附带 {n} 行屏幕信息（点开查看）',
+    en: '{n} lines of on-screen info attached to this message (tap to view)',
   },
   // ---- M4 批准期间排队消息 ----
   'ai:queuedHint': { zh: '已排队 · 待当前待批准操作裁决后自动发送', en: 'Queued · sends once the pending approval is decided' },

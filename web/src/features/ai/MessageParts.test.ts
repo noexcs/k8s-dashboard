@@ -3,7 +3,7 @@
 // 若这里对任意工具的 dryRun 都降权，「按预览批准 exec_pod」= 直接进容器执行。
 // 此文件锁死「只有白名单工具 + dryRun===true 才走只读措辞」。
 import { describe, expect, it } from 'vitest'
-import { isReadOnlyIntent, isSensitiveReadIntent } from './MessageParts'
+import { hitsSecretsIntent, isReadOnlyIntent, isSensitiveReadIntent } from './MessageParts'
 
 describe('isReadOnlyIntent：dryRun 降权只认后端有 dryRun 通道的工具', () => {
   it('集合外工具带 dryRun 一律维持写措辞（后端会忽略该参数直接执行）', () => {
@@ -70,5 +70,54 @@ describe('isSensitiveReadIntent：读类工具弹卡即敏感读', () => {
     expect(isSensitiveReadIntent('helm_uninstall', { name: 'r' })).toBe(false)
     expect(isSensitiveReadIntent('exec_pod', { pod: 'p', command: ['ls'] })).toBe(false)
     expect(isSensitiveReadIntent('scale', { replicas: 0 })).toBe(false)
+  })
+})
+
+// 中#2（round-5）：后端 readOnlySubAction 对命中 secrets 的 dryRun 拒绝免批（写预览
+// 响应回显 Secret 当前对象明文，等于免批读明文）。前端 hitsSecretsIntent 镜像其后端
+// 排除段——不降权 + 转敏感档，否则批准卡用「只读·不会改动集群」替后端拆台。
+describe('hitsSecretsIntent：镜像后端 readOnlySubAction 的 secrets 排除段', () => {
+  it('kind=secret 命中（大小写归一）：dryRun 不降权，卡片转敏感档', () => {
+    expect(hitsSecretsIntent('delete_resource', { kind: 'Secret', name: 's', ns: 'default' })).toBe(true)
+    expect(hitsSecretsIntent('patch_resource', { kind: 'secret', name: 's' })).toBe(true)
+    expect(isReadOnlyIntent('delete_resource', { kind: 'Secret', name: 's', ns: 'default', dryRun: true })).toBe(false)
+    expect(isReadOnlyIntent('patch_resource', { kind: 'secret', name: 's', dryRun: true })).toBe(false)
+    expect(isSensitiveReadIntent('delete_resource', { kind: 'Secret', name: 's', dryRun: true })).toBe(true)
+    expect(isSensitiveReadIntent('patch_resource', { kind: 'secret', name: 's', dryRun: true })).toBe(true)
+    // 非 secrets 的 kind 不受影响，普通 dryRun 降权照旧
+    expect(isReadOnlyIntent('delete_resource', { kind: 'ConfigMap', name: 'c', dryRun: true })).toBe(true)
+    expect(isSensitiveReadIntent('delete_resource', { kind: 'ConfigMap', name: 'c', dryRun: true })).toBe(false)
+  })
+
+  it('apiPath 段命中含编码等价类：%73ecrets 还原、坏 % 序列保守判敏感、foo-secrets-x 不误伤', () => {
+    expect(hitsSecretsIntent('k8s_request', { apiPath: '/api/v1/namespaces/default/secrets/s' })).toBe(true)
+    expect(hitsSecretsIntent('k8s_request', { apiPath: '/api/v1/namespaces/default/%73ecrets/s' })).toBe(true)
+    // 解码失败（坏 % 序列）= 无法安全判定 → 保守判敏感（与后端同判据）
+    expect(hitsSecretsIntent('k8s_request', { apiPath: '/api/v1/namespaces/%zz/secrets/s' })).toBe(true)
+    // 段精确匹配：合法命名空间名不误伤（降权通道维持）
+    expect(hitsSecretsIntent('k8s_request', { apiPath: '/api/v1/namespaces/foo-secrets-x/configmaps/c' })).toBe(false)
+    // 三态贯通：编码等价的 Secret dryRun 不降权 + 转敏感档（写方法也算——后端同样拒免批）
+    expect(isReadOnlyIntent('k8s_request', { method: 'DELETE', apiPath: '/api/v1/namespaces/default/%73ecrets/s', dryRun: true })).toBe(false)
+    expect(isSensitiveReadIntent('k8s_request', { method: 'DELETE', apiPath: '/api/v1/namespaces/default/%73ecrets/s', dryRun: true })).toBe(true)
+    expect(isReadOnlyIntent('k8s_request', { method: 'PATCH', apiPath: '/api/v1/namespaces/default/configmaps/c', dryRun: true })).toBe(true)
+    expect(isSensitiveReadIntent('k8s_request', { method: 'DELETE', apiPath: '/api/v1/namespaces/default/configmaps/c', dryRun: true })).toBe(false)
+  })
+
+  it('apply_yaml 的 YAML 体含 kind: Secret 命中；普通负载不命中', () => {
+    const secretYaml = 'apiVersion: v1\nkind: Secret\nmetadata:\n  name: s\ndata:\n  token: AAA='
+    expect(hitsSecretsIntent('apply_yaml', { yaml: secretYaml })).toBe(true)
+    expect(isReadOnlyIntent('apply_yaml', { yaml: secretYaml, dryRun: true })).toBe(false)
+    expect(isSensitiveReadIntent('apply_yaml', { yaml: secretYaml, dryRun: true })).toBe(true)
+    const cmYaml = 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: c'
+    expect(hitsSecretsIntent('apply_yaml', { yaml: cmYaml })).toBe(false)
+    expect(isReadOnlyIntent('apply_yaml', { yaml: cmYaml, dryRun: true })).toBe(true)
+    expect(isSensitiveReadIntent('apply_yaml', { yaml: cmYaml, dryRun: true })).toBe(false)
+  })
+
+  it('无 dryRun 的 secrets 目标维持写措辞（后端按写走门，卡片不抢跑敏感档）；形状异常保守不命中', () => {
+    expect(isSensitiveReadIntent('delete_resource', { kind: 'Secret', name: 's' })).toBe(false)
+    expect(isReadOnlyIntent('delete_resource', { kind: 'Secret', name: 's', dryRun: 'true' })).toBe(false)
+    expect(hitsSecretsIntent('apply_yaml', null)).toBe(false)
+    expect(hitsSecretsIntent('apply_yaml', 'not-an-object')).toBe(false)
   })
 })

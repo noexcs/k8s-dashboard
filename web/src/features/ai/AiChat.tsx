@@ -131,6 +131,17 @@ function activeSessionKey(cluster: string) {
   return `k8s-ai-session:${cluster}`
 }
 
+/** localStorage 初始化读统一守卫（低#5，照 useNavPrefs/useFavorites 全仓惯例）：
+ *  Safari 隐私模式/组件禁用环境下 getItem 直接 throw，进 useState 初始化器等于
+ *  面板挂载即崩；读不到按默认值走。 */
+function readLs(key: string): string | null {
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
 /** 本地时区 ISO 8601 日期+时刻（带 ±HH:mm 偏移）。M7 时间锚：模型只认这行知道「现在」，
  *  缺失时会把几分钟前的操作说成「昨天」。toISOString() 是 UTC，跨时区会差一天——不用它。 */
 function localIso(d: Date): string {
@@ -209,18 +220,26 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
 
   // 工具执行权限：只读/写确认/完全权限（localStorage 记忆；默认写确认——真实集群写操作先批准）
   const [permission, setPermission] = useState<AiPermission>(() => {
-    const v = localStorage.getItem(PERMISSION_STORAGE_KEY)
+    const v = readLs(PERMISSION_STORAGE_KEY)
     return v === 'readonly' || v === 'confirm' || v === 'full' ? v : 'confirm'
   })
   useEffect(() => {
-    localStorage.setItem(PERMISSION_STORAGE_KEY, permission)
+    try {
+      localStorage.setItem(PERMISSION_STORAGE_KEY, permission)
+    } catch {
+      /* 隐私模式等写失败不影响会话内使用，仅丢跨刷新记忆 */
+    }
   }, [permission])
 
   // M6 简单模式：开启时发送前给用户消息追加「回答要求」指令后缀（人话层），
   // 后缀随消息上行、在气泡折叠附注里可见；关闭 = 与旧版行为完全一致
-  const [simple, setSimple] = useState(() => localStorage.getItem(SIMPLE_STORAGE_KEY) !== '0')
+  const [simple, setSimple] = useState(() => readLs(SIMPLE_STORAGE_KEY) !== '0')
   useEffect(() => {
-    localStorage.setItem(SIMPLE_STORAGE_KEY, simple ? '1' : '0')
+    try {
+      localStorage.setItem(SIMPLE_STORAGE_KEY, simple ? '1' : '0')
+    } catch {
+      /* 同上：写失败丢记忆不崩面板 */
+    }
   }, [simple])
 
   // 会话：state + URL query ?session= 双向同步（跨设备续聊链接）；另落 per-cluster
@@ -230,22 +249,35 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
   const [sessionId, setSessionId] = useState<string | null>(
     () =>
       new URLSearchParams(window.location.search).get('session') ??
-      localStorage.getItem(activeSessionKey(cluster)),
+      readLs(activeSessionKey(cluster)),
   )
+  /** 挂载恢复闸门（低#3，restore effect 见下）：带会话 id 挂载即进恢复态 */
+  const [restoring, setRestoring] = useState(() => sessionId != null)
   const sessionIdRef = useRef(sessionId)
+  /** 低#3：?session= 是链接携带的未验证值。restoring 期间存储同步冻结（既不 set 也不
+   *  remove）——旧链「先覆写后校验」会让坏 ?session= 挂载瞬间顶掉、再在校验失败时清空
+   *  本机活动会话 key，一条坏链接连坐毁掉本机正常的跨页恢复。 */
+  const storageSyncPaused = useRef(false)
+  /** 挂载瞬间的 ?session=（此后 URL 会被同步 effect 改写，须在 effect 前定格）：
+   *  校验失败时据此区分来源——URL 来的坏 id 与本机存储无关，不代为清 key；
+   *  存储里的旧 id 经列表确认已不存在，才按常规 removeItem 清掉 */
+  const urlSessionAtMount = useRef<string | null>(new URLSearchParams(window.location.search).get('session'))
   useEffect(() => {
     sessionIdRef.current = sessionId
-    try {
-      if (sessionId) localStorage.setItem(activeSessionKey(cluster), sessionId)
-      else localStorage.removeItem(activeSessionKey(cluster))
-    } catch {
-      /* 隐私模式等写失败不影响会话内使用，跨页恢复退化为旧行为 */
+    if (!restoring) {
+      try {
+        if (sessionId) localStorage.setItem(activeSessionKey(cluster), sessionId)
+        else if (storageSyncPaused.current) storageSyncPaused.current = false // 坏 ?session= 被拒：清的是链接值，存储 key 原样留给下次挂载
+        else localStorage.removeItem(activeSessionKey(cluster))
+      } catch {
+        /* 隐私模式等写失败不影响会话内使用，跨页恢复退化为旧行为 */
+      }
     }
     const url = new URL(window.location.href)
     if (sessionId) url.searchParams.set('session', sessionId)
     else url.searchParams.delete('session')
     window.history.replaceState(window.history.state, '', url)
-  }, [sessionId, cluster])
+  }, [sessionId, cluster, restoring])
 
   // 会话重置/切集群时自增 → 重挂载 PromptInput，清空其内部附件状态
   const [sessionKey, setSessionKey] = useState(0)
@@ -345,8 +377,8 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
   }, [messages, cluster, pendingQc])
 
   // 挂载恢复：URL 带 ?session= 时，先经会话列表确认其属于当前集群
-  //（防止切集群时 ?session= 被带过来），再拉历史消息
-  const [restoring, setRestoring] = useState(() => sessionId != null)
+  //（防止切集群时 ?session= 被带过来），再拉历史消息。
+  // restoring 声明已上移到 sessionId 旁（低#3：同步 effect 需要它作存储写入门闸）
   useEffect(() => {
     const urlSession = sessionIdRef.current
     if (!urlSession) return
@@ -356,7 +388,10 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
         const list = await listAiSessions(cluster)
         if (cancelled) return
         if (!list.some(s => s.id === urlSession)) {
-          // 会话不属于当前集群（或已失效）→ 清 URL 参数，从新会话开始
+          // 会话不属于当前集群（或已失效）→ 清 URL 参数，从新会话开始。
+          // 低#3：校验对象来自 ?session= 时它压根没进过存储（restoring 期间同步冻结），
+          // 拒绝时也不许顺手 removeItem——本机活动会话 key 原样保留，坏链接零连坐
+          if (urlSessionAtMount.current === urlSession) storageSyncPaused.current = true
           setSessionId(null)
           setSessionKey(k => k + 1)
           return

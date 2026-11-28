@@ -180,6 +180,12 @@ async function handleChat(req, res) {
   if (isApprovalContinuation && bound && cluster && bound !== cluster) {
     throw new HttpError(403, '审批续流的集群与会话创建集群不一致，已拒绝')
   }
+  // 普通流同款对称门（低#4，与上方审批流判据一致）：会话已绑集群 ≠ 请求集群直接 403。
+  // 否则直连请求（非 UI）拿既有 sessionId 换 cluster 就能经 acquire 静默改绑会话集群，
+  // 后续工具全部打到新集群。同样必须在 acquire 前判——acquire 改绑后检查恒不可达（R2 P0-2）。
+  if (!isApprovalContinuation && bound && cluster && bound !== cluster) {
+    throw new HttpError(403, '请求集群与会话创建集群不一致，已拒绝')
+  }
   try {
     rec = await registry.acquire(
       sessionId,

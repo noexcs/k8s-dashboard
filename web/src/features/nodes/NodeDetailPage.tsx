@@ -3,7 +3,7 @@
 // cordon/uncordon/drain + 删除。
 import { FileCodeIcon, Loader2, ShieldBan, ShieldCheck, Trash2, Zap } from 'lucide-react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { ApiError, deleteObject, evictPod, getAsYaml, list, patchObject, podsPath } from '@/api/client'
@@ -183,19 +183,34 @@ export function NodeDetailPage() {
     if (owners.length === 0 && !ackOrphan) return false
     return true
   }
-  /** 预览口径含裸 Pod（UI 标红让用户确认），执行口径按 ack 收 */
-  const listDrainTargets = async () => {
+  /** 预览口径含裸 Pod（UI 标红让用户确认），执行口径按 ack 收。
+   *  forceDs 显式入参（高#1）：闭包读 state 会让「批的名单」与「执行时刻的勾选」
+   *  分岔——执行必须以当时生效的口径重取，见 runDrain */
+  const listDrainTargets = async (forceDs: boolean) => {
     const res = await list<Pod>(clusterName, '/api/v1/pods', { fieldSelector: `spec.nodeName=${nodeName}` })
-    return res.items.filter(p => drainFilter(p, drainForceDs, true))
+    return res.items.filter(p => drainFilter(p, forceDs, true))
+  }
+  /** 预览请求序号：打开时与勾选切换各发一次 list，慢响应不得覆盖新口径的结果 */
+  const drainPreviewSeq = useRef(0)
+  /** 重取预览并先回到「未出名单=不可确认」锁态（高#1）：勾/取消 DaemonSet 改变
+   *  驱逐口径，旧名单即刻作废，钮在新名单回来前保持 disabled */
+  const refreshDrainPreview = (forceDs: boolean) => {
+    const seq = ++drainPreviewSeq.current
+    setDrainPreview(null)
+    setDrainPreviewError(false)
+    void listDrainTargets(forceDs)
+      .then(res => {
+        if (drainPreviewSeq.current === seq) setDrainPreview(res)
+      })
+      .catch(() => {
+        if (drainPreviewSeq.current === seq) setDrainPreviewError(true)
+      })
   }
   const openDrain = () => {
     setDrainOpen(true)
     setDrainAckOrphan(false)
-    setDrainPreview(null)
-    setDrainPreviewError(false)
-    void listDrainTargets()
-      .then(setDrainPreview)
-      .catch(() => setDrainPreviewError(true))
+    setDrainForceDs(false)
+    refreshDrainPreview(false)
   }
   const drainOrphans = (drainPreview ?? []).filter(p => (p.metadata.ownerReferences ?? []).length === 0)
   const runDrain = async () => {
@@ -207,7 +222,8 @@ export function NodeDetailPage() {
       await patchObject(clusterName, `${NODES_PATH}/${nodeName}`, { spec: { unschedulable: true } })
       // 2. 节点上的 Pod（一次性 list，不用缓存 watch 视图；无控制器裸 Pod
       // 仅在确认框显式 ack 后才执行——对齐 kubectl drain 默认拒绝语义）
-      const all = await listDrainTargets()
+      // 执行口径 = 确认时刻的勾选（预览随勾选重取过，这里再按同口径重取一次兜底）
+      const all = await listDrainTargets(drainForceDs)
       const targets = all.filter(p => (p.metadata.ownerReferences ?? []).length > 0 || drainAckOrphan)
       setDrainTargets(targets)
       // 3. 逐个驱逐（Eviction 尊重 PDB），进度回显
@@ -471,8 +487,20 @@ export function NodeDetailPage() {
             <AlertDialogTitle>{tf('sys:drainTitle', { name: nodeName })}</AlertDialogTitle>
             <AlertDialogDescription>{t('sys:drainDesc')}</AlertDialogDescription>
           </AlertDialogHeader>
-          <label className="flex cursor-pointer items-center gap-2 text-[13px]">
-            <input type="checkbox" className="size-3.5" checked={drainForceDs} onChange={e => setDrainForceDs(e.target.checked)} />
+          {/* 勾选切换即换驱逐口径 → 作废旧名单重取（高#1）：不回锁的勾选等于用
+              N 名单批准 N+DS 全集，旁路了「先看见动哪些 Pod 才可确认」 */}
+          <label className={cn('flex items-center gap-2 text-[13px]', !drainBusy && 'cursor-pointer')}>
+            <input
+              type="checkbox"
+              className="size-3.5"
+              disabled={drainBusy}
+              checked={drainForceDs}
+              onChange={e => {
+                const v = e.target.checked
+                setDrainForceDs(v)
+                refreshDrainPreview(v)
+              }}
+            />
             {t('sys:drainIncludeDs')}
           </label>
           {/* 执行前列出驱逐目标（RestartDialog 同口径）：看不见动哪些 Pod 的破坏性操作不应可确认 */}
@@ -485,10 +513,7 @@ export function NodeDetailPage() {
               <Button
                 variant="outline"
                 size="xs"
-                onClick={() => {
-                  setDrainPreviewError(false)
-                  void listDrainTargets().then(setDrainPreview).catch(() => setDrainPreviewError(true))
-                }}
+                onClick={() => refreshDrainPreview(drainForceDs)}
               >
                 {t('sys:drainPreviewRetry')}
               </Button>
