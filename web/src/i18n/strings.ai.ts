@@ -6,7 +6,9 @@ export const STRINGS_AI: Record<string, Entry> = {
   // ---- 通用 ----
   'ai:assistant': { zh: 'AI 助手', en: 'AI Assistant' },
   'ai:thinking': { zh: '思考中…', en: 'Thinking…' },
-  'ai:traceSummary': { zh: '已完成 {n} 步', en: 'Completed {n} steps' },
+  // r7 M-1：标题不再声明完成度（旧「已完成 N 步」把拒绝/失败/stale/停止未决全算完成，
+  // 与行尾自述矛盾）——中性总数，未完成类目全在行尾分账（traceFails/traceDeniedSteps/traceStale/traceStopped）
+  'ai:traceSummary': { zh: '共 {n} 步', en: '{n} steps total' },
   'ai:traceFails': { zh: '{n} 失败', en: '{n} failed' },
   // r6 新手B：run 未收尾时的中性计数（红「失败」会被中途当成集群故障）；title 讲可能原因
   'ai:traceUnfinished': { zh: '{n} 步未完成', en: '{n} steps unfinished' },
@@ -16,6 +18,14 @@ export const STRINGS_AI: Record<string, Entry> = {
   },
   // 收尾后纯拒绝（无真错）的中性台账——拒绝不是故障
   'ai:traceDeniedSteps': { zh: '{n} 步被你拒绝', en: '{n} steps denied by you' },
+  // r7 M-1：stale 步行尾专句（断线/服务重启致未执行，「没做完」也「没做错」，更没作用于
+  // 集群）；停止后冻在派发前的步骤同族中性计数
+  'ai:traceStale': { zh: '{n} 步中断未生效', en: '{n} steps voided' },
+  'ai:traceStaleHint': {
+    zh: '断线或服务重启使这些步骤在执行前作废：没有改动集群；可展开参数确认后重新发起原请求',
+    en: 'A disconnect or service restart voided these steps before they ran: the cluster was not changed; expand the parameters and re-issue the original request if still needed',
+  },
+  'ai:traceStopped': { zh: '{n} 步已停止', en: '{n} steps stopped' },
   'ai:retryRefill': { zh: '取回重发', en: 'Refill to retry' },
   'ai:scrollToEnd': { zh: '滚动到底部', en: 'Scroll to end' },
   'ai:thinkingDone': { zh: '已思考', en: 'Reasoned' },
@@ -86,6 +96,28 @@ export const STRINGS_AI: Record<string, Entry> = {
     zh: '改变服务的发布/运行方式（重启、回退或暂停更新）',
     en: 'changes how the service is released/runs (restart, roll back, or pause updates)',
   },
+  // r7 新手A：rollout 批准卡按 action 分句（见 MessageParts rolloutActionKey）——泛句答不出
+  // 「回到第几版、实例会不会重启」，细节旧版只藏在 JSON 参数里
+  'ai:actRolloutUndo': {
+    zh: '回退到上一个版本，全部实例会滚动重启一遍',
+    en: 'rolls back to the previous version; all instances will roll-restart once',
+  },
+  'ai:actRolloutUndoRev': {
+    zh: '回退到第 {r} 版，全部实例会滚动重启一遍',
+    en: 'rolls back to revision {r}; all instances will roll-restart once',
+  },
+  'ai:actRolloutRestart': {
+    zh: '全部实例会滚动重启一遍（配置不变，逐个重建）',
+    en: 'restarts every instance in turn (rolling restart; the config itself does not change)',
+  },
+  'ai:actRolloutPause': {
+    zh: '暂停发布：之后的新改动不会自动生效，直到有人恢复发布',
+    en: 'pauses releases: later changes will not roll out until someone resumes',
+  },
+  'ai:actRolloutResume': {
+    zh: '恢复发布：暂停期间积压的改动会开始滚动生效',
+    en: 'resumes releases: changes held during the pause will start rolling out',
+  },
   'ai:actDrain': {
     zh: '先阻止新任务调度到该节点，再把节点上正在运行的 Pod 逐个迁走',
     en: 'blocks new scheduling onto the node, then moves the pods running on it away one by one',
@@ -138,6 +170,8 @@ export const STRINGS_AI: Record<string, Entry> = {
   'ai:denyWithNote': { zh: '拒绝并说明', en: 'deny with reason' },
   'ai:denyNotePh': { zh: '为什么否决（给 AI 和以后回看的人看）', en: 'why denied (for the AI and whoever reviews later)' },
   'ai:staleLabel': { zh: '{label} · 中断未生效', en: '{label} · voided' },
+  // r7 M-1：run 已收尾（停止/断流）时未派发步骤的行内中性标——没执行过，不演「执行中」
+  'ai:stepStopped': { zh: '已停止', en: 'stopped' },
   'ai:noOutput': { zh: '无输出', en: 'No output' },
   // ---- 写确认批准卡 ----
   'ai:approvalTitle': { zh: '写操作需要批准：', en: 'Write operation requires approval: ' },
@@ -191,9 +225,11 @@ export const STRINGS_AI: Record<string, Entry> = {
   // 发送时追加到用户消息尾行的指令后缀；方括号前缀固定（气泡折叠附注按 [回答要求]/[Answer style] 识别回显）。
   // 新手C：补口径纪律——新手会把「没查到」听成「没发生」、把 A 页结论套到 B 页，
   // 要求在结论口径上收口（只改拼接文案，不改前端逻辑）
+  // r7 新手C：补归因纪律——审计来源栏全是会话号，「有人把服务器锁了」式开场会把外行
+  // 引去报错人；来源表述必须区分面板内批准 vs 面板外操作，只有会话号时不许指认到人
   'ai:simpleSuffix': {
-    zh: '[回答要求] 请用外行能懂的话回答，术语首次出现时附一句解释，少用表格。全程中文，包括你的分析过程；不主动推销下一步操作，除非我问。结论必须注明查证范围（看过哪些页面/时间段）；没查到的不要断言未发生；不同页面、不同时点的结果可能不同，遇到冲突先对齐来源再下结论。',
-    en: '[Answer style] Answer in plain, non-jargon language; explain each technical term in one sentence on first use; avoid tables. Write entirely in Chinese, including your analysis; do not pitch next steps unless I ask. Every conclusion must state what was actually checked (which pages / time range); never assert something did not happen just because it was not found; results may differ across pages or moments — reconcile the sources before concluding.',
+    zh: '[回答要求] 请用外行能懂的话回答，术语首次出现时附一句解释，少用表格。全程中文，包括你的分析过程；不主动推销下一步操作，除非我问。结论必须注明查证范围（看过哪些页面/时间段）；没查到的不要断言未发生；不同页面、不同时点的结果可能不同，遇到冲突先对齐来源再下结论。描述变更来源时区分「通过本面板发起并批准」与「命令行等面板外操作」；审计记录只有会话号、没有人名时，直说对不到具体人；不要用「有人乱改/有人锁了机器」这类先定罪的开场。',
+    en: '[Answer style] Answer in plain, non-jargon language; explain each technical term in one sentence on first use; avoid tables. Write entirely in Chinese, including your analysis; do not pitch next steps unless I ask. Every conclusion must state what was actually checked (which pages / time range); never assert something did not happen just because it was not found; results may differ across pages or moments — reconcile the sources before concluding. When describing who changed what, distinguish "initiated and approved through this panel" from "out-of-panel actions such as the command line"; if the audit trail shows only a session id and no name, say plainly it cannot be matched to a person; never open with accusations like "someone messed with it / someone locked the machine".',
   },
   // busy 态输入区提示：流式期 Enter 不发送（回车会被提交守卫吞掉，提示必须变字说明原因）
   'ai:busyInputHint': {
@@ -211,11 +247,11 @@ export const STRINGS_AI: Record<string, Entry> = {
     en: 'Answering — click to stop',
   },
   // 用户气泡下方折叠附注触发器：时间锚/资源上下文/回答要求行（默认收起，展开可见完整注入内容）。
-  // 新手B：「注入」是系统视角黑话，新手读不懂且疑心被塞了东西——改「附带屏幕信息」，
-  // 说清内容就是屏幕上的信息、点开后原样可查
+  // 新手B：「注入」是系统视角黑话，改口「附带信息」；r7 新手B 再修：「屏幕信息」被读成
+  // 偷截图——去掉「屏幕」，直接点名内容物（页面/时间/回答要求），展开区原样可查不变
   'ai:injectedLines': {
-    zh: '随消息附带 {n} 行屏幕信息（点开查看）',
-    en: '{n} lines of on-screen info attached to this message (tap to view)',
+    zh: '随消息附带 {n} 行背景信息：当前页面、时间、回答要求（点开可查）',
+    en: '{n} context lines attached: current page, time, answer rules (tap to view)',
   },
   // ---- M4 批准期间排队消息 ----
   'ai:queuedHint': { zh: '已排队 · 待当前待批准操作裁决后自动发送', en: 'Queued · sends once the pending approval is decided' },

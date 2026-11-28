@@ -149,11 +149,13 @@ function cell(node: ReactNode, cls = '', title?: string): ReactNode {
   return <span className={cls} title={title}>{node}</span>
 }
 
-function readyRatio(a: number | undefined, d: number | undefined): ReactNode {
+// 新手#4：就绪比例的红色数字不自明——悬停交代「就绪/期望」口径（与 pausedValTip 红标解释
+// 同族）。默认就绪/期望副本；Job 的完成数走 doneRatioTip 口径，不套副本语义。
+function readyRatio(a: number | undefined, d: number | undefined, tipKey = 'res:readyRatioTip'): ReactNode {
   const avail = a ?? 0
   const total = d ?? 0
   const ok = total > 0 && avail >= total
-  return <span className={`tabular-nums ${ok ? 'text-positive' : total > 0 && avail === 0 ? 'text-negative' : 'text-caution'}`}>{avail}/{total}</span>
+  return <span className={`tabular-nums ${ok ? 'text-positive' : total > 0 && avail === 0 ? 'text-negative' : 'text-caution'}`} title={tf(tipKey, { a: avail, d: total })}>{avail}/{total}</span>
 }
 
 // SC 默认判定口径 = 注解（含已弃用 beta 前缀键）值为 "true"，与 k8s 文档/kubectl/
@@ -337,7 +339,7 @@ const replicaSetCols: Col<ReplicaSet>[] = [
 const jobCols: Col<Job>[] = [
   { key: 'name', label: 'res:colName', value: o => o.metadata.name, filter: 'text', render: o => <span className="min-w-0 truncate font-medium" title={o.metadata.name}>{o.metadata.name}</span> },
   { key: 'ns', label: 'res:colNs', width: '100px', value: o => o.metadata.namespace, filter: 'select', render: o => cell(o.metadata.namespace, 'text-muted-foreground') },
-  { key: 'done', label: 'res:colSucceeded', width: '70px', render: o => cell(readyRatio(o.status?.succeeded, o.spec?.completions ?? 1)) },
+  { key: 'done', label: 'res:colSucceeded', width: '70px', render: o => cell(readyRatio(o.status?.succeeded, o.spec?.completions ?? 1, 'res:doneRatioTip')) },
   // #14:计数列复选漏斗=对每个数字勾一遍,零信息;降级 text 子串输入
   { key: 'failed', label: 'res:colFailed', width: '48px', align: 'right', value: o => o.status?.failed ?? 0, filter: 'text', render: o => cell(o.status?.failed ?? 0, 'font-mono text-xs') },
   { key: 'age', label: 'res:colAge', width: '60px', align: 'right', value: o => o.metadata.creationTimestamp, render: o => cell(age(o.metadata.creationTimestamp), 'text-xs text-muted-foreground') },

@@ -49,6 +49,7 @@ import {
   MessageSquareText,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { readLs, writeLs } from "@/lib/storage"
 import { t, tf } from "@/i18n"
 import type { Col } from "@/resources/registry"
 import type { K8sObject } from "@/api/types"
@@ -468,12 +469,14 @@ export function ResourceDataTable<T extends K8sObject>({
   const [rowSelection, setRowSelection] = React.useState<RowSelectionState>({})
   // 每页行数跨会话持久化（参考 CLI）：全局一个值，切 kind/集群都沿用。
   // 外部页码模式下 pageIndex 字段仅做占位，真实页码来自 pageIndex prop。
+  // r7 M-3（r6 M3 同型）：useState 初始化器里裸 getItem 在存储禁用环境 throw = 全部列表页
+  // 白屏，读写一律走 lib/storage 守卫
   const [innerPagination, setInnerPagination] = React.useState<PaginationState>(() => ({
     pageIndex: 0,
-    pageSize: Number(localStorage.getItem('k8s.pageSize')) || 10,
+    pageSize: Number(readLs('k8s.pageSize')) || 10,
   }))
   React.useEffect(() => {
-    if (innerPagination.pageSize) localStorage.setItem('k8s.pageSize', String(innerPagination.pageSize))
+    if (innerPagination.pageSize) writeLs('k8s.pageSize', String(innerPagination.pageSize))
   }, [innerPagination.pageSize])
   const controlledPage = pageIndex !== undefined
   // ⚠ identity 必须按值稳定：useTable 对外部 state 做浅比较，pagination 每渲染换新对象

@@ -3,6 +3,7 @@
 
 import { stringify as yamlStringify } from 'yaml'
 import { RESOURCE_MAP } from '@/resources/registry'
+import { readLs } from '@/lib/storage'
 import { t, tf } from '@/i18n'
 import type { ConfigResponse, K8sObject, ListResult, WatchEvent } from './types'
 
@@ -309,7 +310,9 @@ export async function evictPod(cluster: string, ns: string, name: string, graceP
  * 审计页自我声明是「UI 与 AI 写操作的合流留痕」，helm uninstall 不能在账上是空白。
  */
 export function auditExtra(cluster: string, verb: string, target: string, summary?: string, kind?: string): void {
-  const actor = localStorage.getItem('k8s-oncall')
+  // 守卫读（r7 L-2）：值班名只是 actor 附注，存储禁用（Safari 隐私模式等）时 getItem 同步
+  // throw 会让 helm 写已生效却向调用方抛「删除失败」——审计旁路绝不反噬业务
+  const actor = readLs('k8s-oncall')
   void fetch('/ai/audit', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -368,6 +371,9 @@ function reportWrite(cluster: string, verb: string, rawPath: string, summary?: s
   const safeSummary = /\/secrets(\/|$)/.test(rawPath)
     ? (summary?.includes('｜') ? summary.split('｜')[0] : undefined)
     : summary
+  // 守卫读（r7 L-2，同 auditExtra）：写请求已成功，这里 throw 会把成功的删除/更新
+  // 报成失败——值班名读不到只降级为 actor 缺省
+  const actor = readLs('k8s-oncall')
   void fetch('/ai/audit', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -380,7 +386,7 @@ function reportWrite(cluster: string, verb: string, rawPath: string, summary?: s
       name: name || undefined,
       kind: kindOf(resource),
       // 值班名（设置页一次性填写）：多人轮值时「谁改的」必须答得出（审计 actor）
-      ...(localStorage.getItem('k8s-oncall') ? { actor: localStorage.getItem('k8s-oncall') } : {}),
+      ...(actor ? { actor } : {}),
     }),
   }).catch(() => {})
 }

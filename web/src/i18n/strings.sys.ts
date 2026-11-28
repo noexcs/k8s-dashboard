@@ -120,6 +120,8 @@ export const STRINGS_SYS: Record<string, Entry> = {
   // --- features/events/EventsPage.tsx ---
   'sys:eventsNsOf': { zh: '命名空间 {ns}', en: 'namespace {ns}' },
   'sys:reconnecting': { zh: '重连中…', en: 'Reconnecting…' },
+  // r7 M-2：列表在手时 403 永停只出顶部 strip——必须说清「下方是旧快照」，裸表=假新鲜
+  'sys:watchStopped': { zh: '无权限，已停止更新：下方为最后一次同步的快照，可能已过时', en: 'No permission — updates stopped: the list below is a snapshot from the last successful sync and may be out of date' },
   'sys:syncedAt': { zh: '同步于 {time}', en: 'Synced at {time}' },
   'sys:allTypes': { zh: '全部类型', en: 'All types' },
   'sys:warningOnly': { zh: '仅 Warning', en: 'Warning only' },

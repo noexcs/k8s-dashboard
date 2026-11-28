@@ -84,11 +84,20 @@ const TOOL_META: Record<string, { icon: LucideIcon; label: string }> = {
   exec_pod: { icon: Terminal, label: 'ai:toolExecPod' },
 }
 
-export function StepRow({ part, streaming }: { part: ReasoningPart | ToolPart; streaming: boolean }) {
+export function StepRow({
+  part,
+  streaming,
+  runClosed = false,
+}: {
+  part: ReasoningPart | ToolPart
+  streaming: boolean
+  /** 本次 run 已收尾（不在流式、也无挂起批准卡）：未决工具 part 可如实标「已停止」 */
+  runClosed?: boolean
+}) {
   if (part.type === 'reasoning') {
     return <ReasoningRow text={part.text} running={part.state === 'streaming'} />
   }
-  return <ToolRow part={part} streaming={streaming} />
+  return <ToolRow part={part} streaming={streaming} runClosed={runClosed} />
 }
 
 /**
@@ -193,7 +202,7 @@ export function CopyAnswer({ text }: { text: string }) {
   )
 }
 
-function ToolRow({ part, streaming }: { part: ToolPart; streaming: boolean }) {
+function ToolRow({ part, streaming, runClosed = false }: { part: ToolPart; streaming: boolean; runClosed?: boolean }) {
   const t = useT()
   // 服务端工具 part：type 为 tool-<name>（dynamic-tool 兜底）
   const name = part.type === 'dynamic-tool' ? part.toolName : part.type.slice('tool-'.length)
@@ -245,14 +254,19 @@ function ToolRow({ part, streaming }: { part: ToolPart; streaming: boolean }) {
   }
 
   if (!done) {
-    // input-streaming / input-available：执行中 —— 行内只显示「中文标题 + 工具名」
+    // run 已收尾（停止/断流）而本步还没派发：它没执行过——中性「已停止」标（r7 M-1）。
+    // 不标 stale 同族词：stale 专指断线/重启致服务端作废，这里的成因是本地 stop。
+    const stopped = !streaming && runClosed
     return (
-      <TraceLine status={streaming ? 'running' : 'pending'} className="text-[13px]">
+      <TraceLine status={streaming ? 'running' : stopped ? undefined : 'pending'} className="text-[13px]">
         <TraceIcon>
           <Icon className="size-3.5" />
         </TraceIcon>
         <TraceTitle className="text-[13px]">{t(meta.label)}</TraceTitle>
-        <TraceDescription className="font-mono text-xs text-muted-foreground">{name}</TraceDescription>
+        <TraceDescription className="font-mono text-xs text-muted-foreground">
+          {name}
+          {stopped && ` · ${t('ai:stepStopped')}`}
+        </TraceDescription>
       </TraceLine>
     )
   }
@@ -376,6 +390,28 @@ const TOOL_ACTION_TEXT: Record<string, string> = {
   k8s_request: 'ai:actK8sRequest',
   helm_upgrade: 'ai:actHelmUpgrade',
   helm_uninstall: 'ai:actHelmUninstall',
+}
+
+/** r7 新手A：rollout 的后果行按 action 取句，不再一句泛词套六种动作——undo 要答得出
+ *  「回退到第几版、实例会不会重启」（旧版只在 JSON 参数里有 revision，人话行缺目标版本与
+ *  重启后果）。undo 带 revision 参数时必显修订号；status/history（只读降权档）与未知
+ *  action 回落泛句。导出供契约测试（MessageParts.test.ts）锁死动作→文案映射，组件内
+ *  由 ApprovalRow 消费。 */
+export function rolloutActionKey(input: unknown): string {
+  if (typeof input !== 'object' || input === null) return 'ai:actRollout'
+  const o = input as Record<string, unknown>
+  switch (o.action) {
+    case 'undo':
+      return typeof o.revision === 'number' ? 'ai:actRolloutUndoRev' : 'ai:actRolloutUndo'
+    case 'restart':
+      return 'ai:actRolloutRestart'
+    case 'pause':
+      return 'ai:actRolloutPause'
+    case 'resume':
+      return 'ai:actRolloutResume'
+    default:
+      return 'ai:actRollout'
+  }
 }
 
 /** 服务端支持 dryRun=All 预览的写工具集——后端 ai-exec/lib/permissions.js 同名常量
@@ -509,7 +545,14 @@ export function ApprovalRow({
   // 三档措辞（round-4 M1）：dryRun/只读动作降权档 → 读类工具弹卡=敏感读档 → 其余写档
   const sensitive = !readOnly && isSensitiveReadIntent(name, part.input)
   const destructive = DELETE_TOOLS[name] === true
-  const actionKey = TOOL_ACTION_TEXT[name]
+  // 后果行人话（r7 新手A：rollout 按 action 分句，undo 带 revision 必显修订号）
+  const actionKey = name === 'rollout' ? rolloutActionKey(part.input) : TOOL_ACTION_TEXT[name]
+  const actionText =
+    actionKey === 'ai:actRolloutUndoRev'
+      ? tf('ai:actRolloutUndoRev', { r: String((part.input as { revision?: number } | null)?.revision) })
+      : actionKey != null
+        ? t(actionKey)
+        : null
   const rawShown = rawOpen ?? (rawBody !== '' || human === null)
   return (
     <Item
@@ -528,7 +571,7 @@ export function ApprovalRow({
           </ItemTitle>
           {/* 新手A：标题下一行「这动作对服务意味着什么」（后果人话）；词表外工具不加行，
               回落下方既有参数摘要 */}
-          {actionKey && <p className="text-xs leading-5 text-muted-foreground">{t(actionKey)}</p>}
+          {actionText != null && <p className="text-xs leading-5 text-muted-foreground">{actionText}</p>}
           {/* 人话首行：exec_pod「在 X 容器里执行：」+ 命令 mono 副行；其余工具高频项摘要。
               原始 JSON 收进折叠区（YAML 主体默认展开，见 rawShown 注释） */}
           {human && (

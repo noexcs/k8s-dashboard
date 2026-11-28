@@ -13,7 +13,8 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import { tf, useT } from '@/i18n'
-import { AiChat, readLs } from '@/features/ai/AiChat'
+import { AiChat } from '@/features/ai/AiChat'
+import { readLs, writeLs } from '@/lib/storage'
 import { useResourceContext } from './context'
 import { onAskOpen } from './askBus'
 import { useQuery } from '@tanstack/react-query'
@@ -44,7 +45,7 @@ function defaultGeometry(): Geometry {
 
 function loadGeometry(): Geometry {
   try {
-    const raw = localStorage.getItem(GEOMETRY_KEY)
+    const raw = readLs(GEOMETRY_KEY)
     if (!raw) return defaultGeometry()
     const g = JSON.parse(raw) as Partial<Geometry>
     if (typeof g.x === 'number' && typeof g.y === 'number' && typeof g.w === 'number' && typeof g.h === 'number' && g.w > 0 && g.h > 0) {
@@ -75,23 +76,15 @@ function clampGeometry(g: Geometry): Geometry {
 
 export function AiChatFab({ cluster }: { cluster: string }) {
   const t = useT()
-  // r6 M3：开态/形态初始化器走 readLs 同款守卫、写回包 try/catch——此前四处裸读写，
-  // 存储禁用环境（Safari 隐私模式等）里 getItem 在初始化器里抛 = 全路由白屏
+  // r6 M3 + r7 M-3：开态/形态/几何的读写全走 lib/storage 守卫（此前四处裸读写，存储禁用
+  // 环境（Safari 隐私模式等）里 getItem 在初始化器里抛 = 全路由白屏）
   const [open, setOpen] = useState(() => readLs(DOCK_OPEN_KEY) === '1')
   useEffect(() => {
-    try {
-      localStorage.setItem(DOCK_OPEN_KEY, open ? '1' : '0')
-    } catch {
-      /* 写失败丢跨刷新记忆，不影响使用 */
-    }
+    writeLs(DOCK_OPEN_KEY, open ? '1' : '0')
   }, [open])
   const [mode, setMode] = useState<DockMode>(() => (readLs(DOCK_MODE_KEY) === 'float' ? 'float' : 'dock'))
   useEffect(() => {
-    try {
-      localStorage.setItem(DOCK_MODE_KEY, mode)
-    } catch {
-      /* 同上 */
-    }
+    writeLs(DOCK_MODE_KEY, mode)
   }, [mode])
   const isFloat = mode === 'float'
   const [geo, setGeo] = useState<Geometry>(() => (typeof window === 'undefined' ? { x: 16, y: 16, w: 420, h: 640 } : loadGeometry()))
@@ -162,11 +155,7 @@ export function AiChatFab({ cluster }: { cluster: string }) {
   useEffect(() => onAskOpen(() => setOpen(true)), [])
 
   const persistGeo = useCallback((g: Geometry) => {
-    try {
-      localStorage.setItem(GEOMETRY_KEY, JSON.stringify(g))
-    } catch {
-      /* 隐私模式等写失败不影响使用 */
-    }
+    writeLs(GEOMETRY_KEY, JSON.stringify(g))
   }, [])
 
   // 视口变化（含转屏/切分栏态）→ 重新钳位，悬浮面板不跑出屏幕

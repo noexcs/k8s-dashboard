@@ -45,6 +45,9 @@ export const STRINGS_RES: Record<string, Entry> = {
   'res:colUsage': { zh: '实时用量', en: 'Usage' },
   // N2：组合用量列表头说明（悬停一句，弹窗不遮行由原生 title 保证）
   'res:usageTip': { zh: 'CPU·内存实时用量（metrics-server）；点表头按内存排序', en: 'Live CPU / memory usage (metrics-server); click the header to sort by memory' },
+  // 新手#4：就绪比例（如 0/3 红）悬停交代口径，红色数字不再靠猜
+  'res:readyRatioTip': { zh: '就绪 {a} / 期望 {d} 个副本（全就绪才是绿；0 个就绪为红）', en: '{a} of {d} desired replicas ready (green only when all ready; red when none)' },
+  'res:doneRatioTip': { zh: '已完成 {a} / 共需 {d} 个任务', en: '{a} of {d} required tasks completed' },
   'res:colMemory': { zh: '内存', en: 'Memory' },
   'res:colKeys': { zh: 'KEYS', en: 'KEYS' },
   'res:colMinMax': { zh: 'MIN/MAX', en: 'MIN/MAX' },
@@ -60,7 +63,7 @@ export const STRINGS_RES: Record<string, Entry> = {
   'res:valSuspended': { zh: '暂停', en: 'Suspended' },
   // N4：状态词悬停解释（CronJob 调度暂停口径；Deployment rollout 暂停另见 pausedValTip）
   'res:valSuspendedTip': { zh: '已暂停调度：后续不再按计划起新 Job；已运行的 Job 不受影响', en: 'Scheduling suspended: no new Jobs will be created on schedule; running Jobs are unaffected' },
-  'res:pausedValTip': { zh: 'rollout 已暂停：新的模板变更不会滚动发布；现有 Pod 不受影响', en: 'Rollout paused: new template changes will not roll out; existing pods are unaffected' },
+  'res:pausedValTip': { zh: '已暂停更新：改镜像/配置也不会自动发布新版本，直到有人恢复发布；现有 Pod 照常运行', en: 'Updates paused: image/config changes will not publish a new version automatically until someone resumes; existing pods keep running' },
   'res:valActive': { zh: '启用', en: 'Active' },
   'res:valYes': { zh: '是', en: 'Yes' },
 
@@ -269,7 +272,9 @@ export const STRINGS_RES: Record<string, Entry> = {
     en: 'Pods with controllers are recreated from the template afterwards (the old instances are what gets cleaned up).',
   },
   // Pods 表头 Failed 计数徽章：常驻计数 + 一键把状态筛选收到 Failed（?status= 双向同步既有）
-  'res:failedChipTip': { zh: '{n} 个 Failed Pod：点击只看 Failed，再点取消筛选', en: '{n} Failed pod(s): click to show only Failed, click again to clear' },
+  // 新手#4：红标必带解释——Failed 计数片不只讲点击行为，先答「Failed 是什么」：
+  // 多为任务终态的历史存档，不占集群资源（新手实拍：Failed 42 被当成 42 起事故）
+  'res:failedChipTip': { zh: '{n} 个 Failed Pod：多为出错/被终止任务留下的历史存档，不占用集群资源；点击只看 Failed，再点取消筛选', en: '{n} Failed pod(s): mostly archives left by failed/terminated work — they hold no cluster resources; click to show only Failed, click again to clear the filter' },
   'res:apply': { zh: '应用', en: 'Apply' },
   'res:create': { zh: '创建', en: 'Create' },
   'res:createTitle': { zh: 'YAML 创建 / Apply', en: 'Create / Apply YAML' },

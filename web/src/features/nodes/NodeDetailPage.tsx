@@ -696,36 +696,59 @@ function NodePodsView({ cluster, nodeName, onRetry }: { cluster: string; nodeNam
     params: { fieldSelector: `spec.nodeName=${nodeName}` },
   })
 
-  if (reconnecting && error == null)
-    return <div className="p-4 text-[13px] text-muted-foreground">{t('sys:reconnecting')}</div>
-  // r6 M4：error/forbidden ≠「该节点上没有 Pod」。403 后 hook 停止重连（error 常驻、
-  // reconnecting 假），落到 items 空判就是演空态；退避重连中的首帧失败也在此亮出错误+
-  // 重连提示（同 ResourceListPage 判据：数据已在手的事后报错不劫持表格，空表才归错）
-  if (error != null && items.length === 0)
-    return (
-      <div role="alert" className="flex items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-[13px] text-destructive">
-        <span className="min-w-0 break-words">
-          {tf('sys:loadFailed', { msg: error })}
-          {reconnecting && <span className="ml-1.5 text-muted-foreground">{t('sys:reconnecting')}</span>}
-          {forbidden && <span className="mt-0.5 block text-xs text-muted-foreground">{t('res:noPermissionDesc')}</span>}
-        </span>
-        <Button variant="outline" size="xs" className="shrink-0" onClick={onRetry}>
+  // 分支矩阵（r7 M-2，接住 r6 M4 留的两处破口，与 ResourceListPage 判据对齐）：
+  // - items>0 永不整块替换：watch 断开重连、事后报错（含 403 永停）只出顶部 strip——
+  //   整表换成「重连中」灰块是闪表，留着裸表是假新鲜；数据在手就必须看得见。
+  // - 整块错误/重连态仅 items==0（数据从未到手，无表可留）；403 后 hook 停止重连
+  //   （error 常驻、reconnecting 假），items==0 时落全块错误而非演「该节点没有 Pod」空态。
+  // - 首帧未回不演空态：数据未到 ≠「没有 Pod」（honesty 纪律，同列表页 lastSync 判据）。
+  const hasRows = items.length > 0
+  // items>0 的事态变化 strip：报错点名原因（同 565 形态的常驻提示位），403 附「已停止更新」
+  // 句——表还在动是假象，最后一帧之后集群已不再说话
+  const strip =
+    hasRows && error != null ? (
+      <div role="alert" className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
+        <span className="min-w-0 break-words">{tf('sys:loadFailed', { msg: error })}</span>
+        {reconnecting && <span className="text-muted-foreground">{t('sys:reconnecting')}</span>}
+        {forbidden && <span className="text-muted-foreground">{t('sys:watchStopped')}</span>}
+        <Button variant="ghost" size="xs" className="ml-auto shrink-0 text-xs" onClick={onRetry}>
           {t('sys:retry')}
         </Button>
       </div>
-    )
-  // 首帧未回不演空态：数据未到 ≠「没有 Pod」（honesty 纪律，同列表页 lastSync 判据）
-  if (items.length === 0 && lastSync == null)
-    return <div className="p-4 text-[13px] text-muted-foreground">{t('sys:loading')}</div>
-  if (items.length === 0)
+    ) : hasRows && reconnecting ? (
+      <span className="mb-1 inline-flex items-center gap-1.5 whitespace-nowrap text-xs text-caution">
+        <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-caution" />
+        {t('sys:reconnecting')}
+      </span>
+    ) : null
+
+  if (!hasRows) {
+    if (error != null)
+      return (
+        <div role="alert" className="flex items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-[13px] text-destructive">
+          <span className="min-w-0 break-words">
+            {tf('sys:loadFailed', { msg: error })}
+            {reconnecting && <span className="ml-1.5 text-muted-foreground">{t('sys:reconnecting')}</span>}
+            {forbidden && <span className="mt-0.5 block text-xs text-muted-foreground">{t('res:noPermissionDesc')}</span>}
+          </span>
+          <Button variant="outline" size="xs" className="shrink-0" onClick={onRetry}>
+            {t('sys:retry')}
+          </Button>
+        </div>
+      )
+    if (reconnecting) return <div className="p-4 text-[13px] text-muted-foreground">{t('sys:reconnecting')}</div>
+    if (lastSync == null) return <div className="p-4 text-[13px] text-muted-foreground">{t('sys:loading')}</div>
     return (
       <div className="flex h-full min-h-32 items-center justify-center text-[13px] text-muted-foreground">
         {t('sys:noPodsOnNode')}
       </div>
     )
+  }
 
   return (
-    <div className="overflow-hidden rounded-lg border bg-card">
+    <>
+      {strip}
+      <div className="overflow-hidden rounded-lg border bg-card">
       <div className="grid h-8 items-center gap-2 border-b bg-muted/40 px-3 text-[13px] font-medium text-muted-foreground"
         style={{ gridTemplateColumns: 'minmax(0,2fr) 100px 90px 70px' }}>
         <span>{t('sys:colName')}</span>
@@ -765,7 +788,8 @@ function NodePodsView({ cluster, nodeName, onRetry }: { cluster: string; nodeNam
           </button>
         )
       })}
-    </div>
+      </div>
+    </>
   )
 }
 

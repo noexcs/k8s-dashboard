@@ -3,7 +3,7 @@
 // 若这里对任意工具的 dryRun 都降权，「按预览批准 exec_pod」= 直接进容器执行。
 // 此文件锁死「只有白名单工具 + dryRun===true 才走只读措辞」。
 import { describe, expect, it } from 'vitest'
-import { hitsSecretsIntent, isReadOnlyIntent, isSensitiveReadIntent } from './MessageParts'
+import { hitsSecretsIntent, isReadOnlyIntent, isSensitiveReadIntent, rolloutActionKey } from './MessageParts'
 
 describe('isReadOnlyIntent：dryRun 降权只认后端有 dryRun 通道的工具', () => {
   it('集合外工具带 dryRun 一律维持写措辞（后端会忽略该参数直接执行）', () => {
@@ -119,5 +119,30 @@ describe('hitsSecretsIntent：镜像后端 readOnlySubAction 的 secrets 排除�
     expect(isReadOnlyIntent('delete_resource', { kind: 'Secret', name: 's', dryRun: 'true' })).toBe(false)
     expect(hitsSecretsIntent('apply_yaml', null)).toBe(false)
     expect(hitsSecretsIntent('apply_yaml', 'not-an-object')).toBe(false)
+  })
+})
+
+// r7 新手A：rollout 批准卡后果行按 action 分句——undo 带 revision 必显修订号（「回退到
+// 第 {r} 版」句形锁死），四种写动作各有专属后果，status/history 回落泛句。
+describe('rolloutActionKey：动作→后果文案映射', () => {
+  it('undo 带 revision 用修订号句式，缺省用「上一个版本」句式', () => {
+    expect(rolloutActionKey({ action: 'undo', ns: 'default', name: 'web', revision: 7 })).toBe('ai:actRolloutUndoRev')
+    expect(rolloutActionKey({ action: 'undo', ns: 'default', name: 'web' })).toBe('ai:actRolloutUndo')
+    // revision 只在 undo 有意义；非数字（模型串位）保守回落无版本号句式，不把坏值拼进「第 {r} 版」
+    expect(rolloutActionKey({ action: 'undo', revision: '7' })).toBe('ai:actRolloutUndo')
+  })
+
+  it('restart/pause/resume 各有专属后果句', () => {
+    expect(rolloutActionKey({ action: 'restart', ns: 'default', name: 'web' })).toBe('ai:actRolloutRestart')
+    expect(rolloutActionKey({ action: 'pause', ns: 'default', name: 'web' })).toBe('ai:actRolloutPause')
+    expect(rolloutActionKey({ action: 'resume', ns: 'default', name: 'web' })).toBe('ai:actRolloutResume')
+  })
+
+  it('status/history（只读降权档）与未知 action/形状异常回落泛句', () => {
+    expect(rolloutActionKey({ action: 'status', ns: 'default', name: 'web' })).toBe('ai:actRollout')
+    expect(rolloutActionKey({ action: 'history', ns: 'default', name: 'web' })).toBe('ai:actRollout')
+    expect(rolloutActionKey({ action: 'explode', name: 'web' })).toBe('ai:actRollout')
+    expect(rolloutActionKey(undefined)).toBe('ai:actRollout')
+    expect(rolloutActionKey('not-an-object')).toBe('ai:actRollout')
   })
 })

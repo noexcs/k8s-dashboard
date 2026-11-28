@@ -13,6 +13,7 @@ import type { UIMessage } from 'ai'
 import {
   AlertTriangle,
   Boxes,
+  Circle,
   CircleCheck,
   History,
   MessageCircleDashed,
@@ -29,6 +30,7 @@ import {
 } from '@/api/ai'
 import type { AiChatMessage, AiPermission } from '@/api/ai'
 import { age } from '@/lib/format'
+import { readLs, removeLs, writeLs } from '@/lib/storage'
 import { cn } from '@/lib/utils'
 import { Markdown } from '@/components/markdown'
 import { PromptInput, type PromptInputFile } from '@/components/ai-elements/prompt-input'
@@ -131,18 +133,6 @@ function activeSessionKey(cluster: string) {
   return `k8s-ai-session:${cluster}`
 }
 
-/** localStorage 初始化读统一守卫（低#5，照 useNavPrefs/useFavorites 全仓惯例）：
- *  Safari 隐私模式/组件禁用环境下 getItem 直接 throw，进 useState 初始化器等于
- *  面板挂载即崩；读不到按默认值走。AiChatFab 共用同一守卫（r6 M3：dock 开态/形态
- *  两个初始化器曾裸读 localStorage，存储禁用环境整条路由白屏）。 */
-export function readLs(key: string): string | null {
-  try {
-    return localStorage.getItem(key)
-  } catch {
-    return null
-  }
-}
-
 /** 本地时区 ISO 8601 日期+时刻（带 ±HH:mm 偏移）。M7 时间锚：模型只认这行知道「现在」，
  *  缺失时会把几分钟前的操作说成「昨天」。toISOString() 是 UTC，跨时区会差一天——不用它。 */
 function localIso(d: Date): string {
@@ -220,27 +210,20 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
   const selectedModel = model || (models[0]?.id ?? '')
 
   // 工具执行权限：只读/写确认/完全权限（localStorage 记忆；默认写确认——真实集群写操作先批准）
+  // 读写全走 lib/storage 守卫（r7 M-3 收口）：存储禁用环境读=默认值、写=丢跨刷新记忆，不抛
   const [permission, setPermission] = useState<AiPermission>(() => {
     const v = readLs(PERMISSION_STORAGE_KEY)
     return v === 'readonly' || v === 'confirm' || v === 'full' ? v : 'confirm'
   })
   useEffect(() => {
-    try {
-      localStorage.setItem(PERMISSION_STORAGE_KEY, permission)
-    } catch {
-      /* 隐私模式等写失败不影响会话内使用，仅丢跨刷新记忆 */
-    }
+    writeLs(PERMISSION_STORAGE_KEY, permission)
   }, [permission])
 
   // M6 简单模式：开启时发送前给用户消息追加「回答要求」指令后缀（人话层），
   // 后缀随消息上行、在气泡折叠附注里可见；关闭 = 与旧版行为完全一致
   const [simple, setSimple] = useState(() => readLs(SIMPLE_STORAGE_KEY) !== '0')
   useEffect(() => {
-    try {
-      localStorage.setItem(SIMPLE_STORAGE_KEY, simple ? '1' : '0')
-    } catch {
-      /* 同上：写失败丢记忆不崩面板 */
-    }
+    writeLs(SIMPLE_STORAGE_KEY, simple ? '1' : '0')
   }, [simple])
 
   // 会话：state + URL query ?session= 双向同步（跨设备续聊链接）；另落 per-cluster
@@ -266,18 +249,15 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
   const storageSyncPaused = useRef(false)
   /** 挂载瞬间的 ?session=（此后 URL 会被同步 effect 改写，须在 effect 前定格）：
    *  校验失败时据此区分来源——URL 来的坏 id 与本机存储无关，不代为清 key；
-   *  存储里的旧 id 经列表确认已不存在，才按常规 removeItem 清掉 */
+   *  存储里的旧 id 经列表确认已不存在，才按常规 removeLs 清掉 */
   const urlSessionAtMount = useRef<string | null>(new URLSearchParams(window.location.search).get('session'))
   useEffect(() => {
     sessionIdRef.current = sessionId
     if (!restoring) {
-      try {
-        if (sessionId) localStorage.setItem(activeSessionKey(cluster), sessionId)
-        else if (storageSyncPaused.current) storageSyncPaused.current = false // 坏 ?session= 被拒：清的是链接值，存储 key 原样留给下次挂载
-        else localStorage.removeItem(activeSessionKey(cluster))
-      } catch {
-        /* 隐私模式等写失败不影响会话内使用，跨页恢复退化为旧行为 */
-      }
+      // 守卫写（r7 M-3）：存储禁用时静默丢跨页恢复，URL 同步照常执行——旁路失败不拦业务路径
+      if (sessionId) writeLs(activeSessionKey(cluster), sessionId)
+      else if (storageSyncPaused.current) storageSyncPaused.current = false // 坏 ?session= 被拒：清的是链接值，存储 key 原样留给下次挂载
+      else removeLs(activeSessionKey(cluster))
     }
     const url = new URL(window.location.href)
     if (sessionId) url.searchParams.set('session', sessionId)
@@ -398,7 +378,7 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
         if (!list.some(s => s.id === urlSession)) {
           // 会话不属于当前集群（或已失效）→ 清 URL 参数，从新会话开始。
           // 低#3：校验对象来自 ?session= 时它压根没进过存储（restoring 期间同步冻结），
-          // 拒绝时也不许顺手 removeItem——本机活动会话 key 原样保留，坏链接零连坐
+          // 拒绝时也不许顺手清存储（removeLs）——本机活动会话 key 原样保留，坏链接零连坐
           if (urlSessionAtMount.current === urlSession) storageSyncPaused.current = true
           setSessionId(null)
           setSessionKey(k => k + 1)
@@ -464,8 +444,17 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
     void sendMessage({ text: full })
   }
 
+  /** r7 L-1：SDK 的排队消息活在 Chat 实例上，setMessages([])/换会话都不清它——dev 实测
+   *  （5199，挂批准卡→排 2 条→新建）旧队残留，之后任一次发送触发 ai 包 Chat.settleQueue
+   *  （队列非空且无在途请求即逐条外发），旧会话排的消息被灌进新会话并以新 sessionId 发出。
+   *  会话重置/切换必须经 experimental_removeQueuedMessage 逐条显式清队（SDK 无 clearQueue API）。 */
+  const clearQueue = () => {
+    for (const q of experimental_queuedMessages ?? []) experimental_removeQueuedMessage(q.id)
+  }
+
   const reset = () => {
     restoreGen.current++ // r6 M2：作废在途恢复/切换，防其晚到覆写新开的空白会话
+    clearQueue() // r7 L-1：见 clearQueue 注释
     setMessages([])
     clearError()
     setInput('')
@@ -484,6 +473,7 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
   const switchSession = (id: string) => {
     setHistoryOpen(false)
     if (id === sessionIdRef.current) return
+    clearQueue() // r7 L-1：旧会话排的消息不许灌进切过去的会话（见 clearQueue 注释）
     if (busy) stop() // 先中止当前 run 再切换
     // r6 M2：捕获本次切换世代；期间被 reset/再次切换取代则本异步只查不落
     const gen = ++restoreGen.current
@@ -746,6 +736,7 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
                           <MessageContent className="gap-2">
                             {segments.map((seg, si) =>
                               seg.t === 'trace' ? (() => {
+                                const runOpen = busy || m.parts.some(p => isPendingApproval(p))
                                 const rows = seg.items.map((part, i) => (
                                   <StepRow
                                     key={
@@ -757,21 +748,32 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
                                     }
                                     part={part}
                                     streaming={streaming}
+                                    runClosed={!runOpen}
                                   />
                                 ))
-                                // 完成态台账收成一行「已完成 N 步」（平铺 7+ 行占屏 1/4）；
-                                // 失败计数常驻收起行保持 negative，不让失败被折叠藏掉。
-                                // r6 新手B：拒绝与真错分开数；run 未收尾（流式中/卡在批准卡）时
-                                // 一律中性「N 步未完成」+title 说可能原因——中途红「失败」会被
-                                // 当成集群故障。收尾后真错才红标，纯拒绝转中性（拒绝不是故障）
+                                // 完成态台账收成一行（平铺 7+ 行占屏 1/4）。
+                                // r7 M-1：标题曾是「已完成 N 步」且把拒绝/失败/stale/停止时
+                                // 未决的步骤全算进「完成」——与行尾自述自相矛盾。标题改为中性
+                                // 总数「共 N 步」（不做完成度声明），未完成类目各行尾分账：
+                                // 真错红、拒绝/停止中性、stale 专句「中断未生效」（未作用于集群）。
+                                // r6 新手B：run 未收尾（流式中/卡在批准卡）时一律中性「N 步未
+                                // 完成」+title 说可能原因——中途红「失败」会被当成集群故障。
+                                const isStalePart = (p: ChatPart) => 'stale' in p && p.stale === true
                                 const errFails = seg.items.filter(
-                                  p => 'state' in p && p.state === 'output-error' && !('stale' in p && p.stale === true),
+                                  p => 'state' in p && p.state === 'output-error' && !isStalePart(p),
                                 ).length
                                 const deniedFails = seg.items.filter(
-                                  p => 'state' in p && p.state === 'output-denied' && !('stale' in p && p.stale === true),
+                                  p => 'state' in p && p.state === 'output-denied' && !isStalePart(p),
                                 ).length
                                 const fails = errFails + deniedFails
-                                const runOpen = busy || m.parts.some(p => isPendingApproval(p))
+                                const staleSteps = seg.items.filter(isStalePart).length
+                                // 停止后冻在 input-* 的排队工具：没执行过，不得计入「完成」——行尾中性计数
+                                const stoppedSteps = seg.items.filter(
+                                  p =>
+                                    p.type !== 'reasoning' &&
+                                    'state' in p &&
+                                    (p.state === 'input-streaming' || p.state === 'input-available'),
+                                ).length
                                 if (streaming) {
                                   return (
                                     <div key={seg.key} className="animate-in fade-in-0 duration-150">
@@ -786,8 +788,10 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
                                     <TraceCollapsible>
                                     <TraceCollapsibleTrigger className="w-full">
                                       <TraceLine status={errFails > 0 && !runOpen ? 'error' : undefined} className="text-[13px]">
+                                        {/* r7 M-1：勾只发给真·善终的 run——收尾后有拒绝/stale/停止步骤时
+                                            对勾就是「演完成」的图形版，退中性圆圈，颜色让给行尾分账 */}
                                         <TraceIcon>
-                                          {errFails > 0 && !runOpen ? <AlertTriangle className="size-3.5" /> : <CircleCheck className="size-3.5" />}
+                                          {errFails > 0 && !runOpen ? <AlertTriangle className="size-3.5" /> : !runOpen && deniedFails + staleSteps + stoppedSteps > 0 ? <Circle className="size-3.5" /> : <CircleCheck className="size-3.5" />}
                                         </TraceIcon>
                                         <TraceTitle className="text-[13px]">{tf('ai:traceSummary', { n: seg.items.length })}</TraceTitle>
                                         {runOpen ? (
@@ -800,6 +804,12 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
                                           <>
                                             {errFails > 0 && <TraceDescription className="text-negative text-xs">{tf('ai:traceFails', { n: errFails })}</TraceDescription>}
                                             {deniedFails > 0 && <TraceDescription className="text-xs text-muted-foreground">{tf('ai:traceDeniedSteps', { n: deniedFails })}</TraceDescription>}
+                                            {staleSteps > 0 && (
+                                              <TraceDescription className="text-xs text-muted-foreground" title={t('ai:traceStaleHint')}>
+                                                {tf('ai:traceStale', { n: staleSteps })}
+                                              </TraceDescription>
+                                            )}
+                                            {stoppedSteps > 0 && <TraceDescription className="text-xs text-muted-foreground">{tf('ai:traceStopped', { n: stoppedSteps })}</TraceDescription>}
                                           </>
                                         )}
                                       </TraceLine>
