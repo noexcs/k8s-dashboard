@@ -4,7 +4,7 @@
 // - StatefulSet/DaemonSet：ControllerRevision（data.template）
 // 回滚：把选中 revision 的 PodTemplate PATCH 回工作负载，等价 kubectl rollout undo
 // （生成新 revision 而非删除旧的）。
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { stringify as yamlStringify } from 'yaml'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeftRight, History, Loader2, Undo2 } from 'lucide-react'
@@ -93,7 +93,7 @@ function foldEq(rows: { t: 'eq' | 'add' | 'del'; s: string }[]): ({ t: 'eq' | 'a
   return out
 }
 
-interface Revision extends K8sObject {
+export interface Revision extends K8sObject {
   revision: number
   /** ControllerRevision 的模板在 data.spec.template；ReplicaSet 在 spec.template（此处归一） */
   data?: { template?: unknown }
@@ -111,8 +111,9 @@ function readChangeCause(annotations: Record<string, string> | undefined, templa
 
 export const REVISION_KINDS: Record<string, true> = { Deployment: true, StatefulSet: true, DaemonSet: true }
 
-/** 按 ownerRef.uid 归属工作负载（同 ns 全量 list 后过滤，量小） */
-function useRevisions(def: AnyResourceDef, cluster: string, ns: string, name: string, enabled: boolean) {
+/** 按 ownerRef.uid 归属工作负载（同 ns 全量 list 后过滤，量小）。
+ *  详情页头部的「回滚到上一版」菜单项共用本查询与缓存键判定置灰态 */
+export function useRevisions(def: AnyResourceDef, cluster: string, ns: string, name: string, enabled: boolean) {
   const q = useQuery({
     queryKey: ['revisions', cluster, ns, def.kind, name],
     enabled,
@@ -150,11 +151,34 @@ function useRevisions(def: AnyResourceDef, cluster: string, ns: string, name: st
         .sort((a, b) => (b.revision ?? 0) - (a.revision ?? 0))
     },
   })
-  return { revisions: q.data ?? [], isLoading: q.isLoading, isError: q.isError, error: q.error }
+  return { revisions: q.data ?? [], isLoading: q.isLoading, isSuccess: q.isSuccess, isError: q.isError, error: q.error }
 }
 
-/** 详情页「历史」tab：revision 列表（镜像摘要）+ 回滚确认 */
-export function RevisionsTab({ def, cluster, ns, name }: { def: AnyResourceDef; cluster: string; ns: string; name: string }) {
+/** 「回滚到上一版」的目标 = 当前版之下最新的带模板 revision（无模板的坏快照跳过）。
+ *  菜单项置灰判定与 tab 内自动弹确认共用这一份口径，两处不互矛盾 */
+export function findPrevRevision(revisions: Revision[]): Revision | undefined {
+  const cur = revisions.find(r => r.current) ?? revisions[0]
+  if (!cur) return undefined
+  return revisions.find(r => r !== cur && r.revision < cur.revision && r.data?.template !== undefined)
+}
+
+/** 详情页「历史」tab：revision 列表（镜像摘要）+ 回滚确认。
+ *  rollbackPrev = 头部「更多→回滚到上一版」跳来时直接弹出上一版的回滚确认（消费后回调清零） */
+export function RevisionsTab({
+  def,
+  cluster,
+  ns,
+  name,
+  rollbackPrev = false,
+  onRollbackPrevHandled,
+}: {
+  def: AnyResourceDef
+  cluster: string
+  ns: string
+  name: string
+  rollbackPrev?: boolean
+  onRollbackPrevHandled?: () => void
+}) {
   const t = useT()
   const queryClient = useQueryClient()
   const [confirmRev, setConfirmRev] = useState<Revision | null>(null)
@@ -204,6 +228,15 @@ export function RevisionsTab({ def, cluster, ns, name }: { def: AnyResourceDef; 
     }
   }
   const { revisions, isLoading, isError, error } = useRevisions(def, cluster, ns, name, true)
+
+  // 「回滚到上一版」菜单跳来：数据一到位就替用户点好上一版的回滚确认钮（确认仍需手按）。
+  // 无论成败都消费信号：半途切走 tab 再回来，不该被陈旧意图二次弹窗
+  useEffect(() => {
+    if (!rollbackPrev || isLoading) return
+    const prev = findPrevRevision(revisions)
+    if (prev) setConfirmRev(prev)
+    onRollbackPrevHandled?.()
+  }, [rollbackPrev, isLoading, revisions, onRollbackPrevHandled])
 
   const rollbackChecks = useMemo<PermissionCheck[]>(
     () => [{ verb: 'update', group: def.group, version: def.version, resource: def.resource, namespace: ns }],
@@ -324,6 +357,12 @@ export function RevisionsTab({ def, cluster, ns, name }: { def: AnyResourceDef; 
           </Card>
         )
       })}
+
+      {/* M2：只有当前修订时全 tab 没有一个可点项，新手读成「坏了/没反应」。
+          点名去向：这里将长出可回滚的版本（同一句话也是「回滚到上一版」置灰项的 title） */}
+      {revisions.length <= 1 && (
+        <div className="py-3 text-center text-[13px] text-muted-foreground">{t('res:noRollbackYet')}</div>
+      )}
 
       {stsQ.data && stsQ.data.pending.length > 0 && (
         <Card>

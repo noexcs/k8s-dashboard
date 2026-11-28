@@ -1,7 +1,7 @@
 import { FileSearch, Loader2, ScrollText, Search, SearchX, Trash2, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ColumnFiltersState } from '@tanstack/react-table'
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { deleteObject, podsPath } from '@/api/client'
 import { toast } from 'sonner'
 import type { Pod, WatchEvent } from '@/api/types'
@@ -30,7 +30,7 @@ import { ExportButton } from '@/features/resources/ExportButton'
 import { ResourceDataTable } from '@/components/ResourceDataTable'
 import { rowOpsCol } from '@/components/RowOps'
 import { askAi } from '@/features/ai/askBus'
-import { RESOURCE_MAP, type Col } from '@/resources/registry'
+import { detailRoute, RESOURCE_MAP, type Col } from '@/resources/registry'
 import { tf, useT } from '@/i18n'
 
 /** 容器重启总数 */
@@ -262,7 +262,21 @@ export function PodsListPage() {
       {
         key: 'node', label: 'pods:colNode',
         value: p => p.spec.nodeName, filter: 'text',
-        render: p => <span className="truncate text-muted-foreground">{p.spec.nodeName ?? '-'}</span>,
+        // 审计 P2-1：节点列纯文本是列表页唯一断掉的跨域动线（详情早已有链）。
+        // EpsServiceCell 同款行内链（列内链 stopPropagation 不吃行点击）；未调度真·无节点 '-'
+        render: p =>
+          p.spec.nodeName ? (
+            <Link
+              to={detailRoute(RESOURCE_MAP.Node!, cluster!, 'cluster', p.spec.nodeName)}
+              onClick={e => e.stopPropagation()}
+              title={p.spec.nodeName}
+              className="block min-w-0 truncate rounded font-mono text-xs hover:underline"
+            >
+              {p.spec.nodeName}
+            </Link>
+          ) : (
+            <span className="text-muted-foreground">-</span>
+          ),
       },
       {
         key: 'age', label: 'res:colAge', width: '80px', align: 'right',

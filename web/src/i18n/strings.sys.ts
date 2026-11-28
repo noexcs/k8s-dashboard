@@ -95,6 +95,8 @@ export const STRINGS_SYS: Record<string, Entry> = {
   'sys:stalledRolling': { zh: '滚动疑似停滞', en: 'Rollout may be stalled' },
   'sys:jobRunning': { zh: '运行中', en: 'Running' },
   'sys:hpaChip': { zh: 'HPA 托管者', en: 'HPA owner' },
+  // P2-3：详情概览 HPA 反查失败不再静默隐行——'-' + title 点名失败（RBAC 卡同款口径）
+  'sys:hpaListFailed': { zh: 'HPA 列表读取失败：{msg}', en: 'Failed to list HPAs: {msg}' },
   'sys:lastSuccess': { zh: '最近成功', en: 'Last success' },
   'sys:neverSucceeded': { zh: '从未成功', en: 'Never succeeded' },
   'sys:latestRunPending': { zh: '最近一次未成功', en: 'Latest run not successful' },

@@ -2,7 +2,7 @@
 // 概览（metadata/owner/labels/annotations）+ 事件 + YAML 查看/编辑/Apply（乐观锁）+ 删除。
 // 取代原 YamlPage（9 种内置类型白名单）；全部注册表 kind 可用。
 import type { ReactNode } from 'react'
-import { AlertTriangle, Check, ChevronRight, Copy, Loader2, MessageSquareText, MoreHorizontal, PencilLine, RotateCcw, Trash2 } from 'lucide-react'
+import { AlertTriangle, Check, ChevronRight, Copy, Loader2, MessageSquareText, MoreHorizontal, PencilLine, RotateCcw, Trash2, Undo2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Navigate, NavLink, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQueries, useQuery } from '@tanstack/react-query'
@@ -25,7 +25,8 @@ import { eventReasonLabel, eventTypeLabel } from '@/lib/eventL10n'
 import { SectionTitle } from '@/components/SectionTitle'
 import { SetImageDialog } from './SetImageButton'
 import { ExposeDialog } from './ExposeButton'
-import { REVISION_KINDS, RevisionsTab } from './RevisionsTab'
+import { findPrevRevision, REVISION_KINDS, RevisionsTab, useRevisions } from './RevisionsTab'
+import { ResumeRolloutDialog } from './PauseRolloutButton'
 import { TopologyTab } from './TopologyTab'
 import { ConfigMapValues, SecretValues } from './SecretValues'
 import { CONFIG_CONSUMER_KINDS, ConfigConsumersCard, methodLabel, useConfigConsumers, type ConfigConsumersState } from './ConfigConsumers'
@@ -221,6 +222,9 @@ function DetailBody({
   // 「更多」菜单项的对话框宿主（菜单收起会卸载 Content，状态必须在这里）
   const [imageOpen, setImageOpen] = useState(false)
   const [exposeOpen, setExposeOpen] = useState(false)
+  // 「继续滚动」确认框（M1）同样宿主持有；「回滚到上一版」跳历史 tab 的待处理信号
+  const [resumeOpen, setResumeOpen] = useState(false)
+  const [rollbackPrevReq, setRollbackPrevReq] = useState(false)
   const cloneDefMap = useDefMap(cluster)
   const [deleting, setDeleting] = useState(false)
   const [deleted, setDeleted] = useState(false)
@@ -298,6 +302,10 @@ function DetailBody({
   const consumers = useConfigConsumers(cluster, ns, def.kind, name)
   const trackedConsumers = CONFIG_CONSUMER_KINDS[def.kind] === true && ns !== 'cluster'
   const { workloads: consumerWorkloads, pods: consumerPods, loading: consumersLoading, error: consumersError } = consumers
+
+  // 「回滚到上一版」菜单项与「历史」tab 共用 useRevisions（同缓存键）：菜单打开前就得
+  // 知道有没有上一版可回滚（置灰 + title），点击后 tab 内直接选中上一版
+  const revisionsQ = useRevisions(def, cluster, ns, name, canRevisions)
 
   // 删 PVC 的后果行（P1#4）：回收策略写在绑定的 PV 上，spec.volumeName → 1 次 GET 即得
   const pvcVolumeName =
@@ -531,7 +539,28 @@ function DetailBody({
                   {menuLogs && <WorkloadLogsMenuItem allowed={canLogs} onSelect={() => setLogsOpen(true)} />}
                   {menuLogs && <DropdownMenuSeparator />}
                   {def.scope === 'namespaced' && ns !== 'cluster' && (
-                    <WorkloadDeployActions def={def} cluster={cluster} ns={ns} name={name} paused={deployPaused} menuMode onImage={() => setImageOpen(true)} onExpose={() => setExposeOpen(true)} />
+                    <WorkloadDeployActions def={def} cluster={cluster} ns={ns} name={name} paused={deployPaused} menuMode onImage={() => setImageOpen(true)} onExpose={() => setExposeOpen(true)} onResume={() => setResumeOpen(true)} />
+                  )}
+                  {/* M2：回滚动作此前只活在「历史」tab 里，页面任何地方无「回滚」字样。
+                      置灰口径与 tab 同源（findPrevRevision）；查询失败不置灰——点击进 tab
+                      看完整报错（revisionsFailed 条），比在菜单里编一句更诚实 */}
+                  {canRevisions && (
+                    <ActionMenuItem
+                      allowed={canUpdate && (revisionsQ.isError || findPrevRevision(revisionsQ.revisions) !== undefined)}
+                      reason={
+                        !canUpdate
+                          ? deniedReason(checks[0])
+                          : revisionsQ.isLoading
+                            ? t('res:loading')
+                            : t('res:noRollbackYet')
+                      }
+                      onSelect={() => {
+                        setTab('revisions')
+                        setRollbackPrevReq(true)
+                      }}
+                      icon={<Undo2 className="size-3.5" />}
+                      label={t('res:rollbackPrev')}
+                    />
                   )}
                   {parsed && menuAboveClone && <DropdownMenuSeparator />}
                   {parsed && (
@@ -542,6 +571,9 @@ function DetailBody({
               )}
               {imageOpen && (
                 <SetImageDialog open={imageOpen} onOpenChange={setImageOpen} cluster={cluster} path={itemPath(def, ns, name)} />
+              )}
+              {resumeOpen && (
+                <ResumeRolloutDialog open onOpenChange={setResumeOpen} cluster={cluster} path={itemPath(def, ns, name)} />
               )}
               {exposeOpen && (
                 <ExposeDialog
@@ -655,7 +687,7 @@ function DetailBody({
         )}
         {def.scope === 'namespaced' && ns !== 'cluster' && REVISION_KINDS[def.kind] && (
           <TabsContent value="revisions" className={TAB_CONTENT_CLS}>
-            <RevisionsTab def={def} cluster={cluster} ns={ns} name={name} />
+            <RevisionsTab def={def} cluster={cluster} ns={ns} name={name} rollbackPrev={rollbackPrevReq} onRollbackPrevHandled={() => setRollbackPrevReq(false)} />
           </TabsContent>
         )}
         {def.scope === 'namespaced' && ns !== 'cluster' && (
@@ -1273,17 +1305,32 @@ function HpaOwnerRow({ cluster, ns, kind, name }: { cluster: string; ns: string;
     (h: K8sObject & { spec?: { scaleTargetRef?: { kind?: string; name?: string } } }) =>
       h.spec?.scaleTargetRef?.kind === kind && h.spec?.scaleTargetRef?.name === name,
   )
-  if (!owner?.metadata?.name) return null
-  return (
-    <Item
-      k={t('sys:hpaChip')}
-      v={
-        <NavLink to={detailRoute(RESOURCE_MAP['HorizontalPodAutoscaler'], cluster, ns, owner.metadata.name)} className="font-mono text-xs hover:underline">
-          {owner.metadata.name}
-        </NavLink>
-      }
-    />
-  )
+  if (owner?.metadata?.name)
+    return (
+      <Item
+        k={t('sys:hpaChip')}
+        v={
+          <NavLink to={detailRoute(RESOURCE_MAP['HorizontalPodAutoscaler'], cluster, ns, owner.metadata.name)} className="font-mono text-xs hover:underline">
+            {owner.metadata.name}
+          </NavLink>
+        }
+      />
+    )
+  // P2-3：查询失败此前和「确证无 HPA」一起 return null——HPA 卡在这行直接消失，
+  // 同页其余卡都有报错分支，唯独这里塌成假安静。改 '-' + title 点名失败
+  // （同 SaPermsCard「读取失败：{msg}」口径）；在途仍不占行（未知≠没有，行缺失是诚实等待位）
+  if (q.isError)
+    return (
+      <Item
+        k={t('sys:hpaChip')}
+        v={
+          <span className="text-muted-foreground" title={tf('sys:hpaListFailed', { msg: q.error?.message ?? t('res:unknownError') })}>
+            -
+          </span>
+        }
+      />
+    )
+  return null
 }
 
 // ---- CronJobs 执行历史卡（P0，JTBD-3 主路径）----

@@ -60,6 +60,14 @@ export const STRINGS_KV: Record<string, Entry> = {
     en: 'Mounted volumes take effect once kubelet syncs them (~1 min)',
   },
 
+  // ---- 保存成功后的「重启引用方」快捷动作（P2-2：确认弹窗说了要重启，此前要逐个走 4N+ 击）----
+  'kv:restartAction': { zh: '重启引用方', en: 'Restart referrers' },
+  'kv:restartProgress': { zh: '正在重启引用方 {done}/{total}', en: 'Restarting referrers {done}/{total}' },
+  'kv:restartDone': { zh: '已滚动重启 {n} 个引用方', en: 'Rolled restart on {n} referrer(s)' },
+  'kv:restartPartial': { zh: '已重启 {done}/{total} 个引用方；{rest}', en: 'Restarted {done}/{total} referrer(s); {rest}' },
+  'kv:restartSkippedN': { zh: '{n} 个无权限跳过', en: '{n} skipped (no permission)' },
+  'kv:restartFailedN': { zh: '{n} 个失败', en: '{n} failed' },
+
   // ---- 保存 ----
   'kv:save': { zh: '保存', en: 'Save' },
   'kv:saved': { zh: '已保存 {name}', en: 'Saved {name}' },

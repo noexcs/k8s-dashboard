@@ -19,8 +19,10 @@ import { toast } from 'sonner'
 import { ApiError, get, putObject } from '@/api/client'
 import type { K8sObject } from '@/api/types'
 import { tf, useT } from '@/i18n'
-import { itemPath } from '@/resources/registry'
-import type { ConfigConsumersState } from './ConfigConsumers'
+import { usePermissions, type PermissionCheck } from '@/hooks/usePermissions'
+import { itemPath, RESOURCE_MAP } from '@/resources/registry'
+import type { ConfigConsumer, ConfigConsumersState } from './ConfigConsumers'
+import { ROLLOUT_RESTARTABLE, restartWorkloadRollout } from './WorkloadActions'
 import { GatedButton } from '@/components/GatedButton'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -262,6 +264,60 @@ export function KeyValueEditor({
     return stringify(buildBody(base, kind, rows, roData), { lineWidth: 0 })
   }, [kind, obj, rows, roData])
 
+  // P2-2 保存后的「重启引用方」快捷动作：确认弹窗已言明 env 不重启不生效，此前用户
+  // 得逐个进消费者手动重启（N 引用方 = 4N+ 击）。只收 ROLLOUT_RESTARTABLE kind（既有
+  // 滚动重启原语适用的 D/STS/DS）；裸 Pod/CronJob 等滚动语义不适用的 kind 不进名单。
+  // 数据未到/失败（impactReady=false 同口径）不提任何引用方数字，动作自然不显示。
+  const restartTargets = useMemo<ConfigConsumer[]>(() => {
+    if (!kind || !consumers || consumers.loading || consumers.error !== null) return []
+    return consumers.workloads.filter(w => ROLLOUT_RESTARTABLE[w.kind] === true && RESOURCE_MAP[w.kind] !== undefined)
+  }, [kind, consumers])
+  // 逐个消费的权限判定：patch 本 kind（restartedAt 注解写回本体的 RBAC 真身，
+  // 同 WorkloadActions.checks[4] 口径）。kind 集合按实际引用方生成，无引用零请求
+  const restartChecks = useMemo<PermissionCheck[]>(() => {
+    const kinds = [...new Set(restartTargets.map(w => w.kind))]
+    return kinds.map(k => {
+      const d = RESOURCE_MAP[k]
+      return { verb: 'patch', group: d.group, version: d.version, resource: d.resource, namespace: ns }
+    })
+  }, [restartTargets, ns])
+  const { can: canPatchKind } = usePermissions(cluster, restartChecks)
+
+  // 串行滚动重启引用方（批量重启同姿势），进度在原 toast 上按 id 原地刷新
+  const restartReferrers = async () => {
+    const targets = restartTargets
+    if (targets.length === 0) return
+    const id = `kv-restart-${ns}-${name}`
+    let done = 0
+    let skipped = 0
+    let failed = 0
+    toast.loading(tf('kv:restartProgress', { done: 0, total: targets.length }), { id })
+    for (const w of targets) {
+      const d = RESOURCE_MAP[w.kind]
+      const chk = restartChecks.find(c => c.group === d.group && c.resource === d.resource)
+      if (!chk || !canPatchKind(chk)) {
+        skipped++
+      } else {
+        try {
+          await restartWorkloadRollout(cluster, itemPath(d, w.ns, w.name), `${kind} 变更后滚动重启引用方`)
+          done++
+        } catch {
+          failed++
+        }
+      }
+      toast.loading(tf('kv:restartProgress', { done: done + skipped + failed, total: targets.length }), { id })
+    }
+    const rest = [
+      skipped > 0 ? tf('kv:restartSkippedN', { n: skipped }) : null,
+      failed > 0 ? tf('kv:restartFailedN', { n: failed }) : null,
+    ]
+      .filter(Boolean)
+      .join(' · ')
+    if (failed > 0) toast.error(tf('kv:restartPartial', { done, total: targets.length, rest }), { id })
+    else if (skipped > 0) toast.info(tf('kv:restartPartial', { done, total: targets.length, rest }), { id })
+    else toast.success(tf('kv:restartDone', { n: done }), { id })
+  }
+
   const save = async () => {
     if (!kind) return
     setBusy(true)
@@ -272,7 +328,13 @@ export function KeyValueEditor({
       const base = { ...(cur as unknown as Record<string, unknown>) }
       delete base.status // 只读汇总字段，不必回传
       await putObject(cluster, path, buildBody(base, kind, rows, roData) as unknown as K8sObject, `${kind} 键值编辑保存`)
-      toast.success(tf('kv:saved', { name }))
+      // 有可重启引用方才挂动作（诚实原则：没有可作用对象就不演快捷）；权限细节点击时才点名
+      toast.success(
+        tf('kv:saved', { name }),
+        restartTargets.length > 0
+          ? { action: { label: t('kv:restartAction'), onClick: () => void restartReferrers() } }
+          : undefined,
+      )
       queryClient.invalidateQueries({ queryKey: ['yaml', cluster, path] })
       setConfirm(false)
       setOpen(false)

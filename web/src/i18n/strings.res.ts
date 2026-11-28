@@ -104,9 +104,16 @@ export const STRINGS_RES: Record<string, Entry> = {
   // 克隆态的创建弹窗标题（P2-①）：明示源对象，与纯新建/Apply 区分
   'res:cloneTitle': { zh: '克隆自 {ref}', en: 'Clone from {ref}' },
   'res:pause': { zh: '暂停', en: 'Pause' },
-  'res:resume': { zh: '恢复', en: 'Resume' },
+  // M1 语义地雷：单字「恢复」被新手读成「恢复旧版本」（persona 实锤误触）。
+  // 改名点名动作对象（滚动发布），并把「回旧版」的正确去向写进确认弹窗
+  'res:resumeRollout': { zh: '继续滚动', en: 'Resume rollout' },
   'res:pauseDone': { zh: 'rollout 已暂停（后续变更不再滚动发布）', en: 'Rollout paused (further changes will not roll out)' },
-  'res:resumeDone': { zh: 'rollout 已恢复', en: 'Rollout resumed' },
+  'res:resumeDone': { zh: '已继续滚动发布（暂停期间的变更正在滚动）', en: 'Rollout resumed (changes made while paused are rolling out)' },
+  'res:resumeRolloutTitle': { zh: '继续滚动发布？', en: 'Resume this rollout?' },
+  'res:resumeRolloutDesc': {
+    zh: '将解除暂停并立即滚动发布待生效的模板变更。此操作不会恢复任何旧版本——回到旧版本请用「历史」tab 的回滚。',
+    en: 'Unpauses the rollout and immediately applies pending template changes. This does not restore any older version — to go back, use Rollback on the Revisions tab.',
+  },
   'res:setImage': { zh: '改镜像', en: 'Set image' },
   'res:setImageTitle': { zh: '修改容器镜像', en: 'Set container image' },
   'res:setImageDesc': { zh: '仅提交修改过的镜像（strategic merge），触发滚动更新；暂停状态下提交不会滚动', en: 'Only changed images are submitted (strategic merge), triggering a rolling update; paused deployments will not roll out' },
@@ -124,6 +131,10 @@ export const STRINGS_RES: Record<string, Entry> = {
   'res:diffNone': { zh: '与服务端内容一致，无改动', en: 'No changes against the server copy' },
   'res:tabRevisions': { zh: '历史', en: 'History' },
   'res:noRevisions': { zh: '暂无 ControllerRevision（尚未发生过滚动更新)', en: 'No ControllerRevisions yet (no rollout has happened)' },
+  // M2 断感修复：单 revision（只有当前版）时列表无任何可点项，此前不着一字；
+  // 同一句话也是详情「更多→回滚到上一版」置灰项的 title
+  'res:noRollbackYet': { zh: '还没有历史版本：改过镜像/配置后这里会出现可回滚的版本', en: 'No older revisions yet: after you change the image or config, rollback-able versions appear here' },
+  'res:rollbackPrev': { zh: '回滚到上一版', en: 'Roll back to previous version' },
   'res:traceTitle': { zh: '变更追溯', en: 'Change trace' },
   'res:traceSub': { zh: 'apiserver 记录的字段管理器写入（客户端身份，非集群用户）', en: 'field-manager writes recorded by apiserver (client identity, not cluster users)' },
   'res:askAi': { zh: '问 AI', en: 'Ask AI' },
