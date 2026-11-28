@@ -330,15 +330,38 @@ const READ_ONLY_ACTIONS: Record<string, Record<string, true>> = {
   rollout: { status: true, history: true },
 }
 
+/** 服务端支持 dryRun=All 预览的写工具集——后端 ai-exec/lib/permissions.js 同名常量
+ *  DRY_RUN_TOOLS 的前端镜像（round-4 高#1，两处注释互指防漂移）。只有这里的工具，
+ *  dryRun===true 才是「预览不生效」的实证；其余工具（exec_pod/helm_* 等）后端没有
+ *  dryRun 通道，模型自带的 dryRun 字段会被直接忽略——按预览心态批准=直接执行，
+ *  绝不可降权。后端集合变了必须同步这里，否则批准卡措辞与实际执行强度分岔。 */
+const DRY_RUN_TOOLS: Record<string, true> = {
+  apply_yaml: true,
+  delete_resource: true,
+  scale: true,
+  patch_resource: true,
+  rollout: true,
+  drain: true,
+  k8s_request: true,
+}
+
 /** N1 批准卡降权判定：参数「确定不改集群」→ 卡片走只读措辞。
  *  两个证据源（宁保守勿误降，判不准一律维持写措辞）：
- *  - dryRun === true：服务端语义就是「预览不生效」（apply/delete/scale/rollout/drain 共有）；
+ *  - 工具属 DRY_RUN_TOOLS（后端实证有 dryRun=All 通道）且 dryRun===true；
+ *    k8s_request 额外要求 method 属 PATCH/PUT/DELETE——与后端 readOnlySubAction 同判据
+ *    （GET 走 smart 门含 secrets 拦截；POST 子资源的 dryRun 副作用不保证）；
  *  - action 属 READ_ONLY_ACTIONS 白名单。
- *  后端权限分级（ai-exec permissions.js）落地后此层作双保险保留。 */
-function isReadOnlyIntent(name: string, input: unknown): boolean {
+ *  后端权限分级（ai-exec permissions.js）落地后此层作双保险保留。
+ *  导出仅供契约测试（MessageParts.test.ts）直接喂参数，组件外无消费者。 */
+export function isReadOnlyIntent(name: string, input: unknown): boolean {
   if (typeof input !== 'object' || input === null) return false
   const o = input as Record<string, unknown>
-  if (o.dryRun === true) return true
+  if (DRY_RUN_TOOLS[name] === true && o.dryRun === true) {
+    if (name === 'k8s_request') {
+      return o.method === 'PATCH' || o.method === 'PUT' || o.method === 'DELETE'
+    }
+    return true
+  }
   const actions = READ_ONLY_ACTIONS[name]
   return actions != null && typeof o.action === 'string' && actions[o.action] === true
 }

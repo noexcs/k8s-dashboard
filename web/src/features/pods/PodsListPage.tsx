@@ -140,6 +140,9 @@ export function PodsListPage() {
   // SSAR 门复用行删的 checks[0]（pods/delete），无权限时选择不接线（选择框整个不出，
   // 同 ResourceDataTable 对无消费者选择列的摘除口径）
   const [selected, setSelected] = useState<Pod[]>([])
+  // 导出用：列筛选后的行对象由表格在渲染期写入（列筛选状态在 ResourceDataTable 内部，
+  // 用 ref 而非 state 回传，避免「新数组 → setState → 新数组」渲染死循环）
+  const filteredRowsRef = useRef<Pod[] | null>(null)
   // 高#1：执行集在点击时刻从表格 filteredSelected 快照现取——勾选 Failed 再筛成
   // Running 时，隐藏勾选绝不进删除集（selected state 只做工具条展示计数）
   const selectedRowsRef = useRef<Pod[] | null>(null)
@@ -424,8 +427,9 @@ export function PodsListPage() {
         )}
         <div className="ml-auto flex w-full items-center gap-2 @sm/main:w-auto">
           {/* 导出选中集与批量删除同源（高#1）：点击时刻取 filteredSelected 快照，
-              被列筛选隐藏的勾选行不会混进导出 */}
-          <ExportButton items={() => filtered} def={RESOURCE_MAP.Pod} cluster={cluster!} ns={ns} selected={() => selectedRowsRef.current ?? []} />
+              被列筛选隐藏的勾选行不会混进导出；全量导出同理取 filteredRowsRef 快照
+              （中#3：不勾选时导出的必须与表头计数同口径=列筛选后的行集） */}
+          <ExportButton items={() => filteredRowsRef.current ?? filtered} def={RESOURCE_MAP.Pod} cluster={cluster!} ns={ns} selected={() => selectedRowsRef.current ?? []} />
           {/* 带 ns 时同样显示：它是在 ns 之间/回全部命名空间切换的出口（通用列表页同式） */}
           <NamespaceFilter cluster={cluster!} value={ns ?? null} onChange={pickNs} />
           <div className="relative min-w-0 flex-1 @sm/main:w-56 @sm/main:flex-none">
@@ -481,6 +485,7 @@ export function PodsListPage() {
             nameHref={podHref}
             getRowClassName={p => ((highlight.current.get(p.metadata.uid) ?? 0) > Date.now() ? 'bg-accent' : undefined)}
             onFilteredCount={setFilteredCount}
+            filteredRowsRef={filteredRowsRef}
             selectedRowsRef={selectedRowsRef}
             // 选中集唯一消费者是批量删除：无 pods/delete 权限时不接线（选择框整个不出）
             onSelectionChange={canDelete ? setSelected : undefined}

@@ -76,8 +76,27 @@ export function isAutoAllowedGenericRead(name, params) {
   if (typeof p.apiPath !== 'string' || !p.apiPath) return false
   if (name === 'k8s_request' && p.method !== 'GET') return false
   if (p.decodeSecret === true) return false
-  const path = p.apiPath.split('?')[0] ?? ''
-  return !path.toLowerCase().split('/').includes('secrets')
+  return !hitsSecretsSegment(p.apiPath)
+}
+
+/**
+ * secrets 段判据（smart 门与 dryRun 排除共用，round-4 高#2）：
+ * 先剥 query 再对「原串 + decodeURIComponent 解码串」分别分段判定，任一按
+ * 完整段命中 secrets（split('/') 精确段比较、小写归一，非子串——foo-secrets-x
+ * 这类合法命名空间名不误伤）即敏感。解码串兜编码等价类：%63rets 还原出
+ * secrets 段、%2f 拼段（原串里是一段怪名字，解码后按 / 切开照常命中）。
+ * 解码失败（坏 % 序列）= 无法安全判定 → 保守判敏感走门，宁可多弹卡。
+ * @param {string} apiPath
+ * @returns {boolean} true = 命中 secrets 段（敏感，走批准门）
+ */
+function hitsSecretsSegment(apiPath) {
+  const raw = apiPath.split('?')[0] ?? ''
+  if (raw.toLowerCase().split('/').includes('secrets')) return true
+  try {
+    return decodeURIComponent(raw).toLowerCase().split('/').includes('secrets')
+  } catch {
+    return true
+  }
 }
 
 /** @param {string} name @returns {boolean} */
@@ -107,8 +126,8 @@ export function readOnlySubAction(name, params) {
   const p = /** @type {Record<string, unknown>} */ (params && typeof params === 'object' ? params : {})
   if (name === 'rollout' && (p.action === 'status' || p.action === 'history')) return String(p.action)
   if (!DRY_RUN_TOOLS.has(name) || p.dryRun !== true) return null
-  // 响应回显敏感面的 dryRun：走门（与 smart 门 secrets 口径一致）
-  if (typeof p.apiPath === 'string' && (p.apiPath.split('?')[0] ?? '').toLowerCase().split('/').includes('secrets')) return null
+  // 响应回显敏感面的 dryRun：走门（与 smart 门共用 hitsSecretsSegment，含编码等价类）
+  if (typeof p.apiPath === 'string' && hitsSecretsSegment(p.apiPath)) return null
   if (typeof p.kind === 'string' && p.kind.toLowerCase() === 'secret') return null
   if (name === 'apply_yaml' && typeof p.yaml === 'string' && /\bkind:\s*["']?Secret\b/.test(p.yaml)) return null
   if (name === 'k8s_request') {
@@ -120,7 +139,9 @@ export function readOnlySubAction(name, params) {
   return 'dryRun'
 }
 
-/** 支持服务端 dryRun=All 的写工具（逐工具核对 execute 实现：params.dryRun 为 true 时必发 dryRun=All） */
+/** 支持服务端 dryRun=All 的写工具（逐工具核对 execute 实现：params.dryRun 为 true 时必发 dryRun=All）。
+ *  ⚠ 前端批准卡降权判定镜像此集合（web/src/features/ai/MessageParts.tsx 的 DRY_RUN_TOOLS +
+ *  k8s_request 的 method 条件），改这里必须同步改那边，两处注释互指防漂移（round-4 高#1）。 */
 const DRY_RUN_TOOLS = new Set(['apply_yaml', 'delete_resource', 'scale', 'patch_resource', 'rollout', 'drain', 'k8s_request'])
 
 /** 每会话可变权限状态（mode 由 server.js 在每次 /chat 前更新） */

@@ -42,7 +42,7 @@ export const STRINGS_RES: Record<string, Entry> = {
   'res:colMemUsage': { zh: '内存用量', en: 'MEM usage' },
   'res:colCpuShort': { zh: 'CPU', en: 'CPU' },
   'res:colMemShort': { zh: '内存', en: 'MEM' },
-  'res:colUsage': { zh: '用量', en: 'Usage' },
+  'res:colUsage': { zh: '实时用量', en: 'Usage' },
   // N2：组合用量列表头说明（悬停一句，弹窗不遮行由原生 title 保证）
   'res:usageTip': { zh: 'CPU·内存实时用量（metrics-server）；点表头按内存排序', en: 'Live CPU / memory usage (metrics-server); click the header to sort by memory' },
   'res:colMemory': { zh: '内存', en: 'Memory' },

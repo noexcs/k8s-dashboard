@@ -238,7 +238,6 @@ export const STRINGS_SYS: Record<string, Entry> = {
   'sys:created': { zh: '创建时间', en: 'Created' },
   'sys:resourcesHeader': { zh: '资源（capacity / allocatable）', en: 'Resources (capacity / allocatable)' },
   'sys:colResource': { zh: '资源', en: 'Resource' },
-  'sys:colUsage': { zh: '实时用量', en: 'Usage' },
   'sys:ephemeralStorage': { zh: '临时存储', en: 'Ephemeral storage' },
   'sys:none': { zh: '无', en: 'None' },
   'sys:deleteNodeTitle': { zh: '删除 Node/{name}', en: 'Delete Node/{name}' },

@@ -383,7 +383,7 @@ export function NodeDetailPage() {
                       <th className="py-1 text-right font-medium">{t('sys:nodeCapacity')}</th>
                       <th className="py-1 text-right font-medium">{t('sys:nodeAllocatable')}</th>
                       <th className="py-1 text-right font-medium" title={usage.isError ? t('sys:metricsUnavailable') : undefined}>
-                        {t('sys:colUsage')}
+                        {t('res:colUsage')}
                       </th>
                     </tr>
                   </thead>

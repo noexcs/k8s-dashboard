@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Search, X } from 'lucide-react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { eventsPath } from '@/api/client'
@@ -29,6 +29,9 @@ export function EventsPage() {
   const [nsFilter, setNsFilter] = useState<string | null>(null)
   const [filter, setFilter] = useState('')
   const [filteredCount, setFilteredCount] = useState<number | null>(null)
+  // 导出用：列筛选后的行对象由表格在渲染期写入（列筛选状态在 ResourceDataTable 内部，
+  // 用 ref 而非 state 回传，避免「新数组 → setState → 新数组」渲染死循环）
+  const filteredRowsRef = useRef<Event[] | null>(null)
 
   const { items, lastSync, reconnecting, error } = useWatch<Event>({
     cluster: cluster!,
@@ -150,7 +153,7 @@ export function EventsPage() {
         </div>
         {/* 窄屏：筛选控件整组换到第二行（w-full），避免被标题挤成竖排 */}
         <div className="ml-auto flex w-full flex-wrap items-center gap-2 @sm/main:w-auto">
-          <ExportButton items={() => sorted.rows} def={RESOURCE_MAP.Event} cluster={cluster!} ns={nsFilter ?? ns ?? undefined} selected={[]} />
+          <ExportButton items={() => filteredRowsRef.current ?? sorted.rows} def={RESOURCE_MAP.Event} cluster={cluster!} ns={nsFilter ?? ns ?? undefined} selected={[]} />
           {allNs && <NamespaceFilter cluster={cluster!} value={nsFilter} onChange={setNsFilter} />}
           <Select value={showNormal ? 'all' : 'warning'} onValueChange={v => setShowNormal(v === 'all')}>
             <SelectTrigger className="w-40">
@@ -199,6 +202,7 @@ export function EventsPage() {
             rowKey={e => e.metadata.uid}
             getRowClassName={e => (e.type === 'Warning' ? 'bg-caution/5' : undefined)}
             onFilteredCount={setFilteredCount}
+            filteredRowsRef={filteredRowsRef}
             askRow={e =>
               askAi(
                 tf('sys:askEvent', {

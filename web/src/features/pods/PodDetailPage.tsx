@@ -670,7 +670,7 @@ function ResourcesCard({ pod, usage }: { pod: Pod; usage?: Array<{ name: string;
               <th className="py-1 font-medium">{t('pods:colContainer')}</th>
               <th className="py-1 font-medium">{t('pods:colCpuReqLimit')}</th>
               <th className="py-1 font-medium">{t('pods:colMemory')}</th>
-              <th className="py-1 text-right font-medium">{t('sys:colUsage')}</th>
+              <th className="py-1 text-right font-medium">{t('res:colUsage')}</th>
             </tr>
           </thead>
           <tbody className="font-mono text-xs">

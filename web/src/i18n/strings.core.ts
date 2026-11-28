@@ -21,6 +21,7 @@ export const STRINGS_CORE: Record<string, Entry> = {
   'core:noPermission': { zh: '无权限', en: 'No permission' },
   'core:nsAll': { zh: '全部命名空间', en: 'All namespaces' },
   'core:nsFilter': { zh: '命名空间过滤', en: 'Namespace filter' },
+  'core:nsLoadFailed': { zh: '命名空间列表加载失败', en: 'Failed to load namespaces' },
   // ---- 全局搜索 ----
   'core:search': { zh: '搜索资源', en: 'Search resources' },
   'core:searchInput': { zh: '搜索', en: 'Search' },

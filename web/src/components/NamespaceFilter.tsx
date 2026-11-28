@@ -26,7 +26,7 @@ export function NamespaceFilter({
   open?: boolean
   onOpenChange?: (v: boolean) => void
 }) {
-  const { data } = useQuery({
+  const { data, error } = useQuery({
     queryKey: ['namespaces', cluster],
     queryFn: () => list<K8sObject>(cluster, namespacesPath),
     staleTime: 60_000,
@@ -54,6 +54,14 @@ export function NamespaceFilter({
             {n}
           </SelectItem>
         ))}
+        {/* 中#4：查询失败不能塌成「只剩全部」的静默降级——与真空列表不可分时用户会
+            以为集群没有命名空间。尾部 disabled 提示行让错态可见；「全部命名空间」
+            保留可用（列表读失败不妨碍走全量读路径，空态页「切换命名空间」按钮直导此菜单） */}
+        {error != null && (
+          <SelectItem value="__ns-load-failed" disabled>
+            {t('core:nsLoadFailed')}
+          </SelectItem>
+        )}
       </SelectContent>
     </Select>
   )

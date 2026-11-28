@@ -148,6 +148,29 @@ test('isAutoAllowedGenericRead 拦 secrets 读取、明文解码与非 GET', () 
   assert.equal(isAutoAllowedGenericRead('delete_resource', { apiPath: '/api/v1/services' }), false)
 })
 
+// ---- round-4 高#2：secrets 段判据的编码等价类（smart 门与 dryRun 排除共用判据）----
+test('secrets 段判据拦编码等价类（%63rets / 大小写混排 / %2f 拼段），坏编码保守走门', () => {
+  // se%63rets：解码还原出 secrets 段，原本会被 smart 门自动放行的 GET 必须走门
+  assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/namespaces/default/se%63rets' }), false)
+  // 大小写混排（编码后与明文两条路都要归一命中）
+  assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/%53ECRETS/my-secret' }), false)
+  assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/SeCrEtS/my-secret' }), false)
+  // %2f 不得拼段逃判：原串是一段怪名字，解码后按 / 分段照常命中
+  assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/namespaces/default%2fsecrets' }), false)
+  // 坏 % 序列解码失败=无法安全判定 → 保守判敏感
+  assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/%zz/pods' }), false)
+  // 段精确语义不因解码放宽：编码过的 foo-secrets-x 仍是合法目标，放行
+  assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/namespaces/foo-%73ecrets-x/configmaps' }), true)
+  // query 先剥再解码：query 里的编码字样不参与判段
+  assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/services?label=a%2f%63rets' }), true)
+  // dryRun 排除同一判据：编码等价的回显面不免批
+  assert.equal(readOnlySubAction('k8s_request', { method: 'PATCH', apiPath: '/api/v1/namespaces/default/se%63rets/s', dryRun: true }), null)
+  assert.equal(readOnlySubAction('k8s_request', { method: 'DELETE', apiPath: '/api/v1/namespaces/default%2fsecrets/s', dryRun: true }), null)
+  assert.equal(readOnlySubAction('k8s_request', { method: 'PATCH', apiPath: '/api/v1/%zz/configmaps', dryRun: true }), null)
+  // 非敏感路径不受影响
+  assert.equal(readOnlySubAction('k8s_request', { method: 'PATCH', apiPath: '/api/v1/namespaces/default/configmaps/x', dryRun: true }), 'dryRun')
+})
+
 // ---- 写工具只读子动作分级（round-3）----
 test('readOnlySubAction 放行 rollout status/history，拦实写动作', () => {
   assert.equal(readOnlySubAction('rollout', { action: 'status', ns: 'default', name: 'web' }), 'status')
