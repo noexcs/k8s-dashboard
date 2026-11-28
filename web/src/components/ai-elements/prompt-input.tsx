@@ -106,6 +106,10 @@ export function PromptInput({
   const fileRef = useRef<HTMLInputElement>(null)
   const attachUid = useRef(0)
   const canSend = value.trim().length > 0 && !busy && !disabled
+  // N3：置灰钮必须自带原因（persona 以为没反应连按 3 次）。置灰只有一种现场：没输入内容；
+  // AI 未就绪（disabled 属性）时输入框整体禁用，由 serviceNotReady 区域统一说明，
+  // 不给发送钮安「输入内容后可发送」的假承诺
+  const sendEmptyHint = !busy && !canSend && !disabled ? t('ai:sendHintEmpty') : ''
 
   const onSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -299,8 +303,9 @@ export function PromptInput({
               </span>
             ))}
           {/* 发送↔停止单按钮双图标叠放：纯 opacity crossfade（键盘触发路径,去 scale）。
-              aria-label + tooltip 双标识（M3：裸 ↑ 图标此前无声无名）；span 承接 hover，
-              按钮禁用态下 tooltip 仍可触发（Radix 不给 disabled button 派发指针事件）。 */}
+              aria-label + tooltip 双标识（M3：裸 ↑ 图标此前无声无名）；置灰/busy 两态标识
+              换原因文案（N3：置灰=「输入内容后可发送」、busy=「回答中可停止」；disabled 钮拿不到
+              焦点，aria-label 是读屏唯一通道，hover 由 span 承接 tooltip 照样触发）。 */}
           <TooltipProvider delayDuration={300}>
             <Tooltip>
               <TooltipTrigger asChild>
@@ -310,7 +315,7 @@ export function PromptInput({
                     variant={busy ? 'secondary' : 'default'}
                     size="icon-sm"
                     className="rounded-full"
-                    aria-label={busy ? t('ui:stopGeneration') : t('ui:send')}
+                    aria-label={busy ? t('ui:stopGeneration') : sendEmptyHint || t('ui:send')}
                     disabled={!busy && !canSend}
                     onClick={busy ? onStop : undefined}
                   >
@@ -321,7 +326,7 @@ export function PromptInput({
                   </InputGroupButton>
                 </span>
               </TooltipTrigger>
-              <TooltipContent>{busy ? t('ui:stopGeneration') : t('ui:send')}</TooltipContent>
+              <TooltipContent>{busy ? t('ai:sendHintBusy') : sendEmptyHint || t('ui:send')}</TooltipContent>
             </Tooltip>
           </TooltipProvider>
         </InputGroupAddon>

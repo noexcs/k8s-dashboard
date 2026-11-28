@@ -16,6 +16,7 @@ import type { LucideIcon } from 'lucide-react'
 import type { AiChatMessage } from '@/api/ai'
 import { tf, useT } from '@/i18n'
 import { highlightCode } from '@/lib/highlighter'
+import { cn } from '@/lib/utils'
 import { clipboardWrite } from '@/lib/clipboard'
 import { Markdown } from '@/components/markdown'
 import { Button } from '@/components/ui/button'
@@ -320,6 +321,28 @@ function humanizeParams(name: string, input: unknown): { line: string; sub?: str
   return parts.length > 0 ? { line: parts.join(' · ') } : null
 }
 
+/** action 参数的已知只读集：工具名 → 确定不改集群状态的 action 值。
+ *  只收录参数形状里实证存在 action 且该 action 是纯读的项（rollout 的 status/history
+ *  是 GET 快照；restart/undo/pause/resume 都是写，绝不收录）。
+ *  泛型入口 k8s_get/k8s_request 不在列：普通 GET 已被后端 smart 门自动放行，能走到
+ *  批准卡的只剩 secrets 这类敏感读取——涉密读取不该被「不会改动集群」安抚降权。 */
+const READ_ONLY_ACTIONS: Record<string, Record<string, true>> = {
+  rollout: { status: true, history: true },
+}
+
+/** N1 批准卡降权判定：参数「确定不改集群」→ 卡片走只读措辞。
+ *  两个证据源（宁保守勿误降，判不准一律维持写措辞）：
+ *  - dryRun === true：服务端语义就是「预览不生效」（apply/delete/scale/rollout/drain 共有）；
+ *  - action 属 READ_ONLY_ACTIONS 白名单。
+ *  后端权限分级（ai-exec permissions.js）落地后此层作双保险保留。 */
+function isReadOnlyIntent(name: string, input: unknown): boolean {
+  if (typeof input !== 'object' || input === null) return false
+  const o = input as Record<string, unknown>
+  if (o.dryRun === true) return true
+  const actions = READ_ONLY_ACTIONS[name]
+  return actions != null && typeof o.action === 'string' && actions[o.action] === true
+}
+
 /** 写确认批准卡（原生工具 part，state=approval-requested）：
  *  shadcn chat pattern：pending approval 是「提示」不是「活动」，渲染在 Trace 之外。
  *  批准/拒绝 → useChat 原生 addToolApprovalResponse（part 置 approval-responded）→
@@ -338,8 +361,9 @@ export function ApprovalRow({
   const t = useT()
   const [showNote, setShowNote] = useState(false)
   const [note, setNote] = useState('')
-  // 原始参数折叠区：默认收起（人话首行已承载决策信息）；例外=YAML 主体（apply/patch 的预览
-  // 即批准对象本身，收起等于盲批）默认展开；用户手动开合后以手动为准
+  // 原始参数折叠区：默认收起（人话首行已承载决策信息）；例外 1=YAML 主体（apply/patch 的预览
+  // 即批准对象本身，收起等于盲批）默认展开；例外 2=词表外参数（human===null，人话行根本拼不出，
+  // 原始参数是唯一决策信息，收起=盲批结构，低#5）默认展开；用户手动开合后以手动为准
   const [rawOpen, setRawOpen] = useState<boolean | null>(null)
   const name = part.type === 'dynamic-tool' ? part.toolName : part.type.slice('tool-'.length)
   const meta = TOOL_META[name] ?? { icon: Wrench, label: name }
@@ -354,7 +378,8 @@ export function ApprovalRow({
     return typeof v === 'string' ? v : ''
   })()
   const human = humanizeParams(name, part.input)
-  const rawShown = rawOpen ?? rawBody !== ''
+  const readOnly = isReadOnlyIntent(name, part.input)
+  const rawShown = rawOpen ?? (rawBody !== '' || human === null)
   return (
     <Item
       variant="outline"
@@ -362,12 +387,12 @@ export function ApprovalRow({
       className="w-full flex-nowrap flex-col items-stretch gap-2 bg-muted/40"
     >
       <div className="flex items-start gap-2.5">
-        <ItemMedia variant="icon" className="shrink-0 self-start pt-0.5 text-caution">
+        <ItemMedia variant="icon" className={cn('shrink-0 self-start pt-0.5', readOnly ? 'text-muted-foreground' : 'text-caution')}>
           <ShieldAlert className="size-4" />
         </ItemMedia>
         <ItemContent className="min-w-0 gap-1">
           <ItemTitle className="w-auto line-clamp-none text-[13px]">
-            {t('ai:approvalTitle')}{t(meta.label)}
+            {t(readOnly ? 'ai:approvalTitleReadonly' : 'ai:approvalTitle')}{t(meta.label)}
             <code className="ml-1.5 font-mono text-xs font-normal text-muted-foreground">{name}</code>
           </ItemTitle>
           {/* 人话首行：exec_pod「在 X 容器里执行：」+ 命令 mono 副行；其余工具高频项摘要。
@@ -395,7 +420,7 @@ export function ApprovalRow({
               {rawShown && <JsonCode text={rawBody || inputText} maxH="max-h-40" />}
             </>
           )}
-          <ItemDescription className="text-xs">{t('ai:approvalWarning')}</ItemDescription>
+          <ItemDescription className="text-xs">{t(readOnly ? 'ai:approvalReadonlyNote' : 'ai:approvalWarning')}</ItemDescription>
         </ItemContent>
       </div>
       {/* M5 收敛：主钮只留「拒绝 / 批准执行」两枚等宽钮（一屏一次点击决策）；

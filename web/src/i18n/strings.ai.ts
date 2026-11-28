@@ -82,6 +82,16 @@ export const STRINGS_AI: Record<string, Entry> = {
     zh: '批准后操作将直接生效于集群',
     en: 'Once approved, the operation takes effect on the cluster directly.',
   },
+  // N1 降权措辞：参数实证不改集群（dryRun=true 预览 / 已知只读 action，见
+  // MessageParts isReadOnlyIntent）时卡片降级；后端权限分级落地后作双保险保留
+  'ai:approvalTitleReadonly': {
+    zh: '只读操作需要确认：',
+    en: 'Read-only operation requires confirmation: ',
+  },
+  'ai:approvalReadonlyNote': {
+    zh: '不会改动集群',
+    en: 'This will not change the cluster.',
+  },
   // 批准卡参数人话摘要：exec_pod 命令行专门成人话句（命令本体退 mono 副行），其余工具拼高频项
   'ai:humanNs': { zh: '命名空间 {v}', en: 'namespace {v}' },
   'ai:humanName': { zh: '名称 {v}', en: 'name {v}' },
@@ -114,6 +124,16 @@ export const STRINGS_AI: Record<string, Entry> = {
   'ai:busyInputHint': {
     zh: '正在生成回答，Enter 暂不发送；点停止可中断',
     en: 'Answer is generating — Enter does not send yet; press stop to interrupt',
+  },
+  // N3 发送钮两态原因（tooltip + aria-label 同步）：置灰要说为什么灰（新手连按 3 次以为
+  // 没反应）；busy 态钮已变停止，说明「回答中、这钮能停」
+  'ai:sendHintEmpty': {
+    zh: '输入内容后可发送',
+    en: 'Type a message to send',
+  },
+  'ai:sendHintBusy': {
+    zh: '回答中，可点击停止',
+    en: 'Answering — click to stop',
   },
   // 用户气泡下方折叠附注触发器：时间锚/资源上下文/回答要求行（默认收起，展开可见完整注入内容）
   'ai:injectedLines': {
