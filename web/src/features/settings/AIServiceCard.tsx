@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Bell, Check, Eye, EyeOff, Info, Pencil, Plus, RefreshCw, RotateCcw, Send, Trash2, X } from 'lucide-react'
 import { tf, useT } from '@/i18n'
+import { readLs } from '@/lib/storage'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -127,7 +128,11 @@ export function AIServiceCard() {
   const setCfgErr = (k: 'llmApiKey' | CfgKey, msg: string) => setCfgErrs(e => ({ ...e, [scopeOf(k)]: msg }))
   // PUT 在途标记：双击保存/还原=并发双 PUT，后一个可能盖掉前一个的错误播报
   const [cfgBusy, setCfgBusy] = useState(false)
-  const actorPatch = () => (localStorage.getItem('k8s-oncall') ? { actor: localStorage.getItem('k8s-oncall') } : {})
+  // r8#2：裸 getItem 在禁存环境同步 throw 于 fetch 前——模型/Key/值班人三写路径点击全瘫
+  const actorPatch = () => {
+    const a = readLs('k8s-oncall')
+    return a ? { actor: a } : {}
+  }
   const saveCfg = async () => {
     if (!editKey || cfgBusy) return
     // Enter 路径也堵住「空密钥=静默清除」

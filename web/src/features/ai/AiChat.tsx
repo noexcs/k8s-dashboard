@@ -736,7 +736,10 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
                           <MessageContent className="gap-2">
                             {segments.map((seg, si) =>
                               seg.t === 'trace' ? (() => {
-                                const runOpen = busy || m.parts.some(p => isPendingApproval(p))
+                                // r8#1：runOpen 用全局 busy → 第二条 run 流式期间，上一条已收尾
+                                // run 的台账红错/拒绝分账/已停止标暂时退化绿勾「全部完成」30 秒。
+                                // 按消息自判：只有本条在流式或本条挂着批准卡才算未收尾。
+                                const runOpen = streaming || m.parts.some(p => isPendingApproval(p))
                                 const rows = seg.items.map((part, i) => (
                                   <StepRow
                                     key={

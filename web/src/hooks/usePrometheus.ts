@@ -5,6 +5,7 @@
 // - 查询：/api/v1/query（瞬时）与 query_range（区间），5xx/网络错 = 未配置好，调用方降级。
 //   kube-prometheus-stack 与裸 prometheus 通用；指标名走默认约定（container_image… 变体不管）。
 import { useQuery } from '@tanstack/react-query'
+import { readLs, removeLs, writeLs } from '@/lib/storage'
 
 export interface PromConfig {
   url?: string
@@ -18,7 +19,7 @@ const KEY = (cluster: string) => `k8s.prom.${cluster}`
 export function readPromConfig(cluster: string | undefined): PromConfig | null {
   if (!cluster) return null
   try {
-    const raw = localStorage.getItem(KEY(cluster))
+    const raw = readLs(KEY(cluster))
     if (!raw) return null
     const c = JSON.parse(raw) as PromConfig
     return c.url || (c.ns && c.svc) ? c : null
@@ -27,9 +28,11 @@ export function readPromConfig(cluster: string | undefined): PromConfig | null {
   }
 }
 
-export function writePromConfig(cluster: string, c: PromConfig | null) {
-  if (c && (c.url || (c.ns && c.svc))) localStorage.setItem(KEY(cluster), JSON.stringify(c))
-  else localStorage.removeItem(KEY(cluster))
+/** r8#3：守卫读写(lib/storage)并回传是否持久化——禁存环境 setItem 同步 throw，
+ *  调用方须把「仅本次会话生效」如实告诉用户，不得静默演「已保存」。 */
+export function writePromConfig(cluster: string, c: PromConfig | null): boolean {
+  if (c && (c.url || (c.ns && c.svc))) return writeLs(KEY(cluster), JSON.stringify(c))
+  return removeLs(KEY(cluster))
 }
 
 /** base 路径：ns/svc 模式经集群 API 代理（前缀 /clusters/:c，headlamp-server 透传）；url 模式直连 */

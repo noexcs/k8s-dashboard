@@ -182,6 +182,10 @@ export const STRINGS_CORE: Record<string, Entry> = {
   'settings:cluster': { zh: '集群', en: 'Clusters' },
   'settings:promTitle': { zh: 'Prometheus', en: 'Prometheus' },
   'settings:promUnconfigured': { zh: '未配置', en: 'not configured' },
+  'settings:promNoStore': {
+    zh: '浏览器禁用了本地存储:此设置仅本次会话生效,刷新后回到之前保存的状态',
+    en: 'Browser storage is disabled: this setting lasts for this session only and reverts to the saved state on reload',
+  },
   'settings:promHint': { zh: '两种方式二选一，留空 = 禁用监控趋势', en: 'Pick one of the two; empty = disable trend charts' },
   'settings:promNsLabel': { zh: '命名空间', en: 'Namespace' },
   'settings:promSvcLabel': { zh: '服务名（经集群 API 代理，无需浏览器直连）', en: 'Service (via cluster API proxy, no direct browser access)' },

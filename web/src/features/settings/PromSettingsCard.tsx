@@ -65,18 +65,22 @@ export function PromSettingsCard({ id }: { id?: string }) {
   const allEmpty = !cfg.url.trim() && !cfg.ns.trim() && !cfg.svc.trim() && !port
   const saveActsAsClear = allEmpty && saved
 
+  const [noStore, setNoStore] = useState(false)
+
   const save = () => {
     const url = cfg.url.trim()
     const ns = cfg.ns.trim()
     const svc = cfg.svc.trim()
-    writePromConfig(cluster, { url: url || undefined, ns: ns || undefined, svc: svc || undefined, port: port || undefined })
+    const ok = writePromConfig(cluster, { url: url || undefined, ns: ns || undefined, svc: svc || undefined, port: port || undefined })
+    setNoStore(!ok)
     setSaved(!!readPromConfig(cluster))
     // 立即重探：绕过 60s probe 缓存，保存后 badge 秒级反馈
     void queryClient.invalidateQueries({ queryKey: ['prom-probe', cluster] })
   }
 
   const clear = () => {
-    writePromConfig(cluster, null)
+    const ok = writePromConfig(cluster, null)
+    setNoStore(!ok)
     setCfg(EMPTY)
     setSaved(false)
   }
@@ -221,6 +225,11 @@ export function PromSettingsCard({ id }: { id?: string }) {
       </div>
       {saved && (
         <p className="mt-2 truncate text-xs text-muted-foreground">{tf('settings:promSavedTo', { cluster })}</p>
+      )}
+      {noStore && (
+        <p role="alert" className={cn(FADE, 'mt-2 text-xs text-caution')}>
+          {t('settings:promNoStore')}
+        </p>
       )}
     </SectionCard>
   )
