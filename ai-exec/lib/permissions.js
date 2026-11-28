@@ -7,7 +7,9 @@
  *   经 notify 发 AI SDK 原生 `tool-approval-request` chunk → 前端渲染批准卡
  *   （useChat 原生 addToolApprovalResponse）→ 前端自动重发 /chat 请求
  *   （body 携带 approvals[]）→ server 的续流处理器 resolve 挂起的门，
- *   同一 SSE 协议把工具结果与后续回复流回（见 server.js handleApprovalContinuation）
+ *   同一 SSE 协议把工具结果与后续回复流回（见 server.js handleApprovalContinuation）；
+ *   写工具中确定无副作用的只读子动作（rollout status/history、dryRun=All 预览等）
+ *   免弹卡直接执行并照常记审计（readOnlySubAction，判据取实际下发的 params）
  * - full 完全权限：全部工具直接执行
  *
  * 挂起语义（spec：AI SDK 原生审批是请求级续流）：
@@ -49,6 +51,9 @@ export const READ_TOOLS = new Set([
   'diff_yaml',
   'diagnose',
   'inspect_report',
+  // 纯 GET 轮询（tools-deploy.js 实现核对：只 get() 到收敛），描述即宣称「只读无需审批」，
+  // 此前漏收白名单导致「改后验证」闭环也要弹一张批准卡
+  'wait_rollout',
 ])
 
 /**
@@ -79,6 +84,44 @@ export function isAutoAllowedGenericRead(name, params) {
 export function isReadTool(name) {
   return READ_TOOLS.has(name)
 }
+
+/**
+ * 写工具的「只读子动作」分级（用户决策 2026-11 round-3）：
+ * 写类工具里确定不改集群的调用形态，confirm 档不再弹批准卡，直接执行。
+ * 判据只取 execute 实际收到的 params（= 最终打到 apiserver 的那份参数，
+ * dryRun=All 由 apiserver 强制不落盘），不信模型回复里的自述。
+ * 免批不等于免账：命中项由 gateWriteTool 记审计，verb 带 `:子动作` 后缀可筛。
+ *
+ * 白名单（逐工具实现核对过，风险自审见 /tmp/kcts-goal/round-3-fix/exec.md）：
+ * - rollout action=status/history：纯 GET 读对象/RS/CR 列表，零写请求；
+ * - DRY_RUN_TOOLS 且 dryRun===true：实现一律透传 dryRun=All（drain 为自实现
+ *   dryRun：只算 wouldEvict 清单，不 cordon 不发 Eviction）；
+ * - secrets 目标排除：dryRun 写预览的响应体回显当前对象，对 Secret 而言
+ *   等于免批读明文——与 smart 门同一防线，宁可多弹卡。
+ * 未收进来的（exec_pod、helm 系无后端 dryRun、rollout 实写动作等）维持弹卡。
+ * @param {string} name
+ * @param {unknown} params execute 的 params（形状异常一律保守走门）
+ * @returns {string | null} 命中的只读子动作标签；null = 按写管控
+ */
+export function readOnlySubAction(name, params) {
+  const p = /** @type {Record<string, unknown>} */ (params && typeof params === 'object' ? params : {})
+  if (name === 'rollout' && (p.action === 'status' || p.action === 'history')) return String(p.action)
+  if (!DRY_RUN_TOOLS.has(name) || p.dryRun !== true) return null
+  // 响应回显敏感面的 dryRun：走门（与 smart 门 secrets 口径一致）
+  if (typeof p.apiPath === 'string' && (p.apiPath.split('?')[0] ?? '').toLowerCase().split('/').includes('secrets')) return null
+  if (typeof p.kind === 'string' && p.kind.toLowerCase() === 'secret') return null
+  if (name === 'apply_yaml' && typeof p.yaml === 'string' && /\bkind:\s*["']?Secret\b/.test(p.yaml)) return null
+  if (name === 'k8s_request') {
+    // 只放行写方法 PATCH/PUT/DELETE 的 dryRun：GET 已由 smart 门处理（含 secrets 拦截，
+    // GET+secrets+dryRun 不得从这里绕过）；POST 子资源（tokenrequests/proxy/bind 等）
+    // 的 dryRun 语义不保证无副作用，维持弹卡
+    if (p.method !== 'PATCH' && p.method !== 'PUT' && p.method !== 'DELETE') return null
+  }
+  return 'dryRun'
+}
+
+/** 支持服务端 dryRun=All 的写工具（逐工具核对 execute 实现：params.dryRun 为 true 时必发 dryRun=All） */
+const DRY_RUN_TOOLS = new Set(['apply_yaml', 'delete_resource', 'scale', 'patch_resource', 'rollout', 'drain', 'k8s_request'])
 
 /** 每会话可变权限状态（mode 由 server.js 在每次 /chat 前更新） */
 /** @param {PermissionMode} [mode] @returns {{ mode: PermissionMode }} */
@@ -152,7 +195,30 @@ export function gateWriteTool(toolName, ctx) {
       reason: `当前权限模式为「只读」，不允许执行写/执行操作 ${toolName}。只读档可用的查询工具：${[...READ_TOOLS].join('、')}（清单外资源无通用 GET）；如需更多能力请提示用户切换权限模式后重试。`,
     })
   }
-  // confirm：先查会话级同类自动放行（批准卡第三键授权过），未命中才发审批帧
+  // confirm：写工具的只读子动作（rollout status/history、dryRun=All 预览）确定不改集群，
+  // 不弹卡直接执行；免批不免账，verb 带 `:子动作` 后缀进审计（tools.js 的写账面对
+  // dryRun 本就不留痕，rollout status 的条目属既有口径，见 exec.md 风险自审）。
+  // readonly 档不放行（与 smart 门同口径：用户显式收紧的契约，写类工具整体拒绝）。
+  const ro = readOnlySubAction(toolName, ctx.input)
+  if (ro) {
+    const p = /** @type {Record<string, unknown>} */ (ctx.input && typeof ctx.input === 'object' ? ctx.input : {})
+    const target =
+      [p.ns ?? p.namespace, p.name].filter((/** @type {unknown} */ v) => typeof v === 'string').join('/') ||
+      (typeof p.apiPath === 'string' ? p.apiPath : typeof p.node === 'string' ? p.node : '')
+    try {
+      auditRecord({
+        source: 'ai',
+        actor: ctx.sessionId,
+        cluster: ctx.cluster ?? '',
+        mode: ctx.mode,
+        verb: `${toolName}:${ro}`,
+        ...(target ? { target } : {}),
+        summary: ro === 'dryRun' ? '只读子动作（dryRun 预览），免批准执行' : '只读子动作（状态/历史查询），免批准执行',
+      })
+    } catch { /* 审计失败不拦执行 */ }
+    return Promise.resolve({ ok: true })
+  }
+  // 再查会话级同类自动放行（批准卡第三键授权过），未命中才发审批帧
   if (autoAllow.get(ctx.sessionId)?.has(toolName)) return Promise.resolve({ ok: true })
   return new Promise((resolve) => {
     /** @type {boolean} */

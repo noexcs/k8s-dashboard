@@ -8,6 +8,7 @@ import {
   gateWriteTool,
   isReadTool,
   isAutoAllowedGenericRead,
+  readOnlySubAction,
   clearPendingForSession,
   allowToolForSession,
   autoAllowedTools,
@@ -92,6 +93,7 @@ test('只读工具白名单：读取类直通，写/执行与泛型入口不在�
   assert.equal(isReadTool('list_pods'), true)
   assert.equal(isReadTool('pod_logs'), true)
   assert.equal(isReadTool('diagnose'), true)
+  assert.equal(isReadTool('wait_rollout'), true) // 纯 GET 轮询，改后验证闭环不弹卡
   // 写/执行工具（含 drain 排障入口——会驱逐 Pod 故走确认门）
   for (const w of ['k8s_apply', 'k8s_delete', 'scale_workload', 'drain_node', 'exec_pod']) {
     assert.equal(READ_TOOLS.has(w), false, w)
@@ -144,6 +146,77 @@ test('isAutoAllowedGenericRead 拦 secrets 读取、明文解码与非 GET', () 
   assert.equal(isAutoAllowedGenericRead('k8s_get', {}), false)
   // 其他工具不受 smart 门影响
   assert.equal(isAutoAllowedGenericRead('delete_resource', { apiPath: '/api/v1/services' }), false)
+})
+
+// ---- 写工具只读子动作分级（round-3）----
+test('readOnlySubAction 放行 rollout status/history，拦实写动作', () => {
+  assert.equal(readOnlySubAction('rollout', { action: 'status', ns: 'default', name: 'web' }), 'status')
+  assert.equal(readOnlySubAction('rollout', { action: 'history', ns: 'default', name: 'web', kind: 'StatefulSet' }), 'history')
+  for (const action of ['restart', 'undo', 'pause', 'resume']) {
+    assert.equal(readOnlySubAction('rollout', { action, ns: 'default', name: 'web' }), null)
+    // 实写动作带 dryRun=true 才走 dryRun 分级
+    assert.equal(readOnlySubAction('rollout', { action, ns: 'default', name: 'web', dryRun: true }), 'dryRun')
+  }
+  assert.equal(readOnlySubAction('rollout', { ns: 'default', name: 'web' }), null) // 缺 action 保守走门
+})
+
+test('readOnlySubAction 放行 dryRun===true 预览（逐工具白名单）', () => {
+  assert.equal(readOnlySubAction('apply_yaml', { yaml: 'apiVersion: v1\nkind: ConfigMap\n', dryRun: true }), 'dryRun')
+  assert.equal(readOnlySubAction('delete_resource', { apiVersion: 'v1', kind: 'ConfigMap', name: 'x', dryRun: true }), 'dryRun')
+  assert.equal(readOnlySubAction('scale', { ns: 'default', name: 'web', replicas: 0, dryRun: true }), 'dryRun')
+  assert.equal(readOnlySubAction('patch_resource', { kind: 'Node', name: 'n1', patch: {}, dryRun: true }), 'dryRun')
+  assert.equal(readOnlySubAction('drain', { node: 'n1', dryRun: true }), 'dryRun')
+  assert.equal(readOnlySubAction('k8s_request', { method: 'PATCH', apiPath: '/api/v1/namespaces/default/configmaps/x', dryRun: true }), 'dryRun')
+  assert.equal(readOnlySubAction('k8s_request', { method: 'DELETE', apiPath: '/api/v1/configmaps/x', dryRun: true }), 'dryRun')
+})
+
+test('readOnlySubAction 只认严格 true；不支持 dryRun 的工具塞参数也无效', () => {
+  for (const dryRun of [false, 'true', 1, undefined]) {
+    assert.equal(readOnlySubAction('scale', { ns: 'default', name: 'web', replicas: 0, dryRun }), null)
+  }
+  // 后端不支持 --dry-run 的 helm 系 / exec_pod：即使模型自带来 dryRun 字段也不免批
+  assert.equal(readOnlySubAction('helm_upgrade', { name: 'r', ns: 'default', dryRun: true }), null)
+  assert.equal(readOnlySubAction('helm_uninstall', { name: 'r', ns: 'default', dryRun: true }), null)
+  assert.equal(readOnlySubAction('exec_pod', { ns: 'default', pod: 'p', command: ['ls'], dryRun: true }), null)
+  assert.equal(readOnlySubAction('disposition_set', { dryRun: true }), null)
+  assert.equal(readOnlySubAction('scale', undefined), null)
+})
+
+test('readOnlySubAction 拦 secrets 回显面与 POST 子资源', () => {
+  assert.equal(readOnlySubAction('k8s_request', { method: 'PATCH', apiPath: '/api/v1/namespaces/default/secrets/s', dryRun: true }), null)
+  assert.equal(readOnlySubAction('patch_resource', { kind: 'Secret', name: 's', ns: 'default', patch: {}, dryRun: true }), null)
+  assert.equal(readOnlySubAction('delete_resource', { apiVersion: 'v1', kind: 'Secret', name: 's', ns: 'default', dryRun: true }), null)
+  assert.equal(readOnlySubAction('apply_yaml', { yaml: 'kind: Secret\nmetadata:\n  name: s\n', dryRun: true }), null)
+  // GET 由 smart 门处理（含 secrets 拦截），不经此分级；POST 子资源语义不可靠维持弹卡
+  assert.equal(readOnlySubAction('k8s_request', { method: 'GET', apiPath: '/api/v1/services', dryRun: true }), null)
+  assert.equal(readOnlySubAction('k8s_request', { method: 'POST', apiPath: '/api/v1/namespaces/default/serviceaccounts/sa/token', dryRun: true }), null)
+})
+
+test('confirm 档：只读子动作不发审批帧直接放行；实写动作仍弹卡', async () => {
+  let frames = 0
+  const ok = await gateWriteTool('rollout', baseCtx('confirm', {
+    sessionId: 'sro', toolCallId: 'ro1', input: { action: 'status', ns: 'default', name: 'web' },
+    notify: () => { frames++ },
+  }))
+  assert.deepEqual(ok, { ok: true })
+  const pg = gateWriteTool('rollout', baseCtx('confirm', {
+    sessionId: 'sro', toolCallId: 'ro2', input: { action: 'restart', ns: 'default', name: 'web' },
+    notify: () => { frames++ },
+  }))
+  assert.deepEqual(await gateWriteTool('scale', baseCtx('confirm', {
+    sessionId: 'sro', toolCallId: 'ro3', input: { ns: 'default', name: 'web', replicas: 3, dryRun: true },
+    notify: () => { frames++ },
+  })), { ok: true })
+  assert.equal(frames, 1) // 只有 restart 发了 approval-request 帧
+  assert.deepEqual([...pendingToolCallIds('sro')], ['ro2']) // 挂起队列里只有实写动作
+  assert.equal(decideApproval('ro2', true, 'sro'), true)
+  assert.deepEqual(await pg, { ok: true })
+})
+
+test('readonly 档只读子动作仍拒绝（收紧契约与 smart 门同口径）；full 档不受影响', async () => {
+  const ro = await gateWriteTool('rollout', baseCtx('readonly', { input: { action: 'status', ns: 'default', name: 'web' } }))
+  assert.equal(ro.ok, false)
+  assert.deepEqual(await gateWriteTool('rollout', baseCtx('full', { input: { action: 'status', ns: 'default', name: 'web' } })), { ok: true })
 })
 
 // ---- 会话级同类自动放行（批准卡第三键）----

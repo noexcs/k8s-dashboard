@@ -8,7 +8,7 @@
  * /ai/chat 每轮请求前由服务端更新（见 sessions.js）。
  * 写/执行工具安全基线见 lib/permissions.js（三档权限 + confirm 挂起审批）。
  */
-import { isReadTool, gateWriteTool, isAutoAllowedGenericRead } from './permissions.js'
+import { isReadTool, gateWriteTool, isAutoAllowedGenericRead, readOnlySubAction } from './permissions.js'
 import { record } from './audit.js'
 import { buildNodeTools } from './nodes.js'
 import { buildInsightTools } from './insight.js'
@@ -123,7 +123,7 @@ export function createK8sExtension(clusterRef, permRef, sessionId, sseRef) {
                   ? `→ 版本 ${d.toRevision}`
                   : undefined
           // disposition_set 在 execute 内自记（带完整 target 与 actor），包装器跳过防双写
-          if (!out?.isError && changed && p.dryRun !== true && !isGenericRead && name !== 'disposition_set') {
+          if (!out?.isError && changed && p.dryRun !== true && !isGenericRead && name !== 'disposition_set' && !readOnlySubAction(name, p)) {
             record({
               summary: brief,
               source: 'ai',
