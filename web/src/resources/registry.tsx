@@ -285,7 +285,30 @@ const bindingSubjectsCol: Col<BindingDoc> = {
 // ---------- 各 kind 的列 ----------
 
 const deploymentCols: Col<Deployment>[] = [
-  { key: 'name', label: 'res:colName', value: o => o.metadata.name, filter: 'text', render: o => <span className="min-w-0 truncate font-medium" title={o.metadata.name}>{o.metadata.name}</span> },
+  {
+    key: 'name',
+    label: 'res:colName',
+    value: o => o.metadata.name,
+    filter: 'text',
+    // high#1：spec.paused=true 的 Deployment 与健康行此前无差（ready 比照显 3/3 绿）——
+    // 暂停是「改镜像不会生效」级别的运维事实，必须列表一眼可见。名旁 caution 点+文，
+    // 与 CronJob suspend 列同族口径（caution 色 + 已暂停）；types.ts 窄类型不带 paused，
+    // 就地 cast（cronJobCols lastok 列同款），暂停非默认态、仅 true 才出标记
+    render: o => {
+      const paused = (o.spec as { paused?: boolean } | undefined)?.paused === true
+      return (
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="min-w-0 truncate font-medium" title={o.metadata.name}>{o.metadata.name}</span>
+          {paused && (
+            <span className="flex shrink-0 items-center gap-1 text-[11px] text-caution">
+              <span className="size-1.5 shrink-0 rounded-full bg-caution" />
+              {t('res:pausedVal')}
+            </span>
+          )}
+        </span>
+      )
+    },
+  },
   { key: 'ns', label: 'res:colNs', width: '100px', value: o => o.metadata.namespace, filter: 'select', render: o => cell(o.metadata.namespace, 'text-muted-foreground') },
   { key: 'ready', label: 'res:colReady', width: '60px', render: o => cell(readyRatio(o.status?.availableReplicas, o.spec?.replicas)) },
   { key: 'updated', label: 'res:colUpdated', width: '56px', align: 'right', value: o => o.status?.updatedReplicas, filter: 'select', render: o => cell(o.status?.updatedReplicas, 'font-mono text-xs') },

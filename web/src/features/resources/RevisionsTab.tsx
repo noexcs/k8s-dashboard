@@ -4,7 +4,7 @@
 // - StatefulSet/DaemonSet：ControllerRevision（data.template）
 // 回滚：把选中 revision 的 PodTemplate PATCH 回工作负载，等价 kubectl rollout undo
 // （生成新 revision 而非删除旧的）。
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { stringify as yamlStringify } from 'yaml'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeftRight, History, Loader2, Undo2 } from 'lucide-react'
@@ -13,8 +13,9 @@ import { deleteObject, get, list, putObject } from '@/api/client'
 import { tf, useT } from '@/i18n'
 import type { K8sObject } from '@/api/types'
 import { itemPath, type AnyResourceDef } from '@/resources/registry'
-import { usePermissions, type PermissionCheck } from '@/hooks/usePermissions'
+import { usePermissions, deniedReason, type PermissionCheck } from '@/hooks/usePermissions'
 import { Button } from '@/components/ui/button'
+import { GatedButton } from '@/components/GatedButton'
 import { Card, CardContent } from '@/components/ui/card'
 import {
   AlertDialog,
@@ -186,7 +187,16 @@ export function RevisionsTab({
   // 修订两两对比（选满两个自动出模板 diff）：回答「这一版到底改了什么」——
   // 此前只有图像列表与 YAML 全文肉眼 diff
   const [cmp, setCmp] = useState<number[]>([])
-  const toggleCmp = (rev: number) => setCmp(c => (c.includes(rev) ? c.filter(x => x !== rev) : [...c.slice(-1), rev]))
+  // 新手增量 A：首次点「对比」只有按钮自身反色，新手读成「没点上」。选中第一个时
+  // 一次性 toast 点名下一步（挂载内只提一次，不打扰老手），未选行的 title 给同一句
+  const cmpHintShown = useRef(false)
+  const toggleCmp = (rev: number) => {
+    if (cmp.length === 0 && !cmpHintShown.current) {
+      cmpHintShown.current = true
+      toast.info(t('res:cmpPickNext'))
+    }
+    setCmp(c => (c.includes(rev) ? c.filter(x => x !== rev) : [...c.slice(-1), rev]))
+  }
   const [replaceTarget, setReplaceTarget] = useState<string | null>(null)
   const [replacing, setReplacing] = useState(false)
 
@@ -239,11 +249,18 @@ export function RevisionsTab({
   }, [rollbackPrev, isLoading, revisions, onRollbackPrevHandled])
 
   const rollbackChecks = useMemo<PermissionCheck[]>(
-    () => [{ verb: 'update', group: def.group, version: def.version, resource: def.resource, namespace: ns }],
+    () => [
+      { verb: 'update', group: def.group, version: def.version, resource: def.resource, namespace: ns },
+      // medium#6：STS「替换」钮的实际动作是删 Pod——门随实际动作走 pods/delete SSAR
+      //（ResourceListPage 批量重启同款口径）；非 STS 无替换入口，不发这次探测
+      ...(def.kind === 'StatefulSet' ? [{ verb: 'delete', group: '', version: 'v1', resource: 'pods', namespace: ns }] : []),
+    ],
     [def, ns],
   )
   const { can } = usePermissions(cluster, rollbackChecks)
   const canRollback = can(rollbackChecks[0])
+  // 替换钮仅 STS 渲染，非 STS 时 checks[1] 不存在、也无消费者
+  const canReplacePods = def.kind !== 'StatefulSet' || can(rollbackChecks[1])
   const doRollback = async () => {
     if (!confirmRev?.data?.template) return
     setBusy(true)
@@ -341,17 +358,27 @@ export function RevisionsTab({
                 size="sm"
                 className="shrink-0"
                 aria-pressed={cmp.includes(r.revision)}
-                title={t('res:cmpPick')}
+                title={cmp.length === 1 && !cmp.includes(r.revision) ? t('res:cmpPickNext') : t('res:cmpPick')}
                 onClick={() => toggleCmp(r.revision)}
               >
                 <ArrowLeftRight />
                 {cmp.includes(r.revision) ? String(cmp.indexOf(r.revision) + 1) : t('res:cmpBtn')}
               </Button>
-              {!current && canRollback && (
-                <Button variant="outline" size="sm" className="shrink-0" onClick={() => setConfirmRev(r)} disabled={!r.data?.template}>
+              {/* medium#6：无权限不整钮消失——灰置 + 点名缺哪条权限（全站 GatedButton
+                  口径，隐藏让新手以为「这个版本天生不能回滚」）；无模板的坏快照走同
+                  一灰置通道，reason 点名是数据缺口而非权限 */}
+              {!current && (
+                <GatedButton
+                  variant="outline"
+                  size="sm"
+                  className="shrink-0"
+                  allowed={canRollback && r.data?.template !== undefined}
+                  reason={!canRollback ? deniedReason(rollbackChecks[0]) : t('res:rollbackNoTpl')}
+                  onClick={() => setConfirmRev(r)}
+                >
                   <Undo2 />
                   {t('res:rollback')}
-                </Button>
+                </GatedButton>
               )}
             </CardContent>
           </Card>
@@ -379,9 +406,17 @@ export function RevisionsTab({
                     {p.metadata.name}
                   </span>
                   <span className="shrink-0 font-mono text-xs text-muted-foreground">{(p.metadata.labels as Record<string, string> | undefined)?.['controller-revision-hash'] ?? '–'}</span>
-                  <Button variant="outline" size="xs" onClick={() => setReplaceTarget(p.metadata.name)}>
+                  {/* medium#6：替换 = 删 Pod（裸按钮曾点了才吃 403）——pods/delete SSAR
+                      灰置门 + 点名 reason；门与 doReplace 的实际写操作同一事实 */}
+                  <GatedButton
+                    variant="outline"
+                    size="xs"
+                    allowed={canReplacePods}
+                    reason={deniedReason(rollbackChecks[1])}
+                    onClick={() => setReplaceTarget(p.metadata.name)}
+                  >
                     {t('res:replaceBtn')}
-                  </Button>
+                  </GatedButton>
                 </div>
               ))}
             </div>
@@ -451,7 +486,13 @@ export function RevisionsTab({
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{tf('res:rollbackTitle', { rev: confirmRev?.revision ?? '' })}</AlertDialogTitle>
-            <AlertDialogDescription>{tf('res:rollbackDesc', { name })}</AlertDialogDescription>
+            <AlertDialogDescription>
+              {tf('res:rollbackDesc', { name })}
+              {/* 新手增量 B：CLI 等价性退主文案下的小声副行——主文案只回答「点完会发生
+                  什么」（新的一句已含「生成新版、历史不改写」）；「等价 kubectl rollout
+                  undo」是给双修者的注脚，不该占据决策前的主视线 */}
+              <span className="mt-1.5 block text-xs text-muted-foreground">{t('res:rollbackCliEquiv')}</span>
+            </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={busy}>{t('res:cancel')}</AlertDialogCancel>

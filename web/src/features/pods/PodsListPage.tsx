@@ -9,6 +9,7 @@ import { usePermissions, deniedReason, type PermissionCheck } from '@/hooks/useP
 import { usePodMetrics } from '@/hooks/useMetrics'
 import { useWatch } from '@/hooks/useWatch'
 import { age, fmtBytes, fmtCpu, parseQty, podHealth } from '@/lib/format'
+import { toneDot } from '@/lib/tone'
 import { cn } from '@/lib/utils'
 import {
   AlertDialog,
@@ -134,6 +135,35 @@ export function PodsListPage() {
       setDeleting(false)
     }
   }, [cluster, delPod])
+  // 批量删除（high#3：Failed/Ended 积压只能逐删）：接 ResourceListPage 同一套原语——
+  // 行选择 → 工具条 → 确认框快照目标 → 串行删除 + 进度（k8s 无批量端点）。
+  // SSAR 门复用行删的 checks[0]（pods/delete），无权限时选择不接线（选择框整个不出，
+  // 同 ResourceDataTable 对无消费者选择列的摘除口径）
+  const [selected, setSelected] = useState<Pod[]>([])
+  const [bulkTargets, setBulkTargets] = useState<Pod[]>([])
+  const [bulkOpen, setBulkOpen] = useState(false)
+  const [bulkBusy, setBulkBusy] = useState(false)
+  const [bulkDone, setBulkDone] = useState(0)
+  const runBulkDelete = async () => {
+    const targets = bulkTargets
+    setBulkBusy(true)
+    setBulkDone(0)
+    let failed = 0
+    for (const p of targets) {
+      try {
+        await deleteObject(cluster!, `${podsPath(p.metadata.namespace ?? 'default')}/${p.metadata.name}`, '批量删除（Pods 列表页）')
+      } catch {
+        failed++
+      }
+      setBulkDone(n => n + 1)
+    }
+    setBulkBusy(false)
+    setBulkOpen(false)
+    setBulkTargets([])
+    setSelected([])
+    if (failed) toast.error(tf('res:bulkDeletePartial', { done: targets.length - failed, failed }))
+    else toast.success(tf('res:bulkDeleteDone', { n: targets.length }))
+  }
 
   // watch 变更高亮：uid → 到期时间戳
   const highlight = useRef(new Map<string, number>())
@@ -189,9 +219,13 @@ export function PodsListPage() {
         value: p => podHealth(p).label, filter: 'select',
         render: p => {
           const h = podHealth(p)
+          // high#3 配色口径：Failed 是终态清理积压（demo 集群 47 个），满屏 negative 红点
+          // 会把进行中的真事故淹没——与 Released PV「待清理」同族退 caution；
+          // Succeeded 中性、崩溃中（CrashLoop 等）维持原 severity 口径不动
+          const dot = p.status.phase === 'Failed' ? toneDot.caution : h.dot
           return (
             <span className="flex items-center gap-1.5 truncate">
-              <span className={cn('size-2 shrink-0 rounded-full', h.dot)} />
+              <span className={cn('size-2 shrink-0 rounded-full', dot)} />
               <span className="truncate">{h.label}</span>
             </span>
           )
@@ -294,6 +328,17 @@ export function PodsListPage() {
   }, [allNs, usageMap, canDelete])
   // 表头计数：列筛选生效后的行数（ResourceDataTable 回传）
   const [filteredCount, setFilteredCount] = useState<number | null>(null)
+  // Failed 计数徽章（high#3）：积压可见 + 一键把状态筛选收到 Failed（?status= 双向同步
+  // 既有原语，总览 KPI 卡同款直达）。只数已同步数据（lastSync 前不出数——诚实原则，
+  // 不拿 0 冒充「没有 Failed」）；0 个 = 健康，警示不空转
+  const failedCount = useMemo(() => items.filter(p => p.status.phase === 'Failed').length, [items])
+  const statusFilterValue = (colFilters.find(f => f.id === 'status')?.value as string[] | undefined) ?? []
+  const onlyFailedFilter = statusFilterValue.length === 1 && statusFilterValue[0] === 'Failed'
+  const toggleFailedFilter = () =>
+    setColFilters(prev => {
+      const rest = prev.filter(f => f.id !== 'status')
+      return onlyFailedFilter ? rest : [...rest, { id: 'status', value: ['Failed'] }]
+    })
 
   if (error && items.length === 0) {
     return (
@@ -341,9 +386,29 @@ export function PodsListPage() {
               {t('pods:reconnecting')}
             </span>
           )}
+          {lastSync != null && failedCount > 0 && (
+            <button
+              type="button"
+              onClick={toggleFailedFilter}
+              aria-pressed={onlyFailedFilter}
+              title={tf('res:failedChipTip', { n: failedCount })}
+              className={cn(
+                'rounded-md border border-caution/40 px-2 py-0.5 text-xs tabular-nums text-caution hover:bg-caution/10',
+                onlyFailedFilter && 'bg-caution/10',
+              )}
+            >
+              Failed {failedCount}
+            </button>
+          )}
         </div>
+        {selected.length > 0 && canDelete && (
+          <Button variant="destructive" onClick={() => { setBulkTargets(selected); setBulkOpen(true) }}>
+            <Trash2 className="size-3.5" />
+            {tf('res:bulkDelete', { n: selected.length })}
+          </Button>
+        )}
         <div className="ml-auto flex w-full items-center gap-2 @sm/main:w-auto">
-          <ExportButton items={() => filtered} def={RESOURCE_MAP.Pod} cluster={cluster!} ns={ns} selected={[]} />
+          <ExportButton items={() => filtered} def={RESOURCE_MAP.Pod} cluster={cluster!} ns={ns} selected={selected} />
           {/* 带 ns 时同样显示：它是在 ns 之间/回全部命名空间切换的出口（通用列表页同式） */}
           <NamespaceFilter cluster={cluster!} value={ns ?? null} onChange={pickNs} />
           <div className="relative min-w-0 flex-1 @sm/main:w-56 @sm/main:flex-none">
@@ -399,6 +464,8 @@ export function PodsListPage() {
             nameHref={podHref}
             getRowClassName={p => ((highlight.current.get(p.metadata.uid) ?? 0) > Date.now() ? 'bg-accent' : undefined)}
             onFilteredCount={setFilteredCount}
+            // 选中集唯一消费者是批量删除：无 pods/delete 权限时不接线（选择框整个不出）
+            onSelectionChange={canDelete ? setSelected : undefined}
             columnFilters={colFilters}
             onColumnFiltersChange={setColFilters}
             askRow={p => askAi(tf('ai:askDiagnoseRow', { kind: 'Pod', ns: p.metadata.namespace ?? '-', name: p.metadata.name }))}
@@ -422,6 +489,39 @@ export function PodsListPage() {
             <AlertDialogAction variant="destructive" disabled={deleting} onClick={() => void doDelete()}>
               {deleting ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}
               {t('res:delete')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* 批量删除确认（形态同通用列表页）：进度条 + 「已删 x/N」；带控制器属主时预告
+          「删了会按模板重建」——否则新手会以为清理不掉 */}
+      <AlertDialog open={bulkOpen} onOpenChange={v => !bulkBusy && setBulkOpen(v)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{tf('res:bulkDeleteTitle', { kind: 'Pods', n: bulkTargets.length })}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {tf('res:bulkDeleteDesc', {
+                n: bulkTargets.length,
+                names: bulkTargets.slice(0, 5).map(p => p.metadata.name).join(', ') + (bulkTargets.length > 5 ? '…' : ''),
+              })}
+              {bulkTargets.some(p => p.metadata.ownerReferences?.[0]) && (
+                <span className="mt-1.5 block text-caution">{t('res:bulkDeletePodsOwnerNote')}</span>
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {bulkBusy && (
+            <div className="space-y-1.5">
+              <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+                <div className="h-full origin-left bg-destructive transition-transform" style={{ transform: `scaleX(${bulkDone / Math.max(bulkTargets.length, 1)})` }} />
+              </div>
+              <div className="text-xs text-muted-foreground tabular-nums">{tf('res:bulkDeleteProgress', { done: bulkDone, total: bulkTargets.length })}</div>
+            </div>
+          )}
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={bulkBusy}>{t('res:cancel')}</AlertDialogCancel>
+            <AlertDialogAction onClick={e => { e.preventDefault(); void runBulkDelete() }} disabled={bulkBusy}>
+              {bulkBusy ? t('res:bulkDeleting') : tf('res:bulkDelete', { n: bulkTargets.length })}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

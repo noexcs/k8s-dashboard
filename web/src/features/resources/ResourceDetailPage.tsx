@@ -26,7 +26,7 @@ import { SectionTitle } from '@/components/SectionTitle'
 import { SetImageDialog } from './SetImageButton'
 import { ExposeDialog } from './ExposeButton'
 import { findPrevRevision, REVISION_KINDS, RevisionsTab, useRevisions } from './RevisionsTab'
-import { ResumeRolloutDialog } from './PauseRolloutButton'
+import { RolloutConfirmDialog } from './PauseRolloutButton'
 import { TopologyTab } from './TopologyTab'
 import { ConfigMapValues, SecretValues } from './SecretValues'
 import { CONFIG_CONSUMER_KINDS, ConfigConsumersCard, methodLabel, useConfigConsumers, type ConfigConsumersState } from './ConfigConsumers'
@@ -222,8 +222,9 @@ function DetailBody({
   // 「更多」菜单项的对话框宿主（菜单收起会卸载 Content，状态必须在这里）
   const [imageOpen, setImageOpen] = useState(false)
   const [exposeOpen, setExposeOpen] = useState(false)
-  // 「继续滚动」确认框（M1）同样宿主持有；「回滚到上一版」跳历史 tab 的待处理信号
-  const [resumeOpen, setResumeOpen] = useState(false)
+  // 「暂停滚动/继续滚动」确认框（M1 + medium#5 两向同族）同样宿主持有，单状态复用——
+  // 方向由渲染期 deployPaused 决定；「回滚到上一版」跳历史 tab 的待处理信号
+  const [rolloutOpen, setRolloutOpen] = useState(false)
   const [rollbackPrevReq, setRollbackPrevReq] = useState(false)
   const cloneDefMap = useDefMap(cluster)
   const [deleting, setDeleting] = useState(false)
@@ -539,7 +540,7 @@ function DetailBody({
                   {menuLogs && <WorkloadLogsMenuItem allowed={canLogs} onSelect={() => setLogsOpen(true)} />}
                   {menuLogs && <DropdownMenuSeparator />}
                   {def.scope === 'namespaced' && ns !== 'cluster' && (
-                    <WorkloadDeployActions def={def} cluster={cluster} ns={ns} name={name} paused={deployPaused} menuMode onImage={() => setImageOpen(true)} onExpose={() => setExposeOpen(true)} onResume={() => setResumeOpen(true)} />
+                    <WorkloadDeployActions def={def} cluster={cluster} ns={ns} name={name} paused={deployPaused} menuMode onImage={() => setImageOpen(true)} onExpose={() => setExposeOpen(true)} onConfirm={() => setRolloutOpen(true)} />
                   )}
                   {/* M2：回滚动作此前只活在「历史」tab 里，页面任何地方无「回滚」字样。
                       置灰口径与 tab 同源（findPrevRevision）；查询失败不置灰——点击进 tab
@@ -572,8 +573,8 @@ function DetailBody({
               {imageOpen && (
                 <SetImageDialog open={imageOpen} onOpenChange={setImageOpen} cluster={cluster} path={itemPath(def, ns, name)} />
               )}
-              {resumeOpen && (
-                <ResumeRolloutDialog open onOpenChange={setResumeOpen} cluster={cluster} path={itemPath(def, ns, name)} />
+              {rolloutOpen && (
+                <RolloutConfirmDialog open onOpenChange={setRolloutOpen} cluster={cluster} path={itemPath(def, ns, name)} paused={deployPaused === true} />
               )}
               {exposeOpen && (
                 <ExposeDialog

@@ -103,7 +103,9 @@ export const STRINGS_RES: Record<string, Entry> = {
   'res:clone': { zh: '克隆', en: 'Clone' },
   // 克隆态的创建弹窗标题（P2-①）：明示源对象，与纯新建/Apply 区分
   'res:cloneTitle': { zh: '克隆自 {ref}', en: 'Clone from {ref}' },
-  'res:pause': { zh: '暂停', en: 'Pause' },
+  // 第 2 轮 medium#4：resume 侧修过的语义地雷在 pause 侧补平——单字「暂停」实义是暂停
+  // 滚动更新（资源本身照跑），label 点名对象，与「继续滚动」对仗
+  'res:pause': { zh: '暂停滚动', en: 'Pause rollout' },
   // M1 语义地雷：单字「恢复」被新手读成「恢复旧版本」（persona 实锤误触）。
   // 改名点名动作对象（滚动发布），并把「回旧版」的正确去向写进确认弹窗
   'res:resumeRollout': { zh: '继续滚动', en: 'Resume rollout' },
@@ -113,6 +115,13 @@ export const STRINGS_RES: Record<string, Entry> = {
   'res:resumeRolloutDesc': {
     zh: '将解除暂停并立即滚动发布待生效的模板变更。此操作不会恢复任何旧版本——回到旧版本请用「历史」tab 的回滚。',
     en: 'Unpauses the rollout and immediately applies pending template changes. This does not restore any older version — to go back, use Rollback on the Revisions tab.',
+  },
+  // 第 2 轮 medium#5：暂停与继续滚动同族对称——过去直通 PATCH，后果（新变更不再下发）
+  // 只在成功 toast 里才读到；确认框把后果句前置到点击前
+  'res:pauseRolloutTitle': { zh: '暂停滚动发布？', en: 'Pause this rollout?' },
+  'res:pauseRolloutDesc': {
+    zh: '暂停后新的模板变更将停留在 spec、不会下发到 Pod，现有 Pod 保持现状。此操作不会终止或回滚任何版本——随时可「继续滚动」恢复发布。',
+    en: 'While paused, new template changes stay in the spec and are not rolled out; existing pods are untouched. This does not stop or roll back anything — you can resume the rollout at any time.',
   },
   'res:setImage': { zh: '改镜像', en: 'Set image' },
   'res:setImageTitle': { zh: '修改容器镜像', en: 'Set container image' },
@@ -190,6 +199,8 @@ export const STRINGS_RES: Record<string, Entry> = {
   'res:secWorkload': { zh: '发布与选择器', en: 'Rollout & selector' },
   'res:cmpBtn': { zh: '对比', en: 'Compare' },
   'res:cmpPick': { zh: '选择两个修订版本对比 Pod 模板差异', en: 'Pick two revisions to diff their Pod templates' },
+  // 新手增量 A：首个「对比」选中只有按钮自身变色，新手读成没点上；一次性点名下一步
+  'res:cmpPickNext': { zh: '再选一个版本即可对比模板差异', en: 'Pick one more revision to compare templates' },
   'res:cmpTitle': { zh: '模板差异 rev{a} → rev{b}', en: 'Template diff rev{a} → rev{b}' },
   'res:cmpSame': { zh: '模板无差异', en: 'Templates identical' },
   'res:pendingReplaceTitle': { zh: '{n} 个 Pod 仍在旧版本（目标 {rev}）', en: '{n} pod(s) still on the old revision (target {rev})' },
@@ -215,7 +226,16 @@ export const STRINGS_RES: Record<string, Entry> = {
   'res:jobSuspendDone': { zh: '已挂起 Job', en: 'Job suspended' },
   'res:jobResumeDone': { zh: '已恢复 Job', en: 'Job resumed' },
   'res:rollbackTitle': { zh: '回滚到 revision {rev}', en: 'Roll back to revision {rev}' },
-  'res:rollbackDesc': { zh: '将 {name} 的 Pod 模板替换为该 revision 的版本（生成新 revision，等价 kubectl rollout undo），并触发滚动更新。', en: 'Replaces the pod template of {name} with this revision (creates a new revision, like kubectl rollout undo) and triggers a rolling update.' },
+  // 新手增量 B：「等价 kubectl rollout undo」从主文案退副行——新手把它读成安全承诺
+  // 而非技术注脚；主文案只回答「点完会发生什么」（新的一句：产生新版、历史不改写）
+  'res:rollbackDesc': {
+    zh: '将 {name} 的 Pod 模板替换为该 revision 的旧配置，并触发滚动更新。这不会产生「撤销」——会生成一个新的修订版本，内容沿用这份旧配置，历史不被改写。',
+    en: 'Replaces the pod template of {name} with this revision and triggers a rolling update. Nothing is undone — a new revision carrying this old config is created; history stays intact.',
+  },
+  'res:rollbackCliEquiv': { zh: '等价于 kubectl rollout undo', en: 'Equivalent to kubectl rollout undo' },
+  // 第 2 轮 medium#6：回滚钮不再「无权限即隐藏」——灰置 + 点名缺哪条权限（全站口径）；
+  // 坏快照（无模板）走同一灰置通道，reason 说清是数据缺了而非没权限
+  'res:rollbackNoTpl': { zh: '该修订没有模板快照，无法回滚', en: 'This revision has no pod-template snapshot; rollback unavailable' },
   'res:rollbackDone': { zh: '已回滚到 revision {rev}', en: 'Rolled back to revision {rev}' },
   'res:delete': { zh: '删除', en: 'Delete' },
   'res:deleted': { zh: '已删除 {kind}/{name}', en: 'Deleted {kind}/{name}' },
@@ -235,6 +255,13 @@ export const STRINGS_RES: Record<string, Entry> = {
   'res:bulkDeleting': { zh: '删除中…', en: 'Deleting…' },
   'res:bulkDeleteDone': { zh: '已删除 {n} 项', en: 'Deleted {n} items' },
   'res:bulkDeletePartial': { zh: '{done} 项已删除，{failed} 项失败', en: '{done} deleted, {failed} failed' },
+  // Pods 批量删特有：带控制器属主的 Pod 删了会按模板重建，确认框不预告就会「删了又冒出来」
+  'res:bulkDeletePodsOwnerNote': {
+    zh: '带控制器的 Pod 删除后会按模板重建（清理的是这些旧实例本身）。',
+    en: 'Pods with controllers are recreated from the template afterwards (the old instances are what gets cleaned up).',
+  },
+  // Pods 表头 Failed 计数徽章：常驻计数 + 一键把状态筛选收到 Failed（?status= 双向同步既有）
+  'res:failedChipTip': { zh: '{n} 个 Failed Pod：点击只看 Failed，再点取消筛选', en: '{n} Failed pod(s): click to show only Failed, click again to clear' },
   'res:apply': { zh: '应用', en: 'Apply' },
   'res:create': { zh: '创建', en: 'Create' },
   'res:createTitle': { zh: 'YAML 创建 / Apply', en: 'Create / Apply YAML' },

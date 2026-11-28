@@ -21,7 +21,7 @@ export function WorkloadDeployActions({
   menuMode = false,
   onImage,
   onExpose,
-  onResume,
+  onConfirm,
 }: {
   def: AnyResourceDef
   cluster: string
@@ -34,8 +34,9 @@ export function WorkloadDeployActions({
   /** 菜单场景：改镜像/暴露的对话框由宿主（详情页头部）持有 */
   onImage?: () => void
   onExpose?: () => void
-  /** 菜单场景：「继续滚动」的确认框由宿主持有（菜单收起即卸载子树，同 onImage 口径） */
-  onResume?: () => void
+  /** 菜单场景：「暂停滚动/继续滚动」的确认框由宿主持有（菜单收起即卸载子树，同 onImage 口径；
+   *  medium#5 起暂停也要二次确认，方向由点击时的 paused 现状决定，宿主无需分辨） */
+  onConfirm?: () => void
 }) {
   const isRolloutable = ROLLBACKABLE[def.kind] !== undefined
 
@@ -57,7 +58,7 @@ export function WorkloadDeployActions({
 
   return (
     <>
-      <PauseRolloutButton def={def} cluster={cluster} ns={ns} name={name} paused={paused} allowed={canUpdate} reason={deniedReason(checks[0])} menuMode={menuMode} onResumeRequest={onResume} />
+      <PauseRolloutButton def={def} cluster={cluster} ns={ns} name={name} paused={paused} allowed={canUpdate} reason={deniedReason(checks[0])} menuMode={menuMode} onConfirmRequest={onConfirm} />
       <SetImageButton def={def} cluster={cluster} ns={ns} name={name} allowed={canUpdate} reason={deniedReason(checks[0])} menuMode={menuMode} onRequest={onImage} />
       <ExposeButton def={def} cluster={cluster} ns={ns} name={name} allowed={canExpose} reason={deniedReason(checks[1])} menuMode={menuMode} onRequest={onExpose} />
     </>
