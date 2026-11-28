@@ -121,6 +121,16 @@ const PERMISSION_STORAGE_KEY = 'k8s-ai-permission'
  *  关掉后行为与旧版完全一致） */
 const SIMPLE_STORAGE_KEY = 'k8s-ai-simple'
 
+/** 同集群全局单活动会话（round-4 M2）：AiChat 有两个挂载点（/ai 整页 + Fab dock），
+ *  Fab 在 /ai 页被卸载、URL ?session= 又随任意菜单导航丢 query——去一趟别的页面回来
+ *  面板变新会话，多轮上下文只能从历史里捞（persona M2 实录）。把「本集群最后活跃的
+ *  会话 id」记在 localStorage，两个挂载点挂载时都恢复它（URL ?session= 仍优先，
+ *  跨设备续聊链接不变）。权衡：/ai 页与悬浮面板不再是两条互不相干的会话，
+ *  一侧开新会话/切历史，另一侧下次挂载跟着走——值班要的就是「回到刚才那段对话」。 */
+function activeSessionKey(cluster: string) {
+  return `k8s-ai-session:${cluster}`
+}
+
 /** 本地时区 ISO 8601 日期+时刻（带 ±HH:mm 偏移）。M7 时间锚：模型只认这行知道「现在」，
  *  缺失时会把几分钟前的操作说成「昨天」。toISOString() 是 UTC，跨时区会差一天——不用它。 */
 function localIso(d: Date): string {
@@ -213,19 +223,29 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
     localStorage.setItem(SIMPLE_STORAGE_KEY, simple ? '1' : '0')
   }, [simple])
 
-  // 会话：state + URL query ?session= 双向同步（跨设备续聊链接）
-  // URL → state：挂载时读一次并恢复会话（见下方 restore effect）；state → URL：replaceState（不动路由栈）
+  // 会话：state + URL query ?session= 双向同步（跨设备续聊链接）；另落 per-cluster
+  // localStorage（M2 全局单活动会话，见 activeSessionKey 注释）
+  // URL → state：挂载时读一次并恢复会话（见下方 restore effect）；state → URL/存储：
+  // replaceState + localStorage（都不动路由栈）
   const [sessionId, setSessionId] = useState<string | null>(
-    () => new URLSearchParams(window.location.search).get('session'),
+    () =>
+      new URLSearchParams(window.location.search).get('session') ??
+      localStorage.getItem(activeSessionKey(cluster)),
   )
   const sessionIdRef = useRef(sessionId)
   useEffect(() => {
     sessionIdRef.current = sessionId
+    try {
+      if (sessionId) localStorage.setItem(activeSessionKey(cluster), sessionId)
+      else localStorage.removeItem(activeSessionKey(cluster))
+    } catch {
+      /* 隐私模式等写失败不影响会话内使用，跨页恢复退化为旧行为 */
+    }
     const url = new URL(window.location.href)
     if (sessionId) url.searchParams.set('session', sessionId)
     else url.searchParams.delete('session')
     window.history.replaceState(window.history.state, '', url)
-  }, [sessionId])
+  }, [sessionId, cluster])
 
   // 会话重置/切集群时自增 → 重挂载 PromptInput，清空其内部附件状态
   const [sessionKey, setSessionKey] = useState(0)

@@ -325,9 +325,41 @@ function humanizeParams(name: string, input: unknown): { line: string; sub?: str
  *  只收录参数形状里实证存在 action 且该 action 是纯读的项（rollout 的 status/history
  *  是 GET 快照；restart/undo/pause/resume 都是写，绝不收录）。
  *  泛型入口 k8s_get/k8s_request 不在列：普通 GET 已被后端 smart 门自动放行，能走到
- *  批准卡的只剩 secrets 这类敏感读取——涉密读取不该被「不会改动集群」安抚降权。 */
+ *  批准卡的只剩 secrets 这类敏感读取——走「敏感读」档措辞（见 isSensitiveReadIntent），
+ *  既不谎称写，也不用无前提的「不会改动集群」淡化涉密这一事实。 */
 const READ_ONLY_ACTIONS: Record<string, Record<string, true>> = {
   rollout: { status: true, history: true },
+}
+
+/** 读类工具集——后端 ai-exec/lib/permissions.js 同名常量 READ_TOOLS 的前端镜像
+ *  （round-4 M1，两处注释互指防漂移；后端增删成员必须同步这里）。
+ *  这些工具后端任何权限档都自动执行、本不弹卡；真弹到批准卡即 smart 门拦下的敏感
+ *  形态（secrets 读取 / decodeSecret=true）→ 卡片走「敏感信息访问需要确认」措辞。
+ *  泛型入口不在此列而是单独判定：k8s_get 天然 GET；k8s_request 仅 method==='GET'
+ *  才算读（与后端 isAutoAllowedGenericRead 同判据）；rollout 的只读子动作走
+ *  READ_ONLY_ACTIONS 降权档，不进敏感档。 */
+const READ_TOOLS: Record<string, true> = {
+  cluster_overview: true,
+  top: true,
+  list_pods: true,
+  get_pod: true,
+  pod_logs: true,
+  list_events: true,
+  list_deployments: true,
+  helm_releases: true,
+  node_view: true,
+  diff_yaml: true,
+  diagnose: true,
+  inspect_report: true,
+  wait_rollout: true,
+}
+
+/** 删类工具：不可逆的销毁动作，批准钮走 destructive 红色主钮且与拒绝钮拉开尺寸差
+ *  （round-4 M1「删除类批准卡按钮加重」）。只收录整条删除语义的工具；scale 0/rollout undo
+ *  等「可逆减配」不算。 */
+const DELETE_TOOLS: Record<string, true> = {
+  delete_resource: true,
+  helm_uninstall: true,
 }
 
 /** 服务端支持 dryRun=All 预览的写工具集——后端 ai-exec/lib/permissions.js 同名常量
@@ -366,6 +398,23 @@ export function isReadOnlyIntent(name: string, input: unknown): boolean {
   return actions != null && typeof o.action === 'string' && actions[o.action] === true
 }
 
+/** M1 批准卡第三档判据：读类工具到达批准卡 = 后端 smart 门拦下的敏感形态（secrets 段/
+ *  decodeSecret=true）→ 标题「敏感信息访问需要确认」，别再套写措辞（「将直接生效于集群」
+ *  对只读是谎话）。判据（宁保守勿误判，认不准一律维持写措辞）：
+ *  - k8s_get 天然 GET，出现在批准卡只能是敏感读取 → 恒为真；
+ *  - k8s_request 仅 method==='GET' 才算读（缺 method/POST/DELETE 维持写措辞，
+ *    与后端 isAutoAllowedGenericRead 对 k8s_request 的判定同判据）；
+ *  - READ_TOOLS 镜像成员防御性命中（后端本不该让其弹卡，一旦弹了写措辞必假）。
+ *  rollout status/history 走 isReadOnlyIntent 降权档（先判），不在此重复。
+ *  导出仅供契约测试（MessageParts.test.ts）直接喂参数，组件外无消费者。 */
+export function isSensitiveReadIntent(name: string, input: unknown): boolean {
+  if (name === 'k8s_get') return true
+  if (name === 'k8s_request') {
+    return input != null && typeof input === 'object' && 'method' in input && input.method === 'GET'
+  }
+  return READ_TOOLS[name] === true
+}
+
 /** 写确认批准卡（原生工具 part，state=approval-requested）：
  *  shadcn chat pattern：pending approval 是「提示」不是「活动」，渲染在 Trace 之外。
  *  批准/拒绝 → useChat 原生 addToolApprovalResponse（part 置 approval-responded）→
@@ -402,6 +451,9 @@ export function ApprovalRow({
   })()
   const human = humanizeParams(name, part.input)
   const readOnly = isReadOnlyIntent(name, part.input)
+  // 三档措辞（round-4 M1）：dryRun/只读动作降权档 → 读类工具弹卡=敏感读档 → 其余写档
+  const sensitive = !readOnly && isSensitiveReadIntent(name, part.input)
+  const destructive = DELETE_TOOLS[name] === true
   const rawShown = rawOpen ?? (rawBody !== '' || human === null)
   return (
     <Item
@@ -415,7 +467,7 @@ export function ApprovalRow({
         </ItemMedia>
         <ItemContent className="min-w-0 gap-1">
           <ItemTitle className="w-auto line-clamp-none text-[13px]">
-            {t(readOnly ? 'ai:approvalTitleReadonly' : 'ai:approvalTitle')}{t(meta.label)}
+            {t(readOnly ? 'ai:approvalTitleReadonly' : sensitive ? 'ai:approvalTitleSensitive' : 'ai:approvalTitle')}{t(meta.label)}
             <code className="ml-1.5 font-mono text-xs font-normal text-muted-foreground">{name}</code>
           </ItemTitle>
           {/* 人话首行：exec_pod「在 X 容器里执行：」+ 命令 mono 副行；其余工具高频项摘要。
@@ -443,7 +495,9 @@ export function ApprovalRow({
               {rawShown && <JsonCode text={rawBody || inputText} maxH="max-h-40" />}
             </>
           )}
-          <ItemDescription className="text-xs">{t(readOnly ? 'ai:approvalReadonlyNote' : 'ai:approvalWarning')}</ItemDescription>
+          <ItemDescription className="text-xs">
+            {t(readOnly ? 'ai:approvalReadonlyNote' : sensitive ? 'ai:approvalSensitiveNote' : 'ai:approvalWarning')}
+          </ItemDescription>
         </ItemContent>
       </div>
       {/* M5 收敛：主钮只留「拒绝 / 批准执行」两枚等宽钮（一屏一次点击决策）；
@@ -478,14 +532,33 @@ export function ApprovalRow({
           </div>
         ) : (
           <TooltipProvider delayDuration={300}>
-            <div className="grid w-full grid-cols-2 gap-2">
-              <Button size="sm" variant="outline" className="w-full" disabled={!approvalId} onClick={() => approvalId && onRespond(approvalId, false)}>
-                {t('ai:deny')}
-              </Button>
-              <Button size="sm" className="w-full" disabled={!approvalId} onClick={() => approvalId && onRespond(approvalId, true)}>
-                {t('ai:approve')}
-              </Button>
-            </div>
+            {/* 删类卡（删除/卸载）：批准=红主钮且尺寸拉大、拒绝降为小尺寸描边钮，
+                尺寸差即风险差（round-4 M1 按钮加重）；其余卡维持等宽双钮 */}
+            {destructive ? (
+              <div className="flex w-full items-center gap-2">
+                <Button size="xs" variant="outline" className="shrink-0 px-3" disabled={!approvalId} onClick={() => approvalId && onRespond(approvalId, false)}>
+                  {t('ai:deny')}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  className="min-w-0 flex-1 bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                  disabled={!approvalId}
+                  onClick={() => approvalId && onRespond(approvalId, true)}
+                >
+                  {t('ai:approve')}
+                </Button>
+              </div>
+            ) : (
+              <div className="grid w-full grid-cols-2 gap-2">
+                <Button size="sm" variant="outline" className="w-full" disabled={!approvalId} onClick={() => approvalId && onRespond(approvalId, false)}>
+                  {t('ai:deny')}
+                </Button>
+                <Button size="sm" className="w-full" disabled={!approvalId} onClick={() => approvalId && onRespond(approvalId, true)}>
+                  {t('ai:approve')}
+                </Button>
+              </div>
+            )}
             <div className="flex w-full flex-wrap items-center justify-end gap-x-4 gap-y-0.5">
               <Tooltip>
                 <TooltipTrigger asChild>

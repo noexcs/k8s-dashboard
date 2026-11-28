@@ -92,6 +92,16 @@ export const STRINGS_AI: Record<string, Entry> = {
     zh: '不会改动集群',
     en: 'This will not change the cluster.',
   },
+  // M1 第三档：读类工具（含 k8s_get/k8s_request GET）弹到批准卡 = smart 门拦下的敏感
+  // 读取（secrets/decodeSecret），如实说「读敏感内容、不改集群」，不套写措辞
+  'ai:approvalTitleSensitive': {
+    zh: '敏感信息访问需要确认：',
+    en: 'Sensitive data access needs confirmation: ',
+  },
+  'ai:approvalSensitiveNote': {
+    zh: '会读取敏感内容（如密钥），不改动集群',
+    en: 'Reads sensitive content (such as secrets). It does not change the cluster.',
+  },
   // 批准卡参数人话摘要：exec_pod 命令行专门成人话句（命令本体退 mono 副行），其余工具拼高频项
   'ai:humanNs': { zh: '命名空间 {v}', en: 'namespace {v}' },
   'ai:humanName': { zh: '名称 {v}', en: 'name {v}' },

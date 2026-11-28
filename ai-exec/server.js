@@ -408,16 +408,32 @@ async function handleSessions(url, res) {
   sendJson(res, 200, rows)
 }
 
-/** title：首条用户消息首个真实提问行（跳过 context.ts 注入的页面上下文前缀），截断 40 字符 */
+/** title：首条用户消息首个真实提问行。发送链路会拼多类注入行——服务端页面行 [当前页面]、
+ *  资源上下文行、客户端 [当前时间] 时间锚（round-4 M2 实测标题=这行）、简单模式尾行
+ *  [回答要求]、附件行——全部剥除后取第一行自然语言，截断 30 字符。
+ *  ⚠ 前缀集与前端 web/src/features/ai/AiChat.tsx splitInjected + send() 拼装的注入行
+ *  标记同步（strings.aictx.ts injectLine / strings.ai.ts simpleSuffix、attachment* 模板
+ *  的前缀），改拼装格式两处都要改。 */
 /** @param {string} firstMessage @returns {string} */
 function titleFromFirstMessage(firstMessage) {
+  const INJECTED_PREFIXES = [
+    '[当前页面]',
+    '[当前时间]',
+    '[回答要求]',
+    '[Answer style]',
+    '参考上下文',
+    'Reference context',
+    '附件：',
+    '附件:',
+    'Attachment:',
+  ]
   const line =
     (firstMessage || '')
       .split('\n')
       .map((l) => l.trim())
-      .find((l) => l && !l.startsWith('[当前页面]') && !l.startsWith('参考上下文') && !l.startsWith('Reference context')) ?? ''
+      .find((l) => l && !INJECTED_PREFIXES.some((p) => l.startsWith(p))) ?? ''
   const text = line || '（无消息）'
-  return text.length > 40 ? `${text.slice(0, 40)}…` : text
+  return text.length > 30 ? `${text.slice(0, 30)}…` : text
 }
 
 /** GET /sessions/:id → UIMessage[] */

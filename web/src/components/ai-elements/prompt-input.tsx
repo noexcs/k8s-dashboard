@@ -67,11 +67,12 @@ interface PromptInputProps {
   compact?: boolean
 }
 
-/** 权限三档（与服务端 PERMISSION_MODES 对应；图标仅 UI；label 为 i18n key，渲染处 t() 取值） */
-const PERMISSION_OPTIONS: { id: AiPermission; label: string; icon: LucideIcon }[] = [
-  { id: 'readonly', label: 'ui:permReadonly', icon: Lock },
-  { id: 'confirm', label: 'ui:permConfirm', icon: ShieldCheck },
-  { id: 'full', label: 'ui:permFull', icon: Zap },
+/** 权限三档（与服务端 PERMISSION_MODES 对应；图标仅 UI；label/desc 为 i18n key，渲染处 t() 取值。
+ *  M5：标签人话化，desc 是每项标签下方的一句后果说明——选中项下方必有一句） */
+const PERMISSION_OPTIONS: { id: AiPermission; label: string; desc: string; icon: LucideIcon }[] = [
+  { id: 'readonly', label: 'ui:permReadonly', desc: 'ui:permReadonlyDesc', icon: Lock },
+  { id: 'confirm', label: 'ui:permConfirm', desc: 'ui:permConfirmDesc', icon: ShieldCheck },
+  { id: 'full', label: 'ui:permFull', desc: 'ui:permFullDesc', icon: Zap },
 ]
 
 /** 内部附件条目：id 仅组件内做 key/删除用（计数生成，不依赖 secure context 的 crypto.randomUUID） */
@@ -255,7 +256,8 @@ export function PromptInput({
                 <ChevronDown />
               </InputGroupButton>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-44">
+            {/* M5 人话三档：每项标签下一句后果说明（选中项下方必有一句），菜单加宽容纳两行 */}
+            <DropdownMenuContent align="start" className="w-60">
               <DropdownMenuRadioGroup
                 value={permission}
                 onValueChange={v => {
@@ -270,12 +272,15 @@ export function PromptInput({
                   <DropdownMenuRadioItem
                     key={p.id}
                     value={p.id}
-                    className={p.id === 'full' ? 'text-caution' : undefined}
+                    className={cn('items-start py-1.5', p.id === 'full' && 'text-caution')}
                     // full 首次点选：不关菜单，就地露出确认项，点确认才真正生效
                     onSelect={p.id === 'full' && permission !== 'full' ? e => { e.preventDefault(); setPendingFull(true) } : undefined}
                   >
-                    <p.icon className="size-3.5" />
-                    {t(p.label)}
+                    <p.icon className="mt-1 size-3.5" />
+                    <span className="flex min-w-0 flex-col gap-0.5">
+                      <span>{t(p.label)}</span>
+                      <span className="text-xs font-normal leading-4">{t(p.desc)}</span>
+                    </span>
                   </DropdownMenuRadioItem>
                 ))}
               </DropdownMenuRadioGroup>

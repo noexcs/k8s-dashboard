@@ -37,7 +37,10 @@ export const PERMISSION_MODES = ['readonly', 'confirm', 'full']
  *  k8s_get/k8s_request 是泛型 API 入口，按「smart 门」管控（用户决策 2026-11）：
  *  非敏感路径的 GET 直接执行，secrets 读取与非 GET 一律走批准门——此前整类
  *  按写管控，实测 confirm 模式下连读一个 Service 都弹批准卡，任务寸步难行。
- *  drain 虽是排障入口，但会驱逐 Pod，走写确认门。 */
+ *  drain 虽是排障入口，但会驱逐 Pod，走写确认门。
+ *  ⚠ 前端批准卡「敏感读」措辞档镜像此集合（web/src/features/ai/MessageParts.tsx 的
+ *  READ_TOOLS + isSensitiveReadIntent，round-4 M1）；增删成员两处同步，否则弹卡文案
+ *  与实际执行强度分岔。 */
 export const READ_TOOLS = new Set([
   'cluster_overview',
   'top',
