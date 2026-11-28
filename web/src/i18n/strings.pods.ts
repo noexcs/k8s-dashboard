@@ -41,6 +41,9 @@ export const STRINGS_PODS: Record<string, Entry> = {
   'pods:volHeader': { zh: '卷（{n}）', en: 'Volumes ({n})' },
   'pods:volOrphan': { zh: '未挂载', en: 'not mounted' },
   'pods:volOrphanHint': { zh: '该卷未被任何容器挂载，可能是配置遗漏', en: 'No container mounts this volume — possibly a leftover' },
+  // 中低#4：Secret/ConfigMap 悬空引用警示（orphan 徽章同款 caution）
+  'pods:volRefMissing': { zh: '引用 {kind} «{name}» 不存在', en: 'Referenced {kind} "{name}" does not exist' },
+  'pods:volRefMissingHint': { zh: '同命名空间下没有这个对象：容器挂载该卷会报 FailedMount，先创建它或改掉引用', en: 'No such object in this namespace: mounting this volume fails with FailedMount. Create it or fix the reference.' },
   'pods:volOpenRef': { zh: '打开引用资源', en: 'Open referenced resource' },
   'pods:volMountsHeader': { zh: '容器挂载点', en: 'Container mounts' },
   'pods:volNoMounts': { zh: '没有挂载点', en: 'No mounts' },

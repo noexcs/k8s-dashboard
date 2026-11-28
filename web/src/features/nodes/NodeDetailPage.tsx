@@ -131,7 +131,8 @@ export function NodeDetailPage() {
   const doDelete = async () => {
     setDeleting(true)
     try {
-      await deleteObject(clusterName, `${NODES_PATH}/${nodeName}`)
+      // 低#6：删 Node 是全 UI 最危险的单动作，审计 note 不能省——账上无名等于没做过
+      await deleteObject(clusterName, `${NODES_PATH}/${nodeName}`, `UI 删除 Node「${nodeName}」`)
       toast.success(tf('sys:nodeDeleted', { name: nodeName }))
       navigate(`/c/${clusterName}/r/Node`)
     } catch (err) {

@@ -140,6 +140,9 @@ export function PodsListPage() {
   // SSAR 门复用行删的 checks[0]（pods/delete），无权限时选择不接线（选择框整个不出，
   // 同 ResourceDataTable 对无消费者选择列的摘除口径）
   const [selected, setSelected] = useState<Pod[]>([])
+  // 高#1：执行集在点击时刻从表格 filteredSelected 快照现取——勾选 Failed 再筛成
+  // Running 时，隐藏勾选绝不进删除集（selected state 只做工具条展示计数）
+  const selectedRowsRef = useRef<Pod[] | null>(null)
   const [bulkTargets, setBulkTargets] = useState<Pod[]>([])
   const [bulkOpen, setBulkOpen] = useState(false)
   const [bulkBusy, setBulkBusy] = useState(false)
@@ -281,6 +284,11 @@ export function PodsListPage() {
       },
       {
         key: 'usage', label: 'res:colUsage', width: '104px', align: 'right',
+        // N2：按内存字节数可排序；无指标按 0 参与排序（降序=真顶用量的排最前、
+        // 无指标的沉底，cell 仍显 '-'），单元格显示不受 value 影响；
+        // 表头 tooltip 交代「3m · 39.2Mi」是什么口径（ResourceDataTable 消费 col.tip）
+        value: p => usageMap.get(`${p.metadata.namespace}/${p.metadata.name}`)?.mem ?? 0,
+        tip: 'res:usageTip',
         render: p => {
           const u = usageMap.get(`${p.metadata.namespace}/${p.metadata.name}`)
           // 组合两值一列,窄屏省一列宽;metrics-server 无数据 → '-'
@@ -402,13 +410,22 @@ export function PodsListPage() {
           )}
         </div>
         {selected.length > 0 && canDelete && (
-          <Button variant="destructive" onClick={() => { setBulkTargets(selected); setBulkOpen(true) }}>
+          <Button
+            variant="destructive"
+            onClick={() => {
+              const snap = selectedRowsRef.current ?? selected
+              if (snap.length === 0) return
+              setBulkTargets(snap); setBulkOpen(true)
+            }}
+          >
             <Trash2 className="size-3.5" />
             {tf('res:bulkDelete', { n: selected.length })}
           </Button>
         )}
         <div className="ml-auto flex w-full items-center gap-2 @sm/main:w-auto">
-          <ExportButton items={() => filtered} def={RESOURCE_MAP.Pod} cluster={cluster!} ns={ns} selected={selected} />
+          {/* 导出选中集与批量删除同源（高#1）：点击时刻取 filteredSelected 快照，
+              被列筛选隐藏的勾选行不会混进导出 */}
+          <ExportButton items={() => filtered} def={RESOURCE_MAP.Pod} cluster={cluster!} ns={ns} selected={() => selectedRowsRef.current ?? []} />
           {/* 带 ns 时同样显示：它是在 ns 之间/回全部命名空间切换的出口（通用列表页同式） */}
           <NamespaceFilter cluster={cluster!} value={ns ?? null} onChange={pickNs} />
           <div className="relative min-w-0 flex-1 @sm/main:w-56 @sm/main:flex-none">
@@ -464,6 +481,7 @@ export function PodsListPage() {
             nameHref={podHref}
             getRowClassName={p => ((highlight.current.get(p.metadata.uid) ?? 0) > Date.now() ? 'bg-accent' : undefined)}
             onFilteredCount={setFilteredCount}
+            selectedRowsRef={selectedRowsRef}
             // 选中集唯一消费者是批量删除：无 pods/delete 权限时不接线（选择框整个不出）
             onSelectionChange={canDelete ? setSelected : undefined}
             columnFilters={colFilters}

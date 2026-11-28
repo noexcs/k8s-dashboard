@@ -1,5 +1,6 @@
 // CronJob 头部动作：暂停/恢复调度（PATCH spec.suspend）+ 立即触发一次（等价
-// kubectl create job --from=cronjob/<name>，写集群动作，先 AlertDialog 确认再发请求）：
+// kubectl create job --from=cronjob/<name>）：均为写集群动作，一律先 AlertDialog
+// 确认再发请求（暂停/恢复与 RolloutConfirmDialog 同族，触发与写确认同族）。
 // 从 spec.jobTemplate 复制出一次性 Job，挂 ownerReference 指向 CronJob，使手动 Job
 // 随 CronJob 删除一起清理。
 // 与 WorkloadActions 同款紧凑按钮；各自独立 RBAC 门控（suspend=cronjobs update，
@@ -98,6 +99,9 @@ export function CronJobActions({ cluster, ns, name, suspend, allowed }: CronJobA
   // 写确认）；Job 名在打开确认框时定下，框内预览名即实际创建名，所见即所得。
   const [confirmTrigger, setConfirmTrigger] = useState(false)
   const [pendingJobName, setPendingJobName] = useState('')
+  // 中#3：暂停/恢复调度与「暂停/继续滚动」（RolloutConfirmDialog 族）同款二次确认——
+  // 单字「恢复/暂停」读不出动的是什么、后果是什么，确认框里交代清楚再发请求
+  const [confirmSuspend, setConfirmSuspend] = useState(false)
 
   if (!allowed) return null
 
@@ -112,6 +116,7 @@ export function CronJobActions({ cluster, ns, name, suspend, allowed }: CronJobA
       await patchObject(cluster, cronjobPath, { spec: { suspend: !suspend } }, suspend ? '暂停调度（spec.suspend=true）' : '恢复调度')
       invalidate()
       toast.success(t(suspend ? 'cron:resumeDone' : 'cron:suspendDone'))
+      setConfirmSuspend(false)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err))
     } finally {
@@ -182,7 +187,7 @@ export function CronJobActions({ cluster, ns, name, suspend, allowed }: CronJobA
 
   return (
     <>
-      <GatedButton allowed={canSuspend} reason={deniedReason(checks[0])} variant="outline" busy={suspendBusy} onClick={() => void doSuspend()}>
+      <GatedButton allowed={canSuspend} reason={deniedReason(checks[0])} variant="outline" busy={suspendBusy} onClick={() => setConfirmSuspend(true)}>
         {suspendBusy ? <Loader2 className="size-3.5 animate-spin" /> : suspend ? <Play className="size-3.5" /> : <Pause className="size-3.5" />}
         {suspend ? t('cron:resume') : t('cron:suspend')}
       </GatedButton>
@@ -212,6 +217,28 @@ export function CronJobActions({ cluster, ns, name, suspend, allowed }: CronJobA
             <AlertDialogCancel disabled={triggerBusy}>{t('res:cancel')}</AlertDialogCancel>
             <AlertDialogAction disabled={triggerBusy} onClick={() => void doTrigger(pendingJobName)}>
               {t('res:cronTriggerGo')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      {/* 暂停/恢复调度二次确认（中#3，与 RolloutConfirmDialog 同族形态）：两个方向共用
+          一个框，方向由点击时的 spec.suspend 现状决定；后果句先讲清再动集群 */}
+      <AlertDialog open={confirmSuspend} onOpenChange={v => !suspendBusy && setConfirmSuspend(v)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t(suspend ? 'cron:resumeConfirmTitle' : 'cron:suspendConfirmTitle')}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t(suspend ? 'cron:resumeConfirmDesc' : 'cron:suspendConfirmDesc')}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={suspendBusy}>{t('res:cancel')}</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={e => { e.preventDefault(); void doSuspend() }}
+              disabled={suspendBusy}
+            >
+              {suspendBusy && <Loader2 className="size-3.5 animate-spin" />}
+              {t(suspend ? 'cron:resume' : 'cron:suspend')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

@@ -43,6 +43,8 @@ export const STRINGS_RES: Record<string, Entry> = {
   'res:colCpuShort': { zh: 'CPU', en: 'CPU' },
   'res:colMemShort': { zh: '内存', en: 'MEM' },
   'res:colUsage': { zh: '用量', en: 'Usage' },
+  // N2：组合用量列表头说明（悬停一句，弹窗不遮行由原生 title 保证）
+  'res:usageTip': { zh: 'CPU·内存实时用量（metrics-server）；点表头按内存排序', en: 'Live CPU / memory usage (metrics-server); click the header to sort by memory' },
   'res:colMemory': { zh: '内存', en: 'Memory' },
   'res:colKeys': { zh: 'KEYS', en: 'KEYS' },
   'res:colMinMax': { zh: 'MIN/MAX', en: 'MIN/MAX' },
@@ -56,6 +58,9 @@ export const STRINGS_RES: Record<string, Entry> = {
 
   // —— 列单元格值（registry render 回调内 t()）——
   'res:valSuspended': { zh: '暂停', en: 'Suspended' },
+  // N4：状态词悬停解释（CronJob 调度暂停口径；Deployment rollout 暂停另见 pausedValTip）
+  'res:valSuspendedTip': { zh: '已暂停调度：后续不再按计划起新 Job；已运行的 Job 不受影响', en: 'Scheduling suspended: no new Jobs will be created on schedule; running Jobs are unaffected' },
+  'res:pausedValTip': { zh: 'rollout 已暂停：新的模板变更不会滚动发布；现有 Pod 不受影响', en: 'Rollout paused: new template changes will not roll out; existing pods are unaffected' },
   'res:valActive': { zh: '启用', en: 'Active' },
   'res:valYes': { zh: '是', en: 'Yes' },
 
@@ -245,6 +250,9 @@ export const STRINGS_RES: Record<string, Entry> = {
   'res:bulkRestart': { zh: '重启 {n} 项', en: 'Restart {n}' },
   'res:bulkRestartTitle': { zh: '批量重启 {kind}（{n} 项）', en: 'Bulk restart {kind} ({n})' },
   'res:bulkRestartDesc': { zh: '将逐个删除选中 {n} 个工作负载的全部 Pod（{names}），由控制器重建。不改动 spec。', en: 'Deletes all pods of the {n} selected workloads ({names}); controllers recreate them. Specs are untouched.' },
+  // 中#2：rollout kind（Deployment/STS/DS）批量重启实际只 PATCH restartedAt——确认
+  // 文案按真实动作写（单页 restartRolloutDesc 同款口径），不再谎称「删除全部 Pod」
+  'res:bulkRestartRolloutDesc': { zh: '将触发滚动重启：控制器按滚动策略逐个替换选中 {n} 个工作负载的 Pod（{names}；restartedAt 注解，同 kubectl rollout restart）。不改动 spec。', en: 'Triggers a rollout restart: the controller replaces the pods of the {n} selected workloads ({names}) one by one per the rollout strategy (restartedAt annotation, same as kubectl rollout restart). Specs are untouched.' },
   'res:bulkRestartProgress': { zh: '已重启 {done}/{total} 个工作负载', en: 'Restarted {done}/{total} workload(s)' },
   'res:bulkRestarting': { zh: '重启中…', en: 'Restarting…' },
   'res:bulkRestartDone': { zh: '已重启 {n} 个工作负载', en: 'Restarted {n} workload(s)' },

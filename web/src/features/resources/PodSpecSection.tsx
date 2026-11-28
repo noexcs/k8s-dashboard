@@ -150,7 +150,8 @@ function volumeSum(v: Rec): string {
   const ed = v.emptyDir as Rec | undefined
   const hp = v.hostPath as Rec | undefined
   const pj = v.projected as Rec | undefined
-  const t = cm ? `cm:${cm.name}` : sc ? `secret:${sc.name}` : pvc ? `pvc:${pvc.claimName}` : ed ? `emptyDir${ed.sizeLimit ? `(${ed.sizeLimit})` : ''}` : hp ? `host:${hp.path}` : v.downwardAPI ? 'downwardAPI' : pj ? `projected[${((pj.sources as unknown[]) ?? []).length}]` : v.persistentVolume ? 'hostPV' : Object.keys(v).filter(x => x !== 'name')[0] ?? '?'
+  // secret 卷的字段是 secretName 不是 name（读错字段=挂载行显「secret:undefined」）
+  const t = cm ? `cm:${cm.name}` : sc ? `secret:${sc.secretName}` : pvc ? `pvc:${pvc.claimName}` : ed ? `emptyDir${ed.sizeLimit ? `(${ed.sizeLimit})` : ''}` : hp ? `host:${hp.path}` : v.downwardAPI ? 'downwardAPI' : pj ? `projected[${((pj.sources as unknown[]) ?? []).length}]` : v.persistentVolume ? 'hostPV' : Object.keys(v).filter(x => x !== 'name')[0] ?? '?'
   return t
 }
 
@@ -256,7 +257,9 @@ export function PodSpecSection({ obj, kind: kindProp, cluster }: { obj: Rec; kin
   const work: [string, ReactNode][] = []
   if (!isPod) {
     if (spec.replicas !== undefined) work.push(['replicas', <span className={MONO}>{String(spec.replicas)}</span>])
-    if (spec.paused === true) work.push(['paused', <span className="font-medium">{t('res:pausedVal')}</span>])
+    // N4：状态词悬停一句「暂停的是什么、后果是什么」——「已暂停」单看读不出动的是
+    // rollout 还是调度，两套语义各自的口径
+    if (spec.paused === true) work.push(['paused', <span className="font-medium" title={t('res:pausedValTip')}>{t('res:pausedVal')}</span>])
     const st = spec.strategy as Rec | undefined
     if (st) {
       const ru = st.rollingUpdate as Rec | undefined
@@ -273,7 +276,7 @@ export function PodSpecSection({ obj, kind: kindProp, cluster }: { obj: Rec; kin
     if (spec.completions !== undefined || spec.parallelism !== undefined) work.push(['completions', <span className={MONO}>{`${spec.completions ?? 'auto'} / ${spec.parallelism ?? 1}`}</span>])
     if (spec.backoffLimit !== undefined) work.push(['backoffLimit', <span className={MONO}>{String(spec.backoffLimit)}</span>])
     if (spec.schedule) work.push(['schedule', <span className={MONO}>{String(spec.schedule)}</span>])
-    if (spec.suspend === true) work.push(['suspend', <span className="font-medium">{t('res:pausedVal')}</span>])
+    if (spec.suspend === true) work.push(['suspend', <span className="font-medium" title={t(kind === 'CronJob' ? 'res:valSuspendedTip' : 'res:jobSuspendTip')}>{t('res:pausedVal')}</span>])
     const sel = spec.selector as Rec | undefined
     if (sel?.matchLabels) {
       const entries = Object.entries(sel.matchLabels as Rec)

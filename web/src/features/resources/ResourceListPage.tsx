@@ -266,6 +266,10 @@ function ListBody({
   // 导出用：列筛选后的行对象由表格在渲染期写入（列筛选状态在 ResourceDataTable 内部，
   // 用 ref 而非 state 回传，避免「新数组 → setState → 新数组」渲染死循环）
   const filteredRowsRef = useRef<K8sObject[] | null>(null)
+  // 高#1：批量删除/重启/导出的执行集在点击时刻从这里现取（= footer「已选」同一个
+  // filteredSelected model）——勾选后切换列筛选，隐藏勾选绝不进执行集；
+  // selected state 只做工具条展示计数
+  const selectedRowsRef = useRef<K8sObject[] | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
   // 行操作（T3 首批）的页级对话框宿主：菜单 Content 收起即卸载子树，状态必须活在菜单外
   // （同详情页「更多」菜单口径）——行级删除确认 / 行级聚合日志 / 克隆预填文本
@@ -566,13 +570,27 @@ function ListBody({
         )}
         {/* 窄屏：筛选/搜索整组换到第二行；搜索框弹性占满剩余宽度 */}
         {selected.length > 0 && canBulkRestart && (
-          <Button variant="outline" onClick={() => { setRestartTargets(selected); setRestartOpen(true) }}>
+          <Button
+            variant="outline"
+            onClick={() => {
+              const snap = selectedRowsRef.current ?? selected
+              if (snap.length === 0) return
+              setRestartTargets(snap); setRestartOpen(true)
+            }}
+          >
             <RotateCcw className="size-3.5" />
             {tf('res:bulkRestart', { n: selected.length })}
           </Button>
         )}
         {selected.length > 0 && canDelete && (
-          <Button variant="destructive" onClick={() => { setBulkTargets(selected); setBulkOpen(true) }}>
+          <Button
+            variant="destructive"
+            onClick={() => {
+              const snap = selectedRowsRef.current ?? selected
+              if (snap.length === 0) return
+              setBulkTargets(snap); setBulkOpen(true)
+            }}
+          >
             <Trash2 className="size-3.5" />
             {tf('res:bulkDelete', { n: selected.length })}
           </Button>
@@ -583,7 +601,8 @@ function ListBody({
             def={def}
             cluster={cluster}
             ns={ns}
-            selected={selected}
+            // 选中集与批量删除同源（高#1）：点击时刻取 filteredSelected 快照
+            selected={() => selectedRowsRef.current ?? []}
           />
           {/* 结构化编辑器替代裸 YAML 新建：NetPol 白名单语义、Ingress 流量入口、HPA 指标 target 均易写错 */}
           {ns && def.kind === 'NetworkPolicy' ? (
@@ -712,6 +731,7 @@ function ListBody({
               }
               onFilteredCount={setFilteredCount}
               filteredRowsRef={filteredRowsRef}
+              selectedRowsRef={selectedRowsRef}
               pageIndex={urlPage}
               onPageIndexChange={setPage}
               // 选中集是批量删除与批量重启共同的输入：只卡 canDelete 会让
@@ -847,7 +867,12 @@ function ListBody({
           <AlertDialogHeader>
             <AlertDialogTitle>{tf('res:bulkRestartTitle', { kind: def.label, n: restartTargets.length })}</AlertDialogTitle>
             <AlertDialogDescription>
-              {tf('res:bulkRestartDesc', { n: restartTargets.length, names: restartTargets.slice(0, 5).map(o => o.metadata.name).join(', ') + (restartTargets.length > 5 ? '…' : '') })}
+              {/* 中#2：确认文案与实义一致——rollout kind（STS/DS/Deployment）实际只
+                  PATCH restartedAt 由控制器滚动替换，不是「删除全部 Pod」（那才是
+                  ReplicaSet 分支的真实行为）；单页重启同款 restartRolloutDesc 口径 */}
+              {ROLLOUT_RESTARTABLE[def.kind]
+                ? tf('res:bulkRestartRolloutDesc', { n: restartTargets.length, names: restartTargets.slice(0, 5).map(o => o.metadata.name).join(', ') + (restartTargets.length > 5 ? '…' : '') })
+                : tf('res:bulkRestartDesc', { n: restartTargets.length, names: restartTargets.slice(0, 5).map(o => o.metadata.name).join(', ') + (restartTargets.length > 5 ? '…' : '') })}
             </AlertDialogDescription>
           </AlertDialogHeader>
           {restartBusy && (

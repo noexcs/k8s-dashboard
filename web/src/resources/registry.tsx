@@ -117,6 +117,8 @@ export interface Col<T extends K8sObject = K8sObject> {
   value?: (o: T) => string | number | undefined
   /** 列筛选形态：select = 低基数字段用取值复选列表；缺省 text = 子串输入 */
   filter?: 'text' | 'select'
+  /** 表头说明 tooltip 的 i18n key（N2/N4）：口径类列（用量等）悬停一句，不弹窗不遮行 */
+  tip?: string
   render: (o: T) => ReactNode
 }
 
@@ -142,9 +144,9 @@ export interface ResourceDef<T extends K8sObject = K8sObject> {
 
 // ---------- 列渲染工具（多调用点共享同一视觉规则） ----------
 
-function cell(node: ReactNode, cls = ''): ReactNode {
+function cell(node: ReactNode, cls = '', title?: string): ReactNode {
   if (node == null || node === '' || node === '-') return <span className="text-muted-foreground">-</span>
-  return <span className={cls}>{node}</span>
+  return <span className={cls} title={title}>{node}</span>
 }
 
 function readyRatio(a: number | undefined, d: number | undefined): ReactNode {
@@ -300,7 +302,7 @@ const deploymentCols: Col<Deployment>[] = [
         <span className="flex min-w-0 items-center gap-1.5">
           <span className="min-w-0 truncate font-medium" title={o.metadata.name}>{o.metadata.name}</span>
           {paused && (
-            <span className="flex shrink-0 items-center gap-1 text-[11px] text-caution">
+            <span className="flex shrink-0 items-center gap-1 text-[11px] text-caution" title={t('res:pausedValTip')}>
               <span className="size-1.5 shrink-0 rounded-full bg-caution" />
               {t('res:pausedVal')}
             </span>
@@ -344,7 +346,7 @@ const cronJobCols: Col<CronJob>[] = [
   { key: 'name', label: 'res:colName', value: o => o.metadata.name, filter: 'text', render: o => <span className="min-w-0 truncate font-medium" title={o.metadata.name}>{o.metadata.name}</span> },
   { key: 'ns', label: 'res:colNs', width: '100px', value: o => o.metadata.namespace, filter: 'select', render: o => cell(o.metadata.namespace, 'text-muted-foreground') },
   { key: 'schedule', label: 'res:colSchedule', width: '110px', value: o => o.spec?.schedule, filter: 'text', render: o => cell(o.spec?.schedule, 'font-mono text-xs') },
-  { key: 'suspend', label: 'res:colStatus', width: '56px', value: o => (o.spec?.suspend ? 'suspended' : 'active'), filter: 'select', render: o => (o.spec?.suspend ? cell(t('res:valSuspended'), 'text-caution') : cell(t('res:valActive'), 'text-positive')) },
+  { key: 'suspend', label: 'res:colStatus', width: '56px', value: o => (o.spec?.suspend ? 'suspended' : 'active'), filter: 'select', render: o => (o.spec?.suspend ? cell(t('res:valSuspended'), 'text-caution', t('res:valSuspendedTip')) : cell(t('res:valActive'), 'text-positive')) },
   { key: 'last', label: 'res:colLastSchedule', width: '110px', value: o => o.status?.lastScheduleTime, render: o => cell(shortTime(o.status?.lastScheduleTime)) },
   {
     // 「active 但从未跑成功」此前显示绿色「启用」——列只看 spec.suspend，结果面全无

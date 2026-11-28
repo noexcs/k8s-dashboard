@@ -68,15 +68,18 @@ export function ExportButton({
   def: AnyResourceDef
   cluster: string
   ns?: string
-  /** 勾选行：非空时只导选中（未选中 = 导全量，与批量删除按钮的选中语义互不冲突） */
-  selected: K8sObject[]
+  /** 勾选行：非空时只导选中（未选中 = 导全量，与批量删除按钮的选中语义互不冲突）。
+   *  传函数 = 点击时刻现取（高#1：与表格 filteredSelected 快照同源，被列筛选隐藏的
+   *  勾选行不混入导出集） */
+  selected: K8sObject[] | (() => K8sObject[])
 }) {
   const t = useT()
   // 点击时刻重新取快照：列筛选是表格内部 state、不触发页面重渲染，渲染期闭包会拿过期数据；
   // 局部绑定同时让 length>0 把 ref 的 `T[] | null` 收窄成数组
   const snap = (): K8sObject[] => {
     const all = typeof items === 'function' ? items() : items
-    return selected.length > 0 ? selected : all
+    const sel = typeof selected === 'function' ? selected() : selected
+    return sel.length > 0 ? sel : all
   }
   // 渲染快照：仅用于禁用态与 title 计数
   const rows = snap()
