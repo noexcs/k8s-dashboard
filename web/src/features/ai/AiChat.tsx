@@ -117,6 +117,64 @@ export interface AiChatProps {
 /** 权限选择持久化 key（跨刷新记忆；默认 confirm） */
 const PERMISSION_STORAGE_KEY = 'k8s-ai-permission'
 
+/** 简单模式持久化 key（M6 人话层；默认开：第 1 轮新手 persona 被术语墙挡住是主要缺陷，
+ *  关掉后行为与旧版完全一致） */
+const SIMPLE_STORAGE_KEY = 'k8s-ai-simple'
+
+/** 本地时区 ISO 8601 日期+时刻（带 ±HH:mm 偏移）。M7 时间锚：模型只认这行知道「现在」，
+ *  缺失时会把几分钟前的操作说成「昨天」。toISOString() 是 UTC，跨时区会差一天——不用它。 */
+function localIso(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, '0')
+  const off = -d.getTimezoneOffset()
+  const sign = off >= 0 ? '+' : '-'
+  const abs = Math.abs(off)
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}${sign}${p(Math.floor(abs / 60))}:${p(abs % 60)}`
+}
+
+/** 把发送时拼入的注入行（[当前时间]/资源上下文行/[回答要求] 尾行）与用户正文分离：
+ *  气泡只显示正文，注入行进折叠附注（诚实可见性不变，只是从刷屏改为按需展开）。
+ *  纯前缀识别，认不出的行一律留在正文（宁可多显示，不可藏内容）。 */
+function splitInjected(text: string, tFn: (key: string) => string) {
+  const lines = text.split('\n')
+  // 资源上下文行取当前语言模板的前缀（{kind} 之前部分）；日期/回答要求为固定标记前缀
+  const prefixes = [tFn('aictx:injectLine').split('{')[0], '[当前时间]', '[回答要求]', '[Answer style]']
+  let i = 0
+  while (i < lines.length && prefixes.some(p => lines[i].startsWith(p))) i++
+  let j = lines.length
+  while (j > i && /^\[(?:回答要求|Answer style)\]/.test(lines[j - 1])) j--
+  return { header: lines.slice(0, i), body: lines.slice(i, j).join('\n'), tail: lines.slice(j) }
+}
+
+/** 用户消息气泡：正文 + 注入行折叠附注（时间锚/资源上下文/简单模式后缀，默认收起）。 */
+function UserBubbleText({ text, dimmed = false }: { text: string; dimmed?: boolean }) {
+  const t = useT()
+  const [open, setOpen] = useState(false)
+  const { header, body, tail } = splitInjected(text, t)
+  const injected = [...header, ...tail]
+  return (
+    <BubbleContent className="whitespace-pre-wrap text-sm leading-6">
+      {body}
+      {injected.length > 0 && (
+        <div className={cn('mt-1 w-full border-t border-border/40 pt-1 text-left', dimmed && 'opacity-70')}>
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen(o => !o)}
+            className="text-[11px] text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-foreground"
+          >
+            {tf('ai:injectedLines', { n: injected.length })}
+          </button>
+          {open && (
+            <div className="mt-1 rounded-sm bg-muted/60 px-2 py-1.5 font-mono text-[11px] leading-5 text-muted-foreground">
+              {injected.join('\n')}
+            </div>
+          )}
+        </div>
+      )}
+    </BubbleContent>
+  )
+}
+
 export function AiChat({ cluster, showHeader = false, compact = false, className, onClose, onBusyChange, headerProps, headerExtra }: AiChatProps) {
   const t = useT()
   // 裁决即时生效：批准/拒绝后 FAB 角标立刻归零/递减（30s 轮询只兜「人在面板外」）
@@ -147,6 +205,13 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
   useEffect(() => {
     localStorage.setItem(PERMISSION_STORAGE_KEY, permission)
   }, [permission])
+
+  // M6 简单模式：开启时发送前给用户消息追加「回答要求」指令后缀（人话层），
+  // 后缀随消息上行、在气泡折叠附注里可见；关闭 = 与旧版行为完全一致
+  const [simple, setSimple] = useState(() => localStorage.getItem(SIMPLE_STORAGE_KEY) !== '0')
+  useEffect(() => {
+    localStorage.setItem(SIMPLE_STORAGE_KEY, simple ? '1' : '0')
+  }, [simple])
 
   // 会话：state + URL query ?session= 双向同步（跨设备续聊链接）
   // URL → state：挂载时读一次并恢复会话（见下方 restore effect）；state → URL：replaceState（不动路由栈）
@@ -215,8 +280,15 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
     setMessages,
     clearError,
     addToolApprovalResponse,
+    // M4：批准卡挂起（run parked）期间输入不被阻塞——新消息进 SDK 本地队列，
+    // 渲染在卡片下方（可见、可撤回），当前审批裁决且 run 收尾后自动逐条发送。
+    // 不用「直接 POST 新 prompt」老路：那会在服务端 parked 门上叠第二条并发流，
+    // 两条流同时改写消息 parts，状态错乱。
+    experimental_queuedMessages,
+    experimental_removeQueuedMessage,
   } = useChat<AiChatMessage>({
     transport,
+    experimental_queue: true,
     // 原生审批：存在已裁决未续流的审批 part → 自动重发 /chat（approvals 续流请求）
     sendAutomaticallyWhen: ({ messages }) => hasUnsentApprovalResponse(messages as UIMessage[]),
   })
@@ -305,21 +377,26 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
   }, [cluster, aiReady])
 
   // 发送：附件拼进消息（文本内容进代码块；二进制/超限只提文件名）
-  // 上下文注入：激活时把「参考上下文」行拼进消息正文首行——诚实可见（用户气泡里能看到、
-  // 发送前可编辑），非隐藏 system 注入；上下文条 ✕ 忽略后不再拼接。
+  // 上下文注入（诚实可见，非隐藏 system 注入；气泡折叠附注回显，上下文条 ✕ 忽略后不再拼接）：
+  // - 自动上下文头 = [当前时间] 行（M7：每次发送现取 new Date()，修时间锚缺失的「昨天」幻觉）
+  //   + 资源引用行（详情路由激活时）
+  // - 简单模式开启时尾行追加「回答要求」指令后缀（M6，气泡正文不显示、折叠附注可见）
   const send = (raw: string, files: PromptInputFile[]) => {
     const text = raw.trim()
     if (!text || busy || restoring || !aiReady) return
     setInput('')
-    let full = activeCtx
-      ? tf('aictx:injectLine', { kind: activeCtx.kind, ref: formatContextRef(activeCtx) }) + '\n' + text
-      : text
+    const header = [`[当前时间] ${localIso(new Date())}`]
+    if (activeCtx) {
+      header.push(tf('aictx:injectLine', { kind: activeCtx.kind, ref: formatContextRef(activeCtx) }))
+    }
+    let full = header.join('\n') + '\n' + text
     for (const f of files) {
       full +=
         f.content != null
           ? tf('ai:attachmentContent', { name: f.name, content: f.content })
           : tf('ai:attachmentBinary', { name: f.name })
     }
+    if (simple) full += '\n' + tf('ai:simpleSuffix')
     void sendMessage({ text: full })
   }
 
@@ -389,6 +466,21 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
               {/* 本地 Provider：应用无全局 TooltipProvider（同 GatedButton 约定），缺失即崩 */}
               <TooltipProvider delayDuration={300}>
               {headerExtra}
+              {/* M6 简单模式开关：按下态=开启（影响之后发送的消息），tooltip 说明它到底改什么 */}
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant={simple ? 'secondary' : 'ghost'}
+                    size="xs"
+                    className="h-8 px-2 text-xs"
+                    aria-pressed={simple}
+                    onClick={() => setSimple(v => !v)}
+                  >
+                    {t('ai:simpleMode')}
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent className="max-w-64">{t('ai:simpleModeHint')}</TooltipContent>
+              </Tooltip>
               {/* 历史会话：打开即查列表，点选恢复；Tooltip 补齐裸图标发现性 */}
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -523,11 +615,11 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
                         <MessageScrollerItem key={m.id} messageId={m.id} scrollAnchor>
                           <Message align="end">
                             <MessageContent>
+                              {/* 正文进气泡；注入行（时间锚/资源上下文/回答要求）折叠在气泡内附注 */}
                               <Bubble align="end" variant="tinted">
-                                {/* 注入的上下文行与正文以 \n 分隔：pre-wrap 保证按行显示（用户气泡原文完整可见） */}
-                                <BubbleContent className="whitespace-pre-wrap text-sm leading-6">
-                                  {m.parts.filter((p): p is TextPart => p.type === 'text').map(p => p.text).join('')}
-                                </BubbleContent>
+                                <UserBubbleText
+                                  text={m.parts.filter((p): p is TextPart => p.type === 'text').map(p => p.text).join('')}
+                                />
                               </Bubble>
                             </MessageContent>
                           </Message>
@@ -669,6 +761,38 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
                     )
                   })}
 
+                  {/* M4：批准卡不阻塞提问——批准挂起期间发出的新消息在此排队可见（卡片留在原位），
+                      裁决且当前 run 收尾后自动逐条发送；未发出前可撤回 */}
+                  {(experimental_queuedMessages ?? []).map(q => (
+                    <MessageScrollerItem key={q.id}>
+                      <Message align="end">
+                        <MessageContent>
+                          <Bubble align="end" variant="tinted" className="opacity-60">
+                            <UserBubbleText
+                              dimmed
+                              text={q.parts
+                                .filter((p): p is { type: 'text'; text: string } => p.type === 'text')
+                                .map(p => p.text)
+                                .join('')}
+                            />
+                          </Bubble>
+                          <div className="flex items-center justify-end gap-2 px-1 text-[11px] text-muted-foreground">
+                            <span>{t('ai:queuedHint')}</span>
+                            <button
+                              type="button"
+                              aria-label={t('ai:removeQueued')}
+                              title={t('ai:removeQueued')}
+                              className="grid size-4 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+                              onClick={() => experimental_removeQueuedMessage(q.id)}
+                            >
+                              <X className="size-3" />
+                            </button>
+                          </div>
+                        </MessageContent>
+                      </Message>
+                    </MessageScrollerItem>
+                  ))}
+
                   {thinking && (
                     <MessageScrollerItem>
                       <Message>
@@ -693,7 +817,17 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
                           className="text-[13px]"
                           onClick={() => {
                             const u = [...messages].reverse().find(m => m.role === 'user')
-                            if (u) setInput(u.parts.filter(p => p.type === 'text').map(p => (p as { text: string }).text).join('\n'))
+                            // 只取回正文：注入行由 send() 在重发时重新拼装（时间锚要现取）
+                            if (u)
+                              setInput(
+                                splitInjected(
+                                  u.parts
+                                    .filter((p): p is TextPart => p.type === 'text')
+                                    .map(p => p.text)
+                                    .join('\n'),
+                                  t,
+                                ).body,
+                              )
                             clearError()
                           }}
                         >

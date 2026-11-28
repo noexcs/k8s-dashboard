@@ -38,6 +38,12 @@ import {
   TraceLine,
   TraceTitle,
 } from '@/components/ui/trace'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
 
 export type ChatPart = AiChatMessage['parts'][number]
 export type TextPart = Extract<ChatPart, { type: 'text' }>
@@ -210,14 +216,15 @@ function ToolRow({ part, streaming }: { part: ToolPart; streaming: boolean }) {
       ? part.input
       : JSON.stringify(part.input, null, 2)
     : ''
-  // 同类调用连排(list_pods×2/get_pod×3)不展开无法区分查了谁：行内追加首个关键参数
-  const argHint = (() => {
+  // 同类调用连排(list_pods×2/get_pod×3)不展开无法区分查了谁：行内追加首个关键参数。
+  // API 路径类参数只进副行（M6：主标题永远是中文友好名），截断值的完整内容收进 tooltip。
+  const arg = (() => {
     if (!hasInput || typeof part.input !== 'object' || part.input === null) return ''
     const o = part.input as Record<string, unknown>
     const v = o.name ?? o.namespace ?? o.label_selector ?? o.container ?? Object.values(o).find(x => typeof x === 'string')
-    if (typeof v !== 'string' || !v) return ''
-    return ` · ${v.length > 24 ? `${v.slice(0, 24)}…` : v}`
+    return typeof v === 'string' ? v : ''
   })()
+  const argHint = arg ? ` · ${arg.length > 24 ? `${arg.slice(0, 24)}…` : arg}` : ''
 
   if (approved) {
     // 已批准、等结果：审批续流（下一个 /chat 请求）会把 tool-output 流回本消息。
@@ -265,7 +272,7 @@ function ToolRow({ part, streaming }: { part: ToolPart; streaming: boolean }) {
             <Icon className="size-3.5" />
           </TraceIcon>
           <TraceTitle className="text-[13px]">{isStale ? tf('ai:staleLabel', { label: t(meta.label) }) : denied ? t('ai:denied') : failed ? tf('ai:failedLabel', { label: t(meta.label) }) : t(meta.label)}</TraceTitle>
-          <TraceDescription className="min-w-0 truncate font-mono text-xs text-muted-foreground">{name}{argHint}</TraceDescription>
+          <TraceDescription className="min-w-0 truncate font-mono text-xs text-muted-foreground" title={arg || undefined}>{name}{argHint}</TraceDescription>
         </TraceLine>
       </TraceCollapsibleTrigger>
       <TraceCollapsibleContent className="space-y-2">
@@ -329,7 +336,9 @@ export function ApprovalRow({
           <ItemDescription className="text-xs">{t('ai:approvalWarning')}</ItemDescription>
         </ItemContent>
       </div>
-      <ItemActions className="flex-wrap justify-end">
+      {/* M5 收敛：主钮只留「拒绝 / 批准执行」两枚等宽钮（一屏一次点击决策）；
+          「拒绝并说明」「批准同类免问」降为文字链，语义全部收进各自 tooltip。 */}
+      <ItemActions className="w-full flex-col items-stretch gap-1.5">
         {showNote ? (
           // 拒绝理由是值班决策的一半：回灌模型（不再重提同一写）+ 进审计（交班可查「AI 提了什么、人否了什么」）
           <div className="flex w-full items-center gap-1.5">
@@ -350,48 +359,56 @@ export function ApprovalRow({
                 }
               }}
             />
-            <Button size="xs" disabled={!approvalId} onClick={() => approvalId && onRespond(approvalId, false, note.trim() || undefined)}>
+            <Button size="sm" disabled={!approvalId} onClick={() => approvalId && onRespond(approvalId, false, note.trim() || undefined)}>
               {t('ai:deny')}
+            </Button>
+            <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={() => setShowNote(false)}>
+              {t('ai:close')}
             </Button>
           </div>
         ) : (
-          <>
-        <Button
-          size="xs"
-          variant="outline"
-          disabled={!approvalId}
-          onClick={() => approvalId && onRespond(approvalId, false)}
-        >
-          {t('ai:deny')}
-        </Button>
-        <Button
-          size="xs"
-          variant="ghost"
-          className="text-muted-foreground"
-          disabled={!approvalId}
-          onClick={() => setShowNote(true)}
-        >
-          {t('ai:denyWithNote')}
-        </Button>
-        {onAllowSession && (
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={!approvalId}
-            title={t('ai:approveSessionHint')}
-            onClick={() => approvalId && onAllowSession(approvalId, name)}
-          >
-            {t('ai:approveSession')}
-          </Button>
-        )}
-        <Button
-          size="xs"
-          disabled={!approvalId}
-          onClick={() => approvalId && onRespond(approvalId, true)}
-        >
-          {t('ai:approve')}
-        </Button>
-          </>
+          <TooltipProvider delayDuration={300}>
+            <div className="grid w-full grid-cols-2 gap-2">
+              <Button size="sm" variant="outline" className="w-full" disabled={!approvalId} onClick={() => approvalId && onRespond(approvalId, false)}>
+                {t('ai:deny')}
+              </Button>
+              <Button size="sm" className="w-full" disabled={!approvalId} onClick={() => approvalId && onRespond(approvalId, true)}>
+                {t('ai:approve')}
+              </Button>
+            </div>
+            <div className="flex w-full flex-wrap items-center justify-end gap-x-4 gap-y-0.5">
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    size="xs"
+                    variant="link"
+                    className="h-auto p-0 text-xs font-normal text-muted-foreground"
+                    disabled={!approvalId}
+                    onClick={() => setShowNote(true)}
+                  >
+                    {t('ai:denyWithNote')}
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent className="max-w-60">{t('ai:denyWithNoteHint')}</TooltipContent>
+              </Tooltip>
+              {onAllowSession && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      size="xs"
+                      variant="link"
+                      className="h-auto p-0 text-xs font-normal text-muted-foreground"
+                      disabled={!approvalId}
+                      onClick={() => approvalId && onAllowSession(approvalId, name)}
+                    >
+                      {t('ai:approveSession')}
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-60">{t('ai:approveSessionHint')}</TooltipContent>
+                </Tooltip>
+              )}
+            </div>
+          </TooltipProvider>
         )}
       </ItemActions>
     </Item>

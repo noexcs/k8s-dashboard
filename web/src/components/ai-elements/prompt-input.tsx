@@ -29,6 +29,12 @@ import {
   InputGroupTextarea,
 } from '@/components/ui/input-group'
 import { Kbd } from '@/components/ui/kbd'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import { tf, useT } from '@/i18n'
 
@@ -285,21 +291,32 @@ export function PromptInput({
               <Kbd className="h-4 px-1 text-[10px]">⏎</Kbd> {t('ui:kbdNewline')}
             </span>
           )}
-          {/* 发送↔停止单按钮双图标叠放：纯 opacity crossfade（键盘触发路径,去 scale） */}
-          <InputGroupButton
-            type={busy ? 'button' : 'submit'}
-            variant={busy ? 'secondary' : 'default'}
-            size="icon-sm"
-            className="rounded-full"
-            aria-label={busy ? t('ui:stopGeneration') : t('ui:send')}
-            disabled={!busy && !canSend}
-            onClick={busy ? onStop : undefined}
-          >
-            <span aria-hidden className="relative inline-grid place-items-center">
-              <ArrowUp className={cn('col-start-1 row-start-1 transition-opacity duration-100', busy ? 'opacity-0' : 'opacity-100')} />
-              <Square className={cn('col-start-1 row-start-1 transition-opacity duration-100', busy ? 'opacity-100' : 'opacity-0')} />
-            </span>
-          </InputGroupButton>
+          {/* 发送↔停止单按钮双图标叠放：纯 opacity crossfade（键盘触发路径,去 scale）。
+              aria-label + tooltip 双标识（M3：裸 ↑ 图标此前无声无名）；span 承接 hover，
+              按钮禁用态下 tooltip 仍可触发（Radix 不给 disabled button 派发指针事件）。 */}
+          <TooltipProvider delayDuration={300}>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span className="inline-flex shrink-0">
+                  <InputGroupButton
+                    type={busy ? 'button' : 'submit'}
+                    variant={busy ? 'secondary' : 'default'}
+                    size="icon-sm"
+                    className="rounded-full"
+                    aria-label={busy ? t('ui:stopGeneration') : t('ui:send')}
+                    disabled={!busy && !canSend}
+                    onClick={busy ? onStop : undefined}
+                  >
+                    <span aria-hidden className="relative inline-grid place-items-center">
+                      <ArrowUp className={cn('col-start-1 row-start-1 transition-opacity duration-100', busy ? 'opacity-0' : 'opacity-100')} />
+                      <Square className={cn('col-start-1 row-start-1 transition-opacity duration-100', busy ? 'opacity-100' : 'opacity-0')} />
+                    </span>
+                  </InputGroupButton>
+                </span>
+              </TooltipTrigger>
+              <TooltipContent>{busy ? t('ui:stopGeneration') : t('ui:send')}</TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
         </InputGroupAddon>
       </InputGroup>
     </form>
