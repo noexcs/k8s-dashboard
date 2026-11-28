@@ -8,6 +8,14 @@ export const STRINGS_AI: Record<string, Entry> = {
   'ai:thinking': { zh: '思考中…', en: 'Thinking…' },
   'ai:traceSummary': { zh: '已完成 {n} 步', en: 'Completed {n} steps' },
   'ai:traceFails': { zh: '{n} 失败', en: '{n} failed' },
+  // r6 新手B：run 未收尾时的中性计数（红「失败」会被中途当成集群故障）；title 讲可能原因
+  'ai:traceUnfinished': { zh: '{n} 步未完成', en: '{n} steps unfinished' },
+  'ai:traceUnfinishedHint': {
+    zh: '可能原因：这些步骤被你拒绝了，或工具执行报错；等这次回答收尾才有定论',
+    en: 'Possible causes: you denied these steps, or a tool errored; the verdict comes once this answer finishes',
+  },
+  // 收尾后纯拒绝（无真错）的中性台账——拒绝不是故障
+  'ai:traceDeniedSteps': { zh: '{n} 步被你拒绝', en: '{n} steps denied by you' },
   'ai:retryRefill': { zh: '取回重发', en: 'Refill to retry' },
   'ai:scrollToEnd': { zh: '滚动到底部', en: 'Scroll to end' },
   'ai:thinkingDone': { zh: '已思考', en: 'Reasoned' },
@@ -19,6 +27,11 @@ export const STRINGS_AI: Record<string, Entry> = {
   'ai:inboxTitle': { zh: '待批准收件箱', en: 'Approval inbox' },
   'ai:inboxExpire': { zh: '{min} 分钟后自动拒绝', en: 'auto-denies in {min} min' },
   'ai:fabPendingByCluster': { zh: '等 {list} 集群的写操作待你批准（10 分钟未裁决自动拒绝）', en: 'Writes awaiting your approval on {list} (auto-denied after 10 minutes)' },
+  // r6 新手C：角标裸数字「9」没人看得懂——短单位入角标、完整口径入 title
+  'ai:fabBadgeUnit': { zh: '待批', en: 'pending' },
+  'ai:fabBadgeTitle': { zh: '{n} 项待批准', en: '{n} awaiting approval' },
+  // r6 L6：pendingQ 错态统一口径（角标 title + 收件箱弹层内错态行共用）
+  'ai:fabCountUnavailable': { zh: '待批准计数暂不可用（AI 服务暂不可达），数字可能过时', en: 'Pending-approval count is unavailable (AI service unreachable); the number may be stale' },
   'ai:running': { zh: 'AI 正在工作', en: 'AI is working' },
   // ---- 工具标签（TOOL_META 的 label 存 i18n key，渲染处经 t() 取值） ----
   // M6 人话层：动词开头的外行友好名（体检/看节点/查资源/数 Pod…）；API 路径/原始工具名
@@ -95,11 +108,18 @@ export const STRINGS_AI: Record<string, Entry> = {
   },
   // ---- 工具执行状态 ----
   'ai:approvedRunning': { zh: '已批准，执行中…', en: 'approved, running…' },
-  'ai:approveSession': { zh: '批准，同类操作本会话不再问', en: 'Approve; stop asking for this kind this session' },
+  // r6 新手A：长标签「同类操作本会话不再问」被读成交闸吓退外行——钮缩为短词，
+  // 作用域约束移到卡内可见处（approveSessionNote）
+  'ai:approveSession': { zh: '批准并记住', en: 'Approve & remember' },
   // M5：降为文字链后，tooltip 承担「这键到底干了什么」的人话解释
   'ai:approveSessionHint': {
     zh: '以后同类操作不再逐个问（仅本会话；新会话或换权限档后恢复逐个问）',
     en: 'Same-kind operations will run without asking for the rest of this session (new session or permission change resets it)',
+  },
+  // r6 新手A：卡内限定句——tooltip 外行不悬停，「记住」的有效范围与失效条件写进看得见处
+  'ai:approveSessionNote': {
+    zh: '「记住」只在这段对话里有效：期间同类操作直接执行；开新对话自动失效，恢复逐个确认。',
+    en: '"Remember" is valid in this conversation only: same-kind steps then run without asking; starting a new conversation clears it and asks again.',
   },
   'ai:denyWithNoteHint': {
     zh: '拒绝时附一句理由：AI 知道原因后不会反复建议同一操作，理由会连同操作一起记入历史，给以后回看的人看',

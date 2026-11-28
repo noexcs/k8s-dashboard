@@ -133,8 +133,9 @@ function activeSessionKey(cluster: string) {
 
 /** localStorage 初始化读统一守卫（低#5，照 useNavPrefs/useFavorites 全仓惯例）：
  *  Safari 隐私模式/组件禁用环境下 getItem 直接 throw，进 useState 初始化器等于
- *  面板挂载即崩；读不到按默认值走。 */
-function readLs(key: string): string | null {
+ *  面板挂载即崩；读不到按默认值走。AiChatFab 共用同一守卫（r6 M3：dock 开态/形态
+ *  两个初始化器曾裸读 localStorage，存储禁用环境整条路由白屏）。 */
+export function readLs(key: string): string | null {
   try {
     return localStorage.getItem(key)
   } catch {
@@ -253,6 +254,11 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
   )
   /** 挂载恢复闸门（低#3，restore effect 见下）：带会话 id 挂载即进恢复态 */
   const [restoring, setRestoring] = useState(() => sessionId != null)
+  /** r6 M2 世代闸：reset/切会话每次 ++，作废在途的挂载恢复/切换异步。两处异步的
+   *  落地步（setMessages/setAutoAllowed/setSessionId）前必须比对捕获世代，晚到的旧
+   *  结果就地丢弃——否则深链恢复期间点新建/切历史，晚到的 setMessages 覆写新会话，
+   *  消息流与 sessionId 分岔。钮的 disabled 只挡恢复态，挡不住切换互踩，世代是第二道闸 */
+  const restoreGen = useRef(0)
   const sessionIdRef = useRef(sessionId)
   /** 低#3：?session= 是链接携带的未验证值。restoring 期间存储同步冻结（既不 set 也不
    *  remove）——旧链「先覆写后校验」会让坏 ?session= 挂载瞬间顶掉、再在校验失败时清空
@@ -383,10 +389,12 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
     const urlSession = sessionIdRef.current
     if (!urlSession) return
     let cancelled = false
+    // r6 M2：捕获启动世代——期间任何 reset/切会话都会 bump 它，本恢复的落地步整体作废
+    const gen = restoreGen.current
     void (async () => {
       try {
         const list = await listAiSessions(cluster)
-        if (cancelled) return
+        if (cancelled || gen !== restoreGen.current) return
         if (!list.some(s => s.id === urlSession)) {
           // 会话不属于当前集群（或已失效）→ 清 URL 参数，从新会话开始。
           // 低#3：校验对象来自 ?session= 时它压根没进过存储（restoring 期间同步冻结），
@@ -397,13 +405,14 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
           return
         }
         const sess = await getAiSessionMessages(urlSession)
-        if (cancelled) return
+        if (cancelled || gen !== restoreGen.current) return
         if (sess.messages.length > 0) setMessages(sess.messages)
         if (sess.autoAllowed.length > 0) setAutoAllowed(sess.autoAllowed)
       } catch {
         // 服务暂不可达 / 网络抖动：保留 sessionId（下次发送在服务端续上），历史留空
       } finally {
-        if (!cancelled) setRestoring(false)
+        // 世代已换 = 现任切换/reset 持有 restoring 闸门，本异步无权落闸
+        if (!cancelled && gen === restoreGen.current) setRestoring(false)
       }
     })()
     return () => {
@@ -456,6 +465,7 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
   }
 
   const reset = () => {
+    restoreGen.current++ // r6 M2：作废在途恢复/切换，防其晚到覆写新开的空白会话
     setMessages([])
     clearError()
     setInput('')
@@ -475,10 +485,13 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
     setHistoryOpen(false)
     if (id === sessionIdRef.current) return
     if (busy) stop() // 先中止当前 run 再切换
+    // r6 M2：捕获本次切换世代；期间被 reset/再次切换取代则本异步只查不落
+    const gen = ++restoreGen.current
     setRestoring(true)
     void (async () => {
       try {
         const sess = await getAiSessionMessages(id)
+        if (gen !== restoreGen.current) return
         setMessages(sess.messages)
         autoAllowSeed.current = sess.autoAllowed
         clearError()
@@ -488,7 +501,7 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
       } catch {
         // 服务暂不可达：保留当前会话
       } finally {
-        setRestoring(false)
+        if (gen === restoreGen.current) setRestoring(false)
       }
     })()
   }
@@ -541,7 +554,9 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
                 <TooltipTrigger asChild>
               <Popover open={historyOpen} onOpenChange={setHistoryOpen}>
                 <PopoverTrigger asChild>
-                  <Button variant="ghost" size="icon" className="size-8" aria-label={t('ai:history')}>
+                  {/* r6 M2：恢复期禁止再开历史/新建——晚到的恢复结果会覆写切换后的会话，
+                      disabled 是第一道闸（世代守卫兜第二道） */}
+                  <Button variant="ghost" size="icon" className="size-8" aria-label={t('ai:history')} disabled={busy || restoring}>
                     <History className="size-3.5" />
                   </Button>
                 </PopoverTrigger>
@@ -551,6 +566,20 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
                     <div className="flex items-center gap-2 px-2 py-3 text-[13px] text-muted-foreground">
                       <Spinner className="size-3.5" />
                       {t('ai:loading')}
+                    </div>
+                  ) : sessionsQuery.isError ? (
+                    // r6 M1：查询失败不得塌成「暂无历史会话」——「查不到」和「没有」
+                    // 是两回事（同下方流式错误条的 role=alert + 重试纪律）
+                    <div role="alert" className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-2 py-2 text-[13px] text-destructive">
+                      <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                      <span className="min-w-0 flex-1 break-words">
+                        {tf('res:loadFailed', {
+                          msg: sessionsQuery.error instanceof Error ? sessionsQuery.error.message : String(sessionsQuery.error),
+                        })}
+                      </span>
+                      <Button variant="ghost" size="xs" className="shrink-0 text-[13px]" onClick={() => void sessionsQuery.refetch()}>
+                        {t('sys:retry')}
+                      </Button>
                     </div>
                   ) : (sessionsQuery.data ?? []).length === 0 ? (
                     <div className="px-2 py-3 text-[13px] text-muted-foreground">{t('ai:noSessions')}</div>
@@ -590,7 +619,7 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
                       className="size-8"
                       aria-label={t('ai:newSession')}
                       onClick={reset}
-                      disabled={busy}
+                      disabled={busy || restoring}
                     >
                       {/* ↻ 运维语境读作「刷新」；新建会话用笔形 */}
                       <SquarePen className="size-3.5" />
@@ -731,10 +760,18 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
                                   />
                                 ))
                                 // 完成态台账收成一行「已完成 N 步」（平铺 7+ 行占屏 1/4）；
-                                // 失败计数常驻收起行保持 negative，不让失败被折叠藏掉
-                                const fails = seg.items.filter(
-                                  p => 'state' in p && (p.state === 'output-error' || p.state === 'output-denied') && (p as { stale?: boolean }).stale !== true,
+                                // 失败计数常驻收起行保持 negative，不让失败被折叠藏掉。
+                                // r6 新手B：拒绝与真错分开数；run 未收尾（流式中/卡在批准卡）时
+                                // 一律中性「N 步未完成」+title 说可能原因——中途红「失败」会被
+                                // 当成集群故障。收尾后真错才红标，纯拒绝转中性（拒绝不是故障）
+                                const errFails = seg.items.filter(
+                                  p => 'state' in p && p.state === 'output-error' && !('stale' in p && p.stale === true),
                                 ).length
+                                const deniedFails = seg.items.filter(
+                                  p => 'state' in p && p.state === 'output-denied' && !('stale' in p && p.stale === true),
+                                ).length
+                                const fails = errFails + deniedFails
+                                const runOpen = busy || m.parts.some(p => isPendingApproval(p))
                                 if (streaming) {
                                   return (
                                     <div key={seg.key} className="animate-in fade-in-0 duration-150">
@@ -748,12 +785,23 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
                                   <div key={`${seg.key}-d`} className="animate-in fade-in-0 duration-150">
                                     <TraceCollapsible>
                                     <TraceCollapsibleTrigger className="w-full">
-                                      <TraceLine status={fails > 0 ? 'error' : undefined} className="text-[13px]">
+                                      <TraceLine status={errFails > 0 && !runOpen ? 'error' : undefined} className="text-[13px]">
                                         <TraceIcon>
-                                          {fails > 0 ? <AlertTriangle className="size-3.5" /> : <CircleCheck className="size-3.5" />}
+                                          {errFails > 0 && !runOpen ? <AlertTriangle className="size-3.5" /> : <CircleCheck className="size-3.5" />}
                                         </TraceIcon>
                                         <TraceTitle className="text-[13px]">{tf('ai:traceSummary', { n: seg.items.length })}</TraceTitle>
-                                        {fails > 0 && <TraceDescription className="text-negative text-xs">{tf('ai:traceFails', { n: fails })}</TraceDescription>}
+                                        {runOpen ? (
+                                          fails > 0 && (
+                                            <TraceDescription className="text-xs text-muted-foreground" title={t('ai:traceUnfinishedHint')}>
+                                              {tf('ai:traceUnfinished', { n: fails })}
+                                            </TraceDescription>
+                                          )
+                                        ) : (
+                                          <>
+                                            {errFails > 0 && <TraceDescription className="text-negative text-xs">{tf('ai:traceFails', { n: errFails })}</TraceDescription>}
+                                            {deniedFails > 0 && <TraceDescription className="text-xs text-muted-foreground">{tf('ai:traceDeniedSteps', { n: deniedFails })}</TraceDescription>}
+                                          </>
+                                        )}
                                       </TraceLine>
                                     </TraceCollapsibleTrigger>
                                     <TraceCollapsibleContent>
@@ -927,7 +975,21 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
           {/* 会话免询白名单可见化 + 授权失败可见 */}
           {(autoAllowed.length > 0 || allowErr) && (
             <div className="mb-2 flex min-h-7 flex-wrap items-center gap-1.5 text-xs" title={t('ai:autoAllowedHint')}>
-              {allowErr && <span className="text-caution">{t('ai:autoAllowFail')}</span>}
+              {/* r6 L4：失败行必须可关——此前挂着直到切会话才清（无定时器纪律：清除=显式动作） */}
+              {allowErr && (
+                <span className="flex items-center gap-1 text-caution">
+                  {t('ai:autoAllowFail')}
+                  <button
+                    type="button"
+                    aria-label={t('core:close')}
+                    title={t('core:close')}
+                    className="grid size-4 shrink-0 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+                    onClick={() => setAllowErr(false)}
+                  >
+                    <X className="size-3" />
+                  </button>
+                </span>
+              )}
               {autoAllowed.map(name => (
                 <span key={name} className="inline-flex items-center gap-1.5 rounded-sm border border-border px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
                   <span aria-hidden className="size-1.5 rounded-full bg-caution" />

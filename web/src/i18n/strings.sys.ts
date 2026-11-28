@@ -69,6 +69,8 @@ export const STRINGS_SYS: Record<string, Entry> = {
   'sys:promNet': { zh: '网络吞吐', en: 'Network throughput' },
   'sys:promRx': { zh: '接收', en: 'RX' },
   'sys:promTx': { zh: '发送', en: 'TX' },
+  // r6 L3：网络图单侧查询失败点名哪侧（坏一侧不进图例，好侧照常画）
+  'sys:promSideFailed': { zh: '{side}侧数据查询失败，本图暂缺该侧', en: 'the {side} series query failed; this chart omits it' },
   'sys:promCpuPer': { zh: 'CPU（按容器，核）', en: 'CPU (per container, cores)' },
   'sys:promMemPer': { zh: '内存（按容器）', en: 'Memory (per container)' },
   'sys:promClusterCpu': { zh: '集群 CPU 总量（Prometheus）', en: 'Cluster CPU total (Prometheus)' },
@@ -227,6 +229,11 @@ export const STRINGS_SYS: Record<string, Entry> = {
   'sys:drainListing': { zh: '列举节点上的 Pod…', en: 'Listing pods on the node…' },
   'sys:drainPreviewFailed': { zh: '无法列出节点上的 Pod——看不到驱逐目标时不允许执行排水', en: 'Could not list pods on this node — drain is blocked until the target list is visible' },
   'sys:drainPreviewRetry': { zh: '重试', en: 'Retry' },
+  // r6 L1：cordon 已生效后的排水失败——既成事实（节点停调）+解除路径必须说明白
+  'sys:drainCordonedFail': {
+    zh: '排水中断：{msg}。节点已被停止调度且不会自行恢复；需要放行新任务时，在本页点「解除封锁」即可',
+    en: 'Drain interrupted: {msg}. The node is cordoned (stopped accepting new pods) and will not recover on its own; click "Uncordon" on this page to resume scheduling.',
+  },
   'sys:drainProgress': { zh: '已驱逐 {done} / {total}', en: 'Evicted {done} / {total}' },
   'sys:drainPreviewCount': { zh: '将驱逐 {n} 个 Pod：', en: 'Will evict {n} pods:' },
   'sys:drainMore': { zh: '…另有 {n} 个', en: '…and {n} more' },

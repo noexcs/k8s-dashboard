@@ -13,7 +13,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import { tf, useT } from '@/i18n'
-import { AiChat } from '@/features/ai/AiChat'
+import { AiChat, readLs } from '@/features/ai/AiChat'
 import { useResourceContext } from './context'
 import { onAskOpen } from './askBus'
 import { useQuery } from '@tanstack/react-query'
@@ -75,13 +75,23 @@ function clampGeometry(g: Geometry): Geometry {
 
 export function AiChatFab({ cluster }: { cluster: string }) {
   const t = useT()
-  const [open, setOpen] = useState(() => localStorage.getItem(DOCK_OPEN_KEY) === '1')
+  // r6 M3：开态/形态初始化器走 readLs 同款守卫、写回包 try/catch——此前四处裸读写，
+  // 存储禁用环境（Safari 隐私模式等）里 getItem 在初始化器里抛 = 全路由白屏
+  const [open, setOpen] = useState(() => readLs(DOCK_OPEN_KEY) === '1')
   useEffect(() => {
-    localStorage.setItem(DOCK_OPEN_KEY, open ? '1' : '0')
+    try {
+      localStorage.setItem(DOCK_OPEN_KEY, open ? '1' : '0')
+    } catch {
+      /* 写失败丢跨刷新记忆，不影响使用 */
+    }
   }, [open])
-  const [mode, setMode] = useState<DockMode>(() => (localStorage.getItem(DOCK_MODE_KEY) === 'float' ? 'float' : 'dock'))
+  const [mode, setMode] = useState<DockMode>(() => (readLs(DOCK_MODE_KEY) === 'float' ? 'float' : 'dock'))
   useEffect(() => {
-    localStorage.setItem(DOCK_MODE_KEY, mode)
+    try {
+      localStorage.setItem(DOCK_MODE_KEY, mode)
+    } catch {
+      /* 同上 */
+    }
   }, [mode])
   const isFloat = mode === 'float'
   const [geo, setGeo] = useState<Geometry>(() => (typeof window === 'undefined' ? { x: 16, y: 16, w: 420, h: 640 } : loadGeometry()))
@@ -117,6 +127,10 @@ export function AiChatFab({ cluster }: { cluster: string }) {
   const pendingTitle = tf('ai:fabPendingByCluster', {
     list: [...new Set(pendingItems.map(i => i.cluster || '?'))].join(', '),
   })
+  // r6 L6：pendingQ 错态三分（retry:0 下 isError=服务不可达）——谎报 0 / 冻旧值都不行：
+  // 曾有成功帧→角标灰显旧数（数字仅供参考，title 说明不可信）；从未成功→中性占位「—」
+  const pendingError = pendingQ.isError
+  const hadPendingData = pendingQ.data !== undefined
   const dockRef = useRef<HTMLDivElement>(null)
   const fabRef = useRef<HTMLButtonElement>(null)
   // 开合移焦（仅真实开合时；首挂载不动焦点）：FAB 可能埋在长列表里，
@@ -258,7 +272,7 @@ export function AiChatFab({ cluster }: { cluster: string }) {
         {aiBusy && (
           <span title={t('ai:running')} className="absolute -left-0.5 top-1 size-2 rounded-full bg-positive ring-2 ring-background" />
         )}
-        {!open && pendingCount > 0 && (
+        {!open && (pendingCount > 0 || pendingError) && (
           <Popover
             open={inbox}
             onOpenChange={(v) => {
@@ -267,17 +281,43 @@ export function AiChatFab({ cluster }: { cluster: string }) {
               if (v) void pendingQ.refetch()
             }}
           >
-            {/* 真 button 作 trigger：可聚焦、原生 Enter/Space、focus 环走全站惯例 */}
+            {/* 真 button 作 trigger：可聚焦、原生 Enter/Space、focus 环走全站惯例。
+                r6 新手C：裸数字「9」没人看得懂（新手以为和旁边权限档有关）——加短单位，
+                title 给完整口径「{n} 项待批准」；r6 L6：错态角标置灰不再谎报/caution 色 */}
             <PopoverTrigger
               asChild
-              aria-label={pendingTitle}
-              className="absolute -right-1 -top-1 flex min-w-4.5 cursor-pointer items-center justify-center rounded-full bg-caution px-1 text-[11px] font-medium tabular-nums text-primary-foreground ring-2 ring-background focus-visible:ring-2 focus-visible:ring-ring/50"
+              aria-label={pendingError ? t('ai:fabCountUnavailable') : pendingTitle}
+              className={cn(
+                'absolute -right-1 -top-1 flex min-w-4.5 cursor-pointer items-center justify-center rounded-full px-1 text-[11px] font-medium tabular-nums ring-2 ring-background focus-visible:ring-2 focus-visible:ring-ring/50',
+                pendingError ? 'bg-muted text-muted-foreground' : 'bg-caution text-primary-foreground',
+              )}
             >
-              <button type="button">{pendingCount}</button>
+              <button
+                type="button"
+                title={pendingError ? t('ai:fabCountUnavailable') : tf('ai:fabBadgeTitle', { n: pendingCount })}
+              >
+                {pendingError && !hadPendingData ? (
+                  <span aria-hidden className="px-0.5">—</span>
+                ) : (
+                  <>
+                    {pendingCount}
+                    <span className="ml-0.5 font-normal">{t('ai:fabBadgeUnit')}</span>
+                  </>
+                )}
+              </button>
             </PopoverTrigger>
             {/* 待批准收件箱：工具名 + 归属集群 + 剩余时限 + 深链直达裁决现场（渲染/恢复链路全部现成） */}
             <PopoverContent side="top" align="end" className="w-72 p-2">
               <div className="mb-1 px-1 text-xs font-medium">{t('ai:inboxTitle')}</div>
+              {/* r6 L6：错态进弹层明告+重试；下方如有旧帧残留仅作线索，不作为现值 */}
+              {pendingError && (
+                <div role="alert" className="mb-1 flex items-center justify-between gap-2 rounded border border-destructive/30 bg-destructive/10 px-2 py-1.5 text-xs text-destructive">
+                  <span>{t('ai:fabCountUnavailable')}</span>
+                  <Button variant="outline" size="xs" className="shrink-0" onClick={() => void pendingQ.refetch()}>
+                    {t('sys:retry')}
+                  </Button>
+                </div>
+              )}
               {pendingItems.map((it, i) => (
                 <NavLink
                   key={`${it.sessionId}-${i}`}

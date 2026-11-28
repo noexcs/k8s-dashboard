@@ -217,9 +217,12 @@ export function NodeDetailPage() {
     setDrainBusy(true)
     setDrainDone(0)
     let failed = 0
+    // r6 L1：失败口径按 cordon 是否已生效分岔——「节点被停调」是既成事实，瞒不得
+    let cordoned = false
     try {
       // 1. cordon（drain 前置：先阻止新调度，失败即中止）
       await patchObject(clusterName, `${NODES_PATH}/${nodeName}`, { spec: { unschedulable: true } })
+      cordoned = true
       // 2. 节点上的 Pod（一次性 list，不用缓存 watch 视图；无控制器裸 Pod
       // 仅在确认框显式 ack 后才执行——对齐 kubectl drain 默认拒绝语义）
       // 执行口径 = 确认时刻的勾选（预览随勾选重取过，这里再按同口径重取一次兜底）
@@ -241,7 +244,11 @@ export function NodeDetailPage() {
       else toast.success(tf('sys:drainDone', { name: nodeName, n: targets.length }))
     } catch (err) {
       setDrainOpen(false)
-      toast.error(err instanceof Error ? err.message : String(err))
+      const msg = err instanceof Error ? err.message : String(err)
+      // r6 L1：cordon 落地后中断（如驱逐前重取 targets 失败）→ 明告节点保持停调并指解除
+      // 路径；页头「解除封锁」钮随 watch 帧即刻可点（保持可操作）。cordon 本身失败则节点
+      // 未动，报原错即可，不吓唬人
+      toast.error(cordoned ? tf('sys:drainCordonedFail', { msg }) : msg)
     } finally {
       setDrainBusy(false)
     }
@@ -632,6 +639,9 @@ function NodeMonitor({ cluster, nodeName }: { cluster: string; nodeName: string 
   }
   if (!reachable) return <div className="px-2 py-6 text-center text-[13px] text-muted-foreground">{t('sys:promUnreachable')}</div>
   const netFmt = (v: number) => `${(v / 1048576).toFixed(1)} MB/s`
+  // r6 L3：单侧查询失败点名哪侧（旧判据 rx&&tx 让坏一侧静默——图上少条线没人说）；
+  // 双侧全坏交给 PromTrend 整卡错误态，此处不重复喊
+  const netSideFailed = rx.isError !== tx.isError ? (rx.isError ? t('sys:promRx') : t('sys:promTx')) : null
   return (
     <div className="space-y-3">
       <Card>
@@ -649,10 +659,15 @@ function NodeMonitor({ cluster, nodeName }: { cluster: string; nodeName: string 
       <Card>
         <CardContent className="pt-3">
           <SectionTitle>{t('sys:promNet')}</SectionTitle>
+          {/* r6 L3：坏的一侧不进图例 + 卡上点明缺哪侧；好的那一侧照常画，
+              两侧全坏才整卡错误态（error=&&），单侧失败不再静默 */}
+          {netSideFailed && (
+            <div className="mb-1 text-xs text-caution">{tf('sys:promSideFailed', { side: netSideFailed })}</div>
+          )}
           <PromTrend
             series={[
-              ...(rx.data ?? []).map(s => ({ ...s, name: `RX ${t('sys:promRx')}` })),
-              ...(tx.data ?? []).map(s => ({ ...s, name: `TX ${t('sys:promTx')}` })),
+              ...(rx.isError ? [] : (rx.data ?? []).map(s => ({ ...s, name: `RX ${t('sys:promRx')}` }))),
+              ...(tx.isError ? [] : (tx.data ?? []).map(s => ({ ...s, name: `TX ${t('sys:promTx')}` }))),
             ]}
             unit=""
             valueFmt={netFmt}
@@ -664,18 +679,44 @@ function NodeMonitor({ cluster, nodeName }: { cluster: string; nodeName: string 
   )
 }
 
-/** 节点上的 Pod：watch 全部命名空间，fieldSelector spec.nodeName */
+/** 节点上的 Pod：watch 全部命名空间，fieldSelector spec.nodeName。
+ *  useWatch 无手动重取 API（403 后彻底停止重连）→「重试」=整块重挂、从零重发 list */
 function NodePods({ cluster, nodeName }: { cluster: string; nodeName: string }) {
+  const [attempt, setAttempt] = useState(0)
+  return <NodePodsView key={attempt} cluster={cluster} nodeName={nodeName} onRetry={() => setAttempt(a => a + 1)} />
+}
+
+function NodePodsView({ cluster, nodeName, onRetry }: { cluster: string; nodeName: string; onRetry: () => void }) {
   const t = useT()
   const navigate = useNavigate()
   // 全部命名空间：/api/v1/pods + fieldSelector spec.nodeName
-  const { items, reconnecting } = useWatch<Pod>({
+  const { items, lastSync, reconnecting, error, forbidden } = useWatch<Pod>({
     cluster,
     path: '/api/v1/pods',
     params: { fieldSelector: `spec.nodeName=${nodeName}` },
   })
 
-  if (reconnecting) return <div className="p-4 text-[13px] text-muted-foreground">{t('sys:reconnecting')}</div>
+  if (reconnecting && error == null)
+    return <div className="p-4 text-[13px] text-muted-foreground">{t('sys:reconnecting')}</div>
+  // r6 M4：error/forbidden ≠「该节点上没有 Pod」。403 后 hook 停止重连（error 常驻、
+  // reconnecting 假），落到 items 空判就是演空态；退避重连中的首帧失败也在此亮出错误+
+  // 重连提示（同 ResourceListPage 判据：数据已在手的事后报错不劫持表格，空表才归错）
+  if (error != null && items.length === 0)
+    return (
+      <div role="alert" className="flex items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-[13px] text-destructive">
+        <span className="min-w-0 break-words">
+          {tf('sys:loadFailed', { msg: error })}
+          {reconnecting && <span className="ml-1.5 text-muted-foreground">{t('sys:reconnecting')}</span>}
+          {forbidden && <span className="mt-0.5 block text-xs text-muted-foreground">{t('res:noPermissionDesc')}</span>}
+        </span>
+        <Button variant="outline" size="xs" className="shrink-0" onClick={onRetry}>
+          {t('sys:retry')}
+        </Button>
+      </div>
+    )
+  // 首帧未回不演空态：数据未到 ≠「没有 Pod」（honesty 纪律，同列表页 lastSync 判据）
+  if (items.length === 0 && lastSync == null)
+    return <div className="p-4 text-[13px] text-muted-foreground">{t('sys:loading')}</div>
   if (items.length === 0)
     return (
       <div className="flex h-full min-h-32 items-center justify-center text-[13px] text-muted-foreground">

@@ -651,6 +651,11 @@ export function ApprovalRow({
                 </Tooltip>
               )}
             </div>
+            {/* r6 新手A：短词钮「批准并记住」的作用域约束必须入卡——外行不悬停 tooltip，
+                而「同类不再问」式长标签读起来像交闸；一句白话讲清有效范围与失效条件 */}
+            {onAllowSession && (
+              <p className="w-full text-[11px] leading-4 text-muted-foreground">{t('ai:approveSessionNote')}</p>
+            )}
           </TooltipProvider>
         )}
       </ItemActions>
