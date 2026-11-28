@@ -3,7 +3,7 @@
 // cordon/uncordon/drain + 删除。
 import { FileCodeIcon, Loader2, ShieldBan, ShieldCheck, Trash2, Zap } from 'lucide-react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { ApiError, deleteObject, evictPod, getAsYaml, list, patchObject, podsPath } from '@/api/client'
@@ -26,6 +26,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { DetailSkeleton } from '@/features/resources/DetailSkeleton'
 
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -108,6 +109,7 @@ export function NodeDetailPage() {
   const [drainOpen, setDrainOpen] = useState(false)
   /** 确认框打开时预列举的驱逐目标（执行前让用户看见会动哪些 Pod） */
   const [drainPreview, setDrainPreview] = useState<Pod[] | null>(null)
+  const [drainPreviewError, setDrainPreviewError] = useState(false)
   /** 裸 Pod（无控制器）驱逐显式确认——kubectl drain 该场景默认拒绝，--force 才动 */
   const [drainAckOrphan, setDrainAckOrphan] = useState(false)
 
@@ -190,7 +192,10 @@ export function NodeDetailPage() {
     setDrainOpen(true)
     setDrainAckOrphan(false)
     setDrainPreview(null)
-    void listDrainTargets().then(setDrainPreview).catch(() => setDrainPreview(null))
+    setDrainPreviewError(false)
+    void listDrainTargets()
+      .then(setDrainPreview)
+      .catch(() => setDrainPreviewError(true))
   }
   const drainOrphans = (drainPreview ?? []).filter(p => (p.metadata.ownerReferences ?? []).length === 0)
   const runDrain = async () => {
@@ -281,24 +286,32 @@ export function NodeDetailPage() {
         </span>
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {node.spec?.unschedulable ? (
-            <GatedButton allowed={canUpdate} reason={deniedReason(checks[1])} variant="outline" busy={cordonBusy} onClick={() => void setSchedulable(true)}>
-              <ShieldCheck className="size-3.5" />
-              {t('sys:uncordon')}
-            </GatedButton>
+            <ActionTip allowed={canUpdate} tip={t('sys:uncordonTip')}>
+              <GatedButton allowed={canUpdate} reason={deniedReason(checks[1])} variant="outline" busy={cordonBusy} onClick={() => void setSchedulable(true)}>
+                <ShieldCheck className="size-3.5" />
+                {t('sys:uncordon')}
+              </GatedButton>
+            </ActionTip>
           ) : (
-            <GatedButton allowed={canUpdate} reason={deniedReason(checks[1])} variant="outline" busy={cordonBusy} onClick={() => void setSchedulable(false)}>
-              <ShieldBan className="size-3.5" />
-              {t('sys:cordon')}
-            </GatedButton>
+            <ActionTip allowed={canUpdate} tip={t('sys:cordonTip')}>
+              <GatedButton allowed={canUpdate} reason={deniedReason(checks[1])} variant="outline" busy={cordonBusy} onClick={() => void setSchedulable(false)}>
+                <ShieldBan className="size-3.5" />
+                {t('sys:cordon')}
+              </GatedButton>
+            </ActionTip>
           )}
-          <GatedButton allowed={canUpdate && canDeletePods} reason={deniedReason(checks[1], checks[2])} variant="outline" onClick={openDrain}>
-            <Zap className="size-3.5" />
-            {t('sys:drain')}
-          </GatedButton>
-          <GatedButton allowed={canDelete} reason={deniedReason(checks[0])} variant="ghost" destructive onClick={() => setConfirmDelete(true)}>
-            <Trash2 className="size-3.5" />
-            {t('sys:delete')}
-          </GatedButton>
+          <ActionTip allowed={canUpdate && canDeletePods} tip={t('sys:drainTip')}>
+            <GatedButton allowed={canUpdate && canDeletePods} reason={deniedReason(checks[1], checks[2])} variant="outline" onClick={openDrain}>
+              <Zap className="size-3.5" />
+              {t('sys:drain')}
+            </GatedButton>
+          </ActionTip>
+          <ActionTip allowed={canDelete} tip={t('sys:deleteNodeTip')}>
+            <GatedButton allowed={canDelete} reason={deniedReason(checks[0])} variant="ghost" destructive onClick={() => setConfirmDelete(true)}>
+              <Trash2 className="size-3.5" />
+              {t('sys:delete')}
+            </GatedButton>
+          </ActionTip>
         </div>
       </div>
 
@@ -463,8 +476,23 @@ export function NodeDetailPage() {
             {t('sys:drainIncludeDs')}
           </label>
           {/* 执行前列出驱逐目标（RestartDialog 同口径）：看不见动哪些 Pod 的破坏性操作不应可确认 */}
-          {!drainBusy && drainPreview === null && (
+          {!drainBusy && drainPreview === null && !drainPreviewError && (
             <div className="text-xs text-muted-foreground">{t('sys:drainListing')}</div>
+          )}
+          {!drainBusy && drainPreviewError && (
+            <div className="flex items-center justify-between gap-2 rounded-md border border-caution/40 bg-caution/10 px-2 py-1.5 text-xs text-caution">
+              <span>{t('sys:drainPreviewFailed')}</span>
+              <Button
+                variant="outline"
+                size="xs"
+                onClick={() => {
+                  setDrainPreviewError(false)
+                  void listDrainTargets().then(setDrainPreview).catch(() => setDrainPreviewError(true))
+                }}
+              >
+                {t('sys:drainPreviewRetry')}
+              </Button>
+            </div>
           )}
           {!drainBusy && drainPreview !== null && (
             <div className="max-h-40 space-y-1 overflow-y-auto rounded-md border bg-muted/30 p-2 text-xs">
@@ -512,7 +540,7 @@ export function NodeDetailPage() {
             <AlertDialogCancel disabled={drainBusy}>{t('sys:cancel')}</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
-              disabled={drainBusy || (drainOrphans.length > 0 && !drainAckOrphan)}
+              disabled={drainBusy || drainPreview === null || drainPreviewError || (drainOrphans.length > 0 && !drainAckOrphan)}
               onClick={e => {
                 e.preventDefault()
                 void runDrain()
@@ -722,6 +750,26 @@ function ResourceRow({ label, cap, alloc, cpu, usage, reason }: { label: string;
         <UsageCell usage={usage} capacity={cap} cpu={cpu} reason={reason} />
       </td>
     </tr>
+  )
+}
+
+/**
+ * 头排动作钮的后果 tooltip（M3：封锁/排空/删除误触成本高，钮上零解释）：一句话人话
+ * 说清后果与场景。无权限态不包——GatedButton 自带「为何置灰」tooltip，两 tooltip 会互撞；
+ * 放行态 span 承接 hover（GatedButton 同法，Radix Trigger 需要可挂 ref 的 DOM 节点，
+ * GatedButton 不透传 ref）。
+ */
+function ActionTip({ tip, allowed, children }: { tip: string; allowed: boolean; children: ReactNode }) {
+  if (!allowed) return <>{children}</>
+  return (
+    <TooltipProvider delayDuration={300}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span className="inline-flex">{children}</span>
+        </TooltipTrigger>
+        <TooltipContent className="max-w-72 leading-relaxed">{tip}</TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
   )
 }
 

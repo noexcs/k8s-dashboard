@@ -203,8 +203,20 @@ export const STRINGS_SYS: Record<string, Entry> = {
   'sys:uncordon': { zh: '解除封锁', en: 'Uncordon' },
   'sys:cordonDone': { zh: '节点已封锁（不再接受新 Pod 调度）', en: 'Node cordoned (no new pods will be scheduled)' },
   'sys:uncordonDone': { zh: '节点已解除封锁', en: 'Node uncordoned' },
+  'sys:cordonTip': {
+    zh: '只阻止新任务派到这台节点，已在运行的不受影响；随时可解除',
+    en: 'Stops new tasks from being assigned to this node; running tasks are unaffected. Can be undone anytime.',
+  },
+  'sys:uncordonTip': {
+    zh: '恢复向这台节点派新任务；已在运行的不受影响',
+    en: 'Allows new tasks to be assigned to this node again; running tasks are unaffected.',
+  },
   'sys:schedulingDisabled': { zh: 'SchedulingDisabled', en: 'SchedulingDisabled' },
   'sys:drain': { zh: '排空', en: 'Drain' },
+  'sys:drainTip': {
+    zh: '把这台节点上的任务逐批迁去别的节点，期间服务可能短暂重启；会自动先封锁节点，计划维护前用',
+    en: 'Moves the tasks on this node to other nodes in batches; services may briefly restart. Cordon happens automatically first — use before maintenance.',
+  },
   'sys:draining': { zh: '排空中…', en: 'Draining…' },
   'sys:drainTitle': { zh: '排空节点 {name}', en: 'Drain node {name}' },
   'sys:drainDesc': {
@@ -213,6 +225,8 @@ export const STRINGS_SYS: Record<string, Entry> = {
   },
   'sys:drainIncludeDs': { zh: '同时驱逐 DaemonSet 管理的 Pod', en: 'Also evict DaemonSet-managed pods' },
   'sys:drainListing': { zh: '列举节点上的 Pod…', en: 'Listing pods on the node…' },
+  'sys:drainPreviewFailed': { zh: '无法列出节点上的 Pod——看不到驱逐目标时不允许执行排水', en: 'Could not list pods on this node — drain is blocked until the target list is visible' },
+  'sys:drainPreviewRetry': { zh: '重试', en: 'Retry' },
   'sys:drainProgress': { zh: '已驱逐 {done} / {total}', en: 'Evicted {done} / {total}' },
   'sys:drainPreviewCount': { zh: '将驱逐 {n} 个 Pod：', en: 'Will evict {n} pods:' },
   'sys:drainMore': { zh: '…另有 {n} 个', en: '…and {n} more' },
@@ -241,7 +255,11 @@ export const STRINGS_SYS: Record<string, Entry> = {
   'sys:ephemeralStorage': { zh: '临时存储', en: 'Ephemeral storage' },
   'sys:none': { zh: '无', en: 'None' },
   'sys:deleteNodeTitle': { zh: '删除 Node/{name}', en: 'Delete Node/{name}' },
-  'sys:deleteNodeDesc': { zh: '此操作不可撤销（节点上的 Pod 会被驱逐）。确认删除？', en: 'This action is irreversible (Pods on the node will be evicted). Confirm delete?' },
+  'sys:deleteNodeTip': {
+    zh: '把这台节点从集群记录中移除，高风险；仅当机器已永久下线、不再回来时使用',
+    en: 'Removes this node from the cluster records. High risk — only use after the machine is offline for good.',
+  },
+  'sys:deleteNodeDesc': { zh: '仅从集群记录移除该节点对象，不会驱逐或停止其上正在运行的 Pod；若节点上的 kubelet 仍在线，几秒后会自动重新注册回来。仅在机器已永久下线时使用。', en: 'Removes only the node record — it does NOT evict or stop running pods. If the node’s kubelet is still online, it re-registers within seconds. Use only when the machine is permanently gone.' },
   'sys:deleting': { zh: '删除中…', en: 'Deleting…' },
   'sys:noPodsOnNode': { zh: '该节点上没有 Pod', en: 'No Pods on this node' },
   'sys:colRestarts': { zh: '重启', en: 'Restarts' },
