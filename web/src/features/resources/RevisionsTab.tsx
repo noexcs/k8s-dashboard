@@ -13,6 +13,7 @@ import { deleteObject, get, list, putObject } from '@/api/client'
 import { tf, useT } from '@/i18n'
 import type { K8sObject } from '@/api/types'
 import { itemPath, type AnyResourceDef } from '@/resources/registry'
+import { shortTime } from '@/lib/format'
 import { usePermissions, deniedReason, type PermissionCheck } from '@/hooks/usePermissions'
 import { Button } from '@/components/ui/button'
 import { GatedButton } from '@/components/GatedButton'
@@ -352,7 +353,7 @@ export function RevisionsTab({
                   {r.changeCause}
                 </span>
               )}
-              <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{r.metadata.creationTimestamp?.slice(0, 16).replace('T', ' ')}</span>
+              <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{shortTime(r.metadata.creationTimestamp)}</span>
               <Button
                 variant={cmp.includes(r.revision) ? 'default' : 'outline'}
                 size="sm"

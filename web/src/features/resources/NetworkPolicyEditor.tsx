@@ -688,14 +688,14 @@ export function NetworkPolicyEditor({
     try {
       if (isEdit) {
         // 表单不带 resourceVersion：保存前取服务端最新值，避免覆盖他人刚做的改动；
-        // PUT 是整体替换，labels/annotations 表单不管 → 从服务端现值带过去，不静默丢
+        // r10 低-1：metadata 整体透传(仅去 managedFields)，ownerReferences/finalizers 不再被重组丢弃
         const cur = await get<K8sObject>(cluster, path)
-        const { labels, annotations } = cur.metadata
+        const { managedFields: _mf, ...meta } = cur.metadata as unknown as Record<string, unknown>
+        void _mf
         await putObject(cluster, path, {
           ...body,
           metadata: {
-            ...(labels ? { labels } : {}),
-            ...(annotations ? { annotations } : {}),
+            ...meta,
             name: cur.metadata.name,
             namespace: ns,
             resourceVersion: cur.metadata.resourceVersion,

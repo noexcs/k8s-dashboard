@@ -213,6 +213,9 @@ export function WorkloadRowPods({ cluster, obj }: { cluster: string; obj: K8sObj
       // 不再按名下全部 RS 直接删 pod（滚动中会连旧版本一起删）
       if (ROLLOUT_RESTARTABLE[obj.kind]) {
         await restartWorkloadRollout(cluster, path!, pods.length ? `滚动重启 ${pods.length} 个 Pod` : '滚动重启（restartedAt 注解）')
+        // r10 低-2：成功卡只在 rollout 分支发——RS 分支的三态 toast 由 restartWorkloadPods
+        // 自带，再叠一张措辞错误的「滚动重启已发起」会把部分删除失败盖成成功
+        toast.success(tr('res:restartRolloutDone'))
       } else {
         // ReplicaSet 模板不可变只能删 pod 重启（RESTARTABLE 含 RS；首页表今日无 RS，防复用进列表页后 422）
         const list0 = podsQ.data ?? (await findWorkloadPods(cluster, path!, ns))
@@ -221,7 +224,6 @@ export function WorkloadRowPods({ cluster, obj }: { cluster: string; obj: K8sObj
           void queryClient.invalidateQueries({ queryKey: ['dashboard', cluster] })
         })
       }
-      toast.success(tr('res:restartRolloutDone'))
       void queryClient.invalidateQueries({ queryKey: ['dashboard', cluster] })
       void queryClient.invalidateQueries({ queryKey: ['wl-row-pods', cluster] })
       setOpen(false)

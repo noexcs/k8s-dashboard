@@ -675,14 +675,16 @@ export function IngressEditor({
         // 表单不带 resourceVersion：保存前取服务端最新值，避免覆盖他人刚做的改动；
         // PUT 是整体替换，labels/annotations/表单未涉及的 spec 键（如未来新增字段）从现值带过去
         const cur = await get<K8sObject>(cluster, path)
-        const { labels, annotations } = cur.metadata
+        // r10 低-1：metadata 整体透传(仅去 managedFields)——曾重组为只留 labels/annotations,
+        // 每次保存静默丢 ownerReferences/finalizers 断属主管控链;同 KeyValueEditor「PUT 不静默丢字段」姿势
+        const { managedFields: _mf, ...meta } = cur.metadata as unknown as Record<string, unknown>
+        void _mf
         const curSpec = asRecord(asRecord(cur)?.spec) ?? {}
         const passthrough = Object.fromEntries(Object.entries(curSpec).filter(([k]) => !FORM_SPEC_KEYS.includes(k)))
         await putObject(cluster, path, {
           ...body,
           metadata: {
-            ...(labels ? { labels } : {}),
-            ...(annotations ? { annotations } : {}),
+            ...meta,
             name: cur.metadata.name,
             namespace: ns,
             resourceVersion: cur.metadata.resourceVersion,

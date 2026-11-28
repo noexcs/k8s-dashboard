@@ -81,8 +81,13 @@ export function PromSettingsCard({ id }: { id?: string }) {
   const clear = () => {
     const ok = writePromConfig(cluster, null)
     setNoStore(!ok)
-    setCfg(EMPTY)
-    setSaved(false)
+    if (ok) {
+      setCfg(EMPTY)
+      setSaved(false)
+    } else {
+      // r10 低-3：清除失败不演「未配置」——回填盘内真实配置，失败由 noStore 告警单独交代
+      setCfg(toForm(readPromConfig(cluster)))
+    }
   }
 
   // 一键清空是破坏性操作：二段内联确认（3s 回退），不弹全局对话框。

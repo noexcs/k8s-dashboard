@@ -425,12 +425,13 @@ export function HpaEditor({
           baseBehavior: asRecord(asRecord(raw.spec)?.behavior) ?? editBehavior,
         })
         const savePath = hpaPath(ns, cur.metadata.name, curApi)
-        const { labels, annotations } = cur.metadata
+        // r10 低-1：metadata 整体透传(仅去 managedFields)，ownerReferences/finalizers 不再被重组丢弃
+        const { managedFields: _mf, ...meta } = cur.metadata as unknown as Record<string, unknown>
+        void _mf
         await putObject(cluster, savePath, {
           ...built.body,
           metadata: {
-            ...(labels ? { labels } : {}),
-            ...(annotations ? { annotations } : {}),
+            ...meta,
             name: cur.metadata.name,
             namespace: ns,
             resourceVersion: cur.metadata.resourceVersion,

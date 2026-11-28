@@ -141,6 +141,10 @@ export const STRINGS_RES: Record<string, Entry> = {
   'res:exposeDesc': { zh: '按 Pod 模板端口与标签创建同名 ClusterIP Service（等价 kubectl expose）', en: 'Creates a same-named ClusterIP Service from the pod template ports and labels (kubectl expose equivalent)' },
   'res:exposeSelector': { zh: 'selector', en: 'selector' },
   'res:exposePort': { zh: 'Service 端口', en: 'Port' },
+  'res:exposeNoPorts': {
+    zh: '该负载的容器没有声明端口，无法自动推断：请手动填写 Service 端口与容器实际监听端口，留空无法保存',
+    en: 'The containers do not declare any port, so it cannot be inferred: fill in the Service port and the port the container actually listens on; empty values cannot be saved',
+  },
   'res:exposeTargetMark': { zh: '→ 目标端口', en: '→ target' },
   'res:exposeTypeNote': { zh: '类型 ClusterIP；创建后可在 Service 详情页改 YAML 调整', en: 'Type ClusterIP; adjust via the Service YAML after creation' },
   'res:exposeDone': { zh: 'Service {name} 已创建', en: 'Service {name} created' },
