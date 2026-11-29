@@ -53,6 +53,7 @@ export const STRINGS_UI: Record<string, Entry> = {
   'ui:modelAria': { zh: '模型：{v}', en: 'Model: {v}' },
   'ui:promptPlaceholder': { zh: '输入问题', en: 'Ask a question' },
   'ui:attachFile': { zh: '附加文件', en: 'Attach file' },
+  'ui:dropToAttach': { zh: '松开以附加文件', en: 'Drop files to attach' },
   'ui:attachNoContent': { zh: '未附内容（二进制文件，或超过 50KB）', en: 'No content attached (binary file, or over 50KB)' },
   'ui:removeFile': { zh: '移除 {name}', en: 'Remove {name}' },
   'ui:message': { zh: '消息', en: 'Message' },

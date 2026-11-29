@@ -37,6 +37,7 @@ import {
 } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import { tf, useT } from '@/i18n'
+import { useFileDrop } from '@/hooks/use-file-drop'
 
 /** 传给 onSend 的附件：content 仅文本类文件有值（二进制/超限不带该字段） */
 export interface PromptInputFile {
@@ -121,13 +122,7 @@ export function PromptInput({
   }
 
   // 附件：文本类文件（≤50KB）读入内容；二进制/超限只留文件名（k8s 场景：贴 YAML 问 AI）
-  const onAttach = (e: ChangeEvent<HTMLInputElement>) => {
-    const selected = e.target.files
-    if (!selected) return
-    // 先快照再清空：FileList 是活动引用，value 一旦清空会原地清空列表（重复选同一文件也会丢）
-    const list = Array.from(selected)
-    e.target.value = ''
-    if (list.length === 0) return
+  const addFiles = (list: File[]) => {
     void (async () => {
       const items: InternalFile[] = []
       for (const f of list) {
@@ -150,8 +145,21 @@ export function PromptInput({
     })()
   }
 
+  const onAttach = (e: ChangeEvent<HTMLInputElement>) => {
+    const selected = e.target.files
+    if (!selected) return
+    // 先快照再清空：FileList 是活动引用，value 一旦清空会原地清空列表（重复选同一文件也会丢）
+    const list = Array.from(selected)
+    e.target.value = ''
+    if (list.length === 0) return
+    addFiles(list)
+  }
+
+  // 拖放附加（chatcn use-chatcn-file-drop 裁剪版）：文本拖拽放行给 textarea，仅拦文件
+  const { over: dropOver, rootProps: dropProps } = useFileDrop({ disabled, onFiles: addFiles })
+
   return (
-    <form ref={formRef} onSubmit={onSubmit} className="w-full">
+    <form ref={formRef} onSubmit={onSubmit} className="w-full" {...dropProps}>
       {/* 附件选择：sr-only（pattern 同款），multiple，点击 Plus 触发 */}
       <input
         ref={fileRef}
@@ -163,6 +171,15 @@ export function PromptInput({
         onChange={onAttach}
       />
       <InputGroup className="has-[[data-slot=input-group-control]:focus-visible]:border-transparent has-[[data-slot=input-group-control]:focus-visible]:ring-2 has-[[data-slot=input-group-control]:focus-visible]:ring-ring">
+        {/* 拖放提示层：文件拖到输入区时出现（文本拖拽不触发）；pointer-events-none 不挡落点 */}
+        {dropOver && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-10 grid place-items-center rounded-[inherit] border-2 border-dashed border-ring/60 bg-background/80 text-xs text-muted-foreground backdrop-blur-xs"
+          >
+            {t('ui:dropToAttach')}
+          </div>
+        )}
         {files.length > 0 && (
           <InputGroupAddon align="block-start" className="flex-wrap">
             {files.map(f => (

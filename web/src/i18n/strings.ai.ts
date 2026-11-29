@@ -265,6 +265,9 @@ export const STRINGS_AI: Record<string, Entry> = {
     zh: '\n\n附件：{name}（二进制或超过 50KB，未附内容）',
     en: '\n\nAttachment: {name} (binary or over 50KB, content not included)',
   },
+  // ---- 附件卡（气泡内把附件块拆成卡展示，chatcn file-card 场景） ----
+  'ai:attachLines': { zh: '文本附件 · {n} 行', en: 'Text attachment · {n} lines' },
+  'ai:attachToggle': { zh: '查看内容', en: 'View content' },
   // ---- 会话历史 ----
   'ai:history': { zh: '历史会话', en: 'History' },
   'ai:noSessions': { zh: '暂无历史会话', en: 'No past sessions' },

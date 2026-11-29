@@ -39,6 +39,8 @@ import { Bubble, BubbleContent } from '@/components/ui/bubble'
 import { Button } from '@/components/ui/button'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { Message, MessageContent } from '@/components/ui/message'
+import { MessageSkeleton } from '@/components/ui/message-skeleton'
+import { ThinkingIndicator } from '@/components/ui/thinking-indicator'
 import {
   MessageScroller,
   MessageScrollerButton,
@@ -68,7 +70,7 @@ import {
 import { createServerTransport } from './server-transport'
 import { contextGuideChipKeys, formatContextRef, formatPageForAI, resourceContextKey, usePageContext, useResourceContext } from './context'
 import { subscribeAsk, takePendingAsk } from './askBus'
-import { ApprovalRow, CopyAnswer, StepRow, type ChatPart, type ReasoningPart, type TextPart, type ToolPart } from './MessageParts'
+import { ApprovalRow, AttachedFileCard, CopyAnswer, StepRow, splitAttachmentBlocks, type ChatPart, type ReasoningPart, type TextPart, type ToolPart } from './MessageParts'
 
 // ---------- 组件 ----------
 
@@ -157,15 +159,25 @@ function splitInjected(text: string, tFn: (key: string) => string) {
   return { header: lines.slice(0, i), body: lines.slice(i, j).join('\n'), tail: lines.slice(j) }
 }
 
-/** 用户消息气泡：正文 + 注入行折叠附注（时间锚/资源上下文/简单模式后缀，默认收起）。 */
+/** 用户消息气泡：正文 + 注入行折叠附注（时间锚/资源上下文/简单模式后缀，默认收起）。
+ *  附件块（send() 拼进正文的 50KB 文本）拆成附件卡，防气泡被文件内容撑爆。 */
 function UserBubbleText({ text, dimmed = false }: { text: string; dimmed?: boolean }) {
   const t = useT()
   const [open, setOpen] = useState(false)
   const { header, body, tail } = splitInjected(text, t)
   const injected = [...header, ...tail]
+  // 附件块从正文剥离成卡；解析不出（模板漂移/围栏嵌套）时原样显示，不丢内容
+  const { body: mainBody, files } = splitAttachmentBlocks(body, t)
   return (
     <BubbleContent className="whitespace-pre-wrap text-sm leading-6">
-      {body}
+      {mainBody}
+      {files.length > 0 && (
+        <div className="mt-1.5 flex w-full min-w-0 flex-col items-start gap-1.5 whitespace-normal">
+          {files.map((f, i) => (
+            <AttachedFileCard key={`${f.name}-${i}`} name={f.name} content={f.content} dimmed={dimmed} />
+          ))}
+        </div>
+      )}
       {injected.length > 0 && (
         <div className={cn('mt-1 w-full border-t border-border/40 pt-1 text-left', dimmed && 'opacity-70')}>
           <button
@@ -649,10 +661,9 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
               </EmptyHeader>
             </Empty>
           ) : restoring ? (
-            <div className="flex h-full items-center justify-center gap-2 text-[13px] text-muted-foreground">
-              <Spinner className="size-3.5" />
-              {t('ai:restoringSession')}
-            </div>
+            /* 历史恢复占位（chatcn message-skeleton 适配版）：骨架气泡按聊天列构图，
+               快加载不闪、换入历史零位移；孤 Spinner 一行读起来像卡死而非加载 */
+            <MessageSkeleton className="h-full" compact={compact} label={t('ai:restoringSession')} />
           ) : messages.length === 0 ? (
             <Empty className="h-full">
               <EmptyHeader className="max-w-md">
@@ -923,10 +934,13 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
                     <MessageScrollerItem>
                       <Message>
                         <MessageContent>
-                          <div className="flex items-center gap-2 px-1 py-0.5 text-[13px] text-muted-foreground">
-                            <Spinner className="size-3.5" />
-                            {t('ai:thinking')}
-                          </div>
+                          {/* 首个 token 前的思考占位（chatcn thinking-indicator 适配版）：
+                              300ms 内结束不闪、微光标题、满 1s 起整秒计时 */}
+                          <ThinkingIndicator
+                            variant="timer"
+                            label={t('ai:thinking')}
+                            className="px-1 py-0.5"
+                          />
                         </MessageContent>
                       </Message>
                     </MessageScrollerItem>

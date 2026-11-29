@@ -1,11 +1,14 @@
 // AI 聊天的消息片段渲染层（与 AiChat 主体分离：主体只管 useChat 会话/输入/历史）。
 // 与服务端 UIMessageStream 的 part 形状同构：reasoning / tool-* / dynamic-tool。
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
   CircleCheck,
   Copy,
+  FileText,
   Pencil,
   Search,
   ShieldAlert,
@@ -19,9 +22,11 @@ import { highlightCode } from '@/lib/highlighter'
 import { cn } from '@/lib/utils'
 import { clipboardWrite } from '@/lib/clipboard'
 import { Markdown } from '@/components/markdown'
+import { useAutoHeight } from '@/hooks/use-auto-height'
+import { formatElapsedDuration, useElapsed } from '@/hooks/use-elapsed'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { CodeBlock, CodeBlockContent, CodeBlockHeader, CodeBlockLine, CodeBlockTitle } from '@/components/ui/code-block'
+import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, CodeBlockHeader, CodeBlockLine, CodeBlockTitle } from '@/components/ui/code-block'
 import {
   Item,
   ItemActions,
@@ -30,6 +35,15 @@ import {
   ItemMedia,
   ItemTitle,
 } from '@/components/ui/item'
+import {
+  Attachment,
+  AttachmentAction,
+  AttachmentActions,
+  AttachmentContent,
+  AttachmentDescription,
+  AttachmentMedia,
+  AttachmentTitle,
+} from '@/components/ui/attachment'
 import {
   TraceCollapsible,
   TraceCollapsibleContent,
@@ -103,20 +117,17 @@ export function StepRow({
 /**
  * 思考行：shadcn 官方 Reasoning 模式（ui.shadcn.com/docs/ai-elements/base/reasoning）。
  * 一条 reasoning part 一行；文本到达前只渲染纯 TraceLine（无可展开内容）；
- * 流式中 open、结束 close（用户手动开关优先：open 未设置时跟随 running）；
- * 结束时在 TraceDescription 显示耗时（AI SDK 不计时，客户端近似；历史消息无起点不显示）。
+ * 流式中 open、结束 close（用户手动开关优先：open 未设置时跟随 running）。
+ * 耗时用 chatcn use-chatcn-elapsed：流式中整秒滴答的活秒数（原版只在结束后给一次性值），
+ * 停止冻结实测；历史消息无起点则 undefined 不显示。流式中无正文也照计时（确实在想），
+ * 但停下且没正文不算完成、不显示——不把中断包装成「想完了」。
+ * 展开区流式增高用 chatcn use-auto-height：只流式中量高，结束回自然高度（同值无跳动）。
  */
 function ReasoningRow({ text, running }: { text: string; running: boolean }) {
   const t = useT()
   const [open, setOpen] = useState<boolean>()
-  const startRef = useRef<number | null>(null)
-  const [duration, setDuration] = useState<number | null>(null)
-  useEffect(() => {
-    if (running && startRef.current == null) startRef.current = Date.now()
-    if (!running && text && startRef.current != null && duration == null) {
-      setDuration(Math.max(1, Math.round((Date.now() - startRef.current) / 1000)))
-    }
-  }, [running, text, duration])
+  const { ms } = useElapsed({ running })
+  const { innerRef, height } = useAutoHeight({ enabled: running })
 
   const line = (
     <TraceLine status={running ? 'running' : undefined} className="text-[13px]">
@@ -124,7 +135,11 @@ function ReasoningRow({ text, running }: { text: string; running: boolean }) {
         {running ? <span aria-hidden className="size-1.5 rounded-full bg-current" /> : <CircleCheck className="size-3.5" />}
       </TraceIcon>
       <TraceTitle className="text-[13px]">{running ? t('ai:thinking') : t('ai:thinkingDone')}</TraceTitle>
-      {!running && duration != null && <TraceDescription className="font-mono text-xs">{duration}s</TraceDescription>}
+      {ms != null && (running || text) && (
+        <TraceDescription className="font-mono text-xs">
+          {formatElapsedDuration(ms, { precise: !running })}
+        </TraceDescription>
+      )}
     </TraceLine>
   )
 
@@ -135,7 +150,11 @@ function ReasoningRow({ text, running }: { text: string; running: boolean }) {
       <TraceCollapsibleTrigger>{line}</TraceCollapsibleTrigger>
       {/* 思考内容也是 markdown（列表/加粗/代码常见）：与正文同一 Markdown 组件，字号继承容器 text-[13px] */}
       <TraceCollapsibleContent className="text-[13px] leading-5">
-        <Markdown>{text}</Markdown>
+        <div style={{ height }} className="overflow-hidden transition-[height] duration-200 motion-reduce:transition-none">
+          <div ref={innerRef}>
+            <Markdown>{text}</Markdown>
+          </div>
+        </div>
       </TraceCollapsibleContent>
     </TraceCollapsible>
   )
@@ -164,12 +183,16 @@ function JsonCode({ text, maxH, label }: { text: string; maxH?: string; label?: 
   }, [text])
   return (
     <CodeBlock size="sm">
-      {/* 标签进块内做表头（同一张卡），不再悬在块外——脱离的标签+块=两段式拼装感 */}
-      {label && (
-        <CodeBlockHeader>
+      {/* 标签进块内做表头（同一张卡），不再悬在块外——脱离的标签+块=两段式拼装感；
+          复制钮（chatcn tool-call 同款能力）：长参数/结果可一键带走 */}
+      <CodeBlockHeader>
+        {label && (
           <CodeBlockTitle className="text-xs font-medium text-muted-foreground">{label}</CodeBlockTitle>
-        </CodeBlockHeader>
-      )}
+        )}
+        <CodeBlockActions>
+          <CodeBlockCopyButton value={text} />
+        </CodeBlockActions>
+      </CodeBlockHeader>
       <CodeBlockContent wrap className={maxH}>
         {lines == null ? (
           <CodeBlockLine>{text}</CodeBlockLine>
@@ -199,6 +222,64 @@ export function CopyAnswer({ text }: { text: string }) {
       {ok ? <Check className="size-3" /> : <Copy className="size-3" />}
       {ok ? t('ui:copied') : t('ui:copy')}
     </Button>
+  )
+}
+
+/**
+ * 把消息正文里的附件块（send() 按 ai:attachmentContent 模板拼的 `### {name}` + 围栏）
+ * 拆出来单独成卡（chatcn file-card 场景）：50KB YAML 原样铺进气泡会把气泡撑到千行，
+ * 拆卡后只留一张可展开的附件条。按当前语言模板的片段做正则锚（同 splitInjected 的
+ * 模板前缀纪律）；内容里自带 ``` 围栏时非贪婪匹配会提前收卡，剩余部分留在正文里——
+ * 宁可显示变丑也不丢内容。二进制附件行（无围栏）不匹配、保持原文本，一行不撑爆。
+ */
+export function splitAttachmentBlocks(
+  body: string,
+  tFn: (key: string) => string,
+): { body: string; files: { name: string; content: string }[] } {
+  const [pre, mid, post] = tFn('ai:attachmentContent').split('{name}').flatMap(s => s.split('{content}'))
+  if (!pre || !mid || !post) return { body, files: [] }
+  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const re = new RegExp(`${esc(pre)}(.+?)${esc(mid)}([\\s\\S]+?)${esc(post)}`, 'g')
+  const files: { name: string; content: string }[] = []
+  const stripped = body.replace(re, (_m, name: string, content: string) => {
+    files.push({ name, content })
+    return ''
+  })
+  return files.length ? { body: stripped.trimEnd(), files } : { body, files: [] }
+}
+
+/** 用户消息气泡里的附件卡：附件条 + 可展开内容（mono 预览，高度封顶滚动）。 */
+export function AttachedFileCard({ name, content, dimmed = false }: { name: string; content: string; dimmed?: boolean }) {
+  const t = useT()
+  const [open, setOpen] = useState(false)
+  const lines = content.split('\n').length
+  return (
+    <Attachment size="sm" className={cn('max-w-full', dimmed && 'opacity-70')}>
+      <AttachmentMedia>
+        <FileText />
+      </AttachmentMedia>
+      <AttachmentContent>
+        <AttachmentTitle>{name}</AttachmentTitle>
+        <AttachmentDescription>{tf('ai:attachLines', { n: lines })}</AttachmentDescription>
+      </AttachmentContent>
+      <AttachmentActions>
+        <AttachmentAction
+          aria-expanded={open}
+          aria-label={t('ai:attachToggle')}
+          onClick={() => setOpen(o => !o)}
+        >
+          {open ? <ChevronUp /> : <ChevronDown />}
+        </AttachmentAction>
+      </AttachmentActions>
+      {open && (
+        <div className="w-full min-w-0">
+          {/* 与注入行折叠附注同款 mono 预览（bg-muted 封顶滚动），不重复引入高亮器拖慢气泡 */}
+          <pre className="max-h-40 overflow-auto rounded-sm bg-muted/60 px-2 py-1.5 font-mono text-[11px] leading-5 break-all whitespace-pre-wrap text-muted-foreground">
+            {content}
+          </pre>
+        </div>
+      )}
+    </Attachment>
   )
 }
 

@@ -3,7 +3,7 @@
 // 若这里对任意工具的 dryRun 都降权，「按预览批准 exec_pod」= 直接进容器执行。
 // 此文件锁死「只有白名单工具 + dryRun===true 才走只读措辞」。
 import { describe, expect, it } from 'vitest'
-import { hitsSecretsIntent, isReadOnlyIntent, isSensitiveReadIntent, rolloutActionKey } from './MessageParts'
+import { hitsSecretsIntent, isReadOnlyIntent, isSensitiveReadIntent, rolloutActionKey, splitAttachmentBlocks } from './MessageParts'
 
 describe('isReadOnlyIntent：dryRun 降权只认后端有 dryRun 通道的工具', () => {
   it('集合外工具带 dryRun 一律维持写措辞（后端会忽略该参数直接执行）', () => {
@@ -144,5 +144,55 @@ describe('rolloutActionKey：动作→后果文案映射', () => {
     expect(rolloutActionKey({ action: 'explode', name: 'web' })).toBe('ai:actRollout')
     expect(rolloutActionKey(undefined)).toBe('ai:actRollout')
     expect(rolloutActionKey('not-an-object')).toBe('ai:actRollout')
+  })
+})
+
+// ---- 附件块拆卡（chatcn file-card 场景）：正文里的 50KB 附件不得撑爆气泡 ----
+// 模板锚取 strings.ai.ts 的 ai:attachmentContent（zh/en 两形），模板漂移时必须原样放行
+describe('splitAttachmentBlocks：附件块从正文剥离成卡', () => {
+  const zhTpl = '\n\n附件：\n\n### {name}\n```\n{content}\n```'
+  const enTpl = '\n\nAttachment:\n\n### {name}\n```\n{content}\n```'
+  const tZh = (k: string) => (k === 'ai:attachmentContent' ? zhTpl : '')
+  const tEn = (k: string) => (k === 'ai:attachmentContent' ? enTpl : '')
+
+  it('无附件：原样返回，不产生卡', () => {
+    const body = '看看这个 Pod 为什么重启'
+    expect(splitAttachmentBlocks(body, tZh)).toEqual({ body, files: [] })
+  })
+
+  it('单个附件：剥离成卡，正文其余部分保留', () => {
+    const body = '帮我看这份 Deployment 哪里不对\n\n附件：\n\n### deploy.yaml\n```\napiVersion: apps/v1\nkind: Deployment\n```\n'
+    const { body: rest, files } = splitAttachmentBlocks(body, tZh)
+    expect(files).toEqual([{ name: 'deploy.yaml', content: 'apiVersion: apps/v1\nkind: Deployment' }])
+    expect(rest).toBe('帮我看这份 Deployment 哪里不对')
+  })
+
+  it('多个附件：逐个成卡（send() 给每个附件都拼完整模板，含「附件：」标记）', () => {
+    const body = '对比两份配置\n\n附件：\n\n### a.yaml\n```\nkey: a\n```\n\n附件：\n\n### b.yaml\n```\nkey: b\n```'
+    const { files } = splitAttachmentBlocks(body, tZh)
+    expect(files).toEqual([
+      { name: 'a.yaml', content: 'key: a' },
+      { name: 'b.yaml', content: 'key: b' },
+    ])
+  })
+
+  it('英文模板同判据（语言切换后历史消息仍可拆）', () => {
+    const body = 'check this\n\nAttachment:\n\n### c.json\n```\n{"k":1}\n```'
+    const { body: rest, files } = splitAttachmentBlocks(body, tEn)
+    expect(files).toEqual([{ name: 'c.json', content: '{"k":1}' }])
+    expect(rest).toBe('check this')
+  })
+
+  it('内容自带围栏：非贪婪提前收卡，剩余内容留在正文——宁可变丑不丢内容', () => {
+    const body = '\n\n附件：\n\n### doc.md\n```\n# 标题\n```代码```\n尾部还在文件里\n```'
+    const { body: rest, files } = splitAttachmentBlocks(body, tZh)
+    expect(files[0]?.name).toBe('doc.md')
+    // 卡里只收到第一段；被截断的剩余部分必须仍在正文可见
+    expect(rest).toContain('尾部还在文件里')
+  })
+
+  it('二进制附件行（无围栏结构）不匹配、原样保留', () => {
+    const body = '帮忙\n\n附件：photo.png（二进制或超过 50KB，未附内容）'
+    expect(splitAttachmentBlocks(body, tZh)).toEqual({ body, files: [] })
   })
 })
