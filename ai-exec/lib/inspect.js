@@ -228,7 +228,7 @@ export async function buildClusterReport(cluster, signal) {
     .map((/** @type {any} */ j) => ({ ...jobMeta(j), kind: 'Job', reason: j.status?.conditions?.find((/** @type {any} */ c) => c.type === 'Failed')?.reason ?? 'Failed' }))
   // 首页把「succeeded < desired」的 Job 一律判红（长时运行 Job 永远红），此前巡检无对应段：
   // 首页红项在巡检没有键、无法处置。补 running-jobs 让两套异常视图共用同一键空间。
-  const runningJobs = (jobs.ok ? items(jobs.data) : [])
+  const runningJobsAll = (jobs.ok ? items(jobs.data) : [])
     .filter((/** @type {any} */ j) => {
       const desired = j.spec?.completions ?? 1
       const done = j.status?.succeeded ?? 0
@@ -237,6 +237,10 @@ export async function buildClusterReport(cluster, signal) {
       return !complete && !failed && done < desired && (j.status?.active ?? 0) > 0
     })
     .sort(byName)
+  // F7-P3:同函数其余 6 段全带 truncNote,唯独这段触顶静默——第 16 条起永不进
+  // diff 键空间（永不 added）,前端却按全量渲染（:70 自述不变量）
+  truncNote('running-jobs', runningJobsAll.length, 15)
+  const runningJobs = runningJobsAll
     .slice(0, 15)
     .map((/** @type {any} */ j) => ({ ...jobMeta(j), kind: 'Job', ready: `${j.status?.succeeded ?? 0}/${j.spec?.completions ?? 1}` }))
   const suspendedCrons = (cron.ok ? items(cron.data) : [])

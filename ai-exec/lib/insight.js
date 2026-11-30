@@ -9,7 +9,7 @@
  */
 import { Type } from 'typebox'
 import { parse as yamlParse } from 'yaml'
-import { list, get, BackendError } from './k8s.js'
+import { get, listAllPaged, BackendError } from './k8s.js'
 import { safe, result } from './tools-helpers.js'
 
 /** diff 里单个值序列化上限（字符） */
@@ -242,12 +242,16 @@ function createResolver(cluster) {
       throw new Error(`discovery 未找到 kind=${kind}（apiVersion=${apiVersion}），请核对 apiVersion/kind 拼写`)
     }
     const group = apiVersion.includes('/') ? apiVersion.split('/')[0] ?? '' : ''
-    // 候选优先级：精确 groupVersion → 同 group 的 preferred 版本 → 首个（发现顺序稳定）
+    // F7-P3:候选源自并发 loadDoc 的完成序,cands[0] 跨会话不稳定（原注释「发现顺序
+    // 稳定」不成立）;且旧序把「同 group 任意版本」排在 preferred 之前——一旦某
+    // 陈旧版本命中第二条,第三条 preferred 永不可达。先按 apiVersion 定序再走
+    // 精确 → preferred → 同 group → 首个
+    const stable = [...cands].sort((a, b) => a.apiVersion.localeCompare(b.apiVersion))
     return (
-      cands.find((c) => c.apiVersion === apiVersion) ??
-      cands.find((c) => group !== '' && c.apiVersion.startsWith(`${group}/`)) ??
-      cands.find((c) => c.apiVersion === preferred.get(group)) ??
-      /** @type {ResourceInfo} */ (cands[0])
+      stable.find((c) => c.apiVersion === apiVersion) ??
+      stable.find((c) => group !== '' && c.apiVersion === preferred.get(group)) ??
+      stable.find((c) => group !== '' && c.apiVersion.startsWith(`${group}/`)) ??
+      /** @type {ResourceInfo} */ (stable[0])
     )
   }
 
@@ -552,43 +556,74 @@ export function buildInsightTools(clusterRef) {
         const core = (res) => `/api/v1/namespaces/${enc}/${res}`
         /** @param {string} res */
         const apps = (res) => `/apis/apps/v1/namespaces/${enc}/${res}`
+        // F7-P3:F4-P3 集群级都改了 listAllPaged,单 ns 这组漏网(无界 list 大 ns
+        // 数百 MB);另加自持 30s 超时——signal 只随会话 abort,apiserver 黑洞曾挂死整个 diagnose
+        const dl = signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000)
+        /**
+         * 有界分页 + 触顶即抛:listAllPaged 契约「调用方不许把截断当全量」,
+         * 抛错进 attempt 的 note → 计入维度失败口径,不静默当全量。
+         * @param {string} path @param {Record<string, string>} [extra]
+         */
+        const paged = async (path, extra) => {
+          const r = await listAllPaged(cluster(), path, extra ?? {}, dl)
+          if (r.truncated) throw new Error(`${path.split('/').pop()} 超分页上限（>40000 条），拒绝按全量统计`)
+          return { items: r.items }
+        }
         const data = await safe(async () => {
           /** 各维度共用的空结果；宽松元素类型让 attempt 的 T 与 list 返回类型兼容 */
           /** @type {{ items: any[] }} */
           const EMPTY = { items: [] }
           const [deps, ssets, pods, svcs, ingresses, endpoints, pvcs, hpas, jobs, crons, events, nsMissing] = await Promise.all([
-            attempt('deployments', () => list(cluster(), apps('deployments'), {}, signal), EMPTY),
-            attempt('statefulsets', () => list(cluster(), apps('statefulsets'), {}, signal), EMPTY),
-            attempt('pods', () => list(cluster(), core('pods'), {}, signal), EMPTY),
-            attempt('services', () => list(cluster(), core('services'), {}, signal), EMPTY),
-            attempt('ingresses', () => list(cluster(), `/apis/networking.k8s.io/v1/namespaces/${enc}/ingresses`, {}, signal), EMPTY),
-            attempt('endpoints', () => list(cluster(), core('endpoints'), {}, signal), EMPTY),
-            attempt('persistentvolumeclaims', () => list(cluster(), core('persistentvolumeclaims'), {}, signal), EMPTY),
+            attempt('deployments', () => paged(apps('deployments')), EMPTY),
+            attempt('statefulsets', () => paged(apps('statefulsets')), EMPTY),
+            attempt('pods', () => paged(core('pods')), EMPTY),
+            attempt('services', () => paged(core('services')), EMPTY),
+            attempt('ingresses', () => paged(`/apis/networking.k8s.io/v1/namespaces/${enc}/ingresses`), EMPTY),
+            attempt('endpoints', () => paged(core('endpoints')), EMPTY),
+            attempt('persistentvolumeclaims', () => paged(core('persistentvolumeclaims')), EMPTY),
             attempt('HPA', async () => {
               // v2 未注册的集群（老版本/精简安装）回退 v1
               try {
-                return await list(cluster(), `/apis/autoscaling/v2/namespaces/${enc}/horizontalpodautoscalers`, {}, signal)
+                return await paged(`/apis/autoscaling/v2/namespaces/${enc}/horizontalpodautoscalers`)
               } catch (e) {
                 if (!(e instanceof BackendError) || e.status !== 404) throw e
-                return await list(cluster(), `/apis/autoscaling/v1/namespaces/${enc}/horizontalpodautoscalers`, {}, signal)
+                // F7-P3:v1 也 404 = 组未注册 = 确认无 HPA（F6 tools-deploy 同口径）,
+                // 曾落成「HPA查询失败：HTTP 404」note,与哨兵语义分岔
+                try {
+                  return await paged(`/apis/autoscaling/v1/namespaces/${enc}/horizontalpodautoscalers`)
+                } catch (e2) {
+                  if (e2 instanceof BackendError && e2.status === 404) return EMPTY
+                  throw e2
+                }
               }
             }, EMPTY),
-            attempt('jobs', () => list(cluster(), `/apis/batch/v1/namespaces/${enc}/jobs`, {}, signal), EMPTY),
-            attempt('cronjobs', () => list(cluster(), `/apis/batch/v1/namespaces/${enc}/cronjobs`, {}, signal), EMPTY),
-            attempt(
-              'events',
-              () => list(cluster(), core('events'), { fieldSelector: 'type=Warning', limit: '200' }, signal),
-              EMPTY,
-            ),
+            attempt('jobs', () => paged(`/apis/batch/v1/namespaces/${enc}/jobs`), EMPTY),
+            attempt('cronjobs', () => paged(`/apis/batch/v1/namespaces/${enc}/cronjobs`), EMPTY),
+            // F7-P3:limit:200 不轮转时 apiserver 首页≠「最近 200 条」,倒序/slice
+            // 全在任意首页内成立;轮转取全量 Warning 后仍由下游倒序+slice 定窗
+            attempt('events', () => paged(core('events'), { fieldSelector: 'type=Warning' }), EMPTY),
             // 命名空间不存在时各子查询都返回空列表（k8s 语义），会被读成「一切正常」——单独探一次
-            get(cluster(), `/api/v1/namespaces/${enc}`, signal)
+            get(cluster(), `/api/v1/namespaces/${enc}`, dl)
               .then(() => false)
               .catch((e) => (e instanceof BackendError && e.status === 404 ? true : false)),
           ])
           const parts = [deps, ssets, pods, svcs, ingresses, endpoints, pvcs, hpas, jobs, crons, events]
           const notes = parts.map((p) => p.note).filter((n) => typeof n === 'string')
-          if (notes.length === parts.length) {
-            throw new Error(`命名空间 ${ns} 全部查询失败（检查拼写与访问权限）：${notes[0]}`)
+          // F7-P2:曾要求 11 维全失败才抛——9-10 维空转时照样宣称「未发现异常」,
+          // RBAC 局部拒绝/后端局部故障被演成健康。与 inspect.js 同纪律:
+          // 多数维度失败=不可达而非无异常;少数失败也必须占用 summary 首行
+          if (notes.length >= parts.length - 2) {
+            throw new Error(`命名空间 ${ns} ${notes.length}/${parts.length} 维查询失败（检查拼写与访问权限）：${notes[0]}`)
+          }
+          if (notes.length > 0) {
+            return {
+              namespace: ns,
+              abnormal: 1,
+              summary: [`命名空间 ${ns}：${notes.length}/${parts.length} 维查询失败——「未发现异常」不可信,先重试或查 RBAC`],
+              anomalies: [{ kind: 'query', name: ns, why: `${notes.length}/${parts.length} 维查询失败：${notes.slice(0, 3).join('；')}` }],
+              counts: { degraded: notes.length, total: parts.length },
+              notes,
+            }
           }
           if (nsMissing) {
             return {

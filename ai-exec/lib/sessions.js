@@ -6,7 +6,7 @@
  * 一个会话 = 一条 pi 会话（JSONL）+ 一个可变 clusterRef（工具执行时读取当前集群）。
  * 业务字段（cluster）pi 会话格式不承载 → 侧车 meta 文件（metaDir/<id>.json）。
  */
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createAgentSession, DefaultResourceLoader, SessionManager } from '@earendil-works/pi-coding-agent'
 import { config } from './config.js'
@@ -116,6 +116,29 @@ export class SessionRegistry {
     const rec = await this._build(sm, sm.getSessionId(), cluster, modelId)
     this._put(rec)
     return rec
+  }
+
+  /**
+   * 回收刚 acquire 却无消息即断连的会话（F7-P3）：冷加载数百 ms 期间客户端已走,
+   * 曾让零消息会话永久驻留 records+metaDir（历史列表幽灵行,无回收路径）。
+   * 调用方负责先确认 messages 为空;这里只保证 dispose 与侧车一并清掉。
+   * @param {string} id
+   */
+  drop(id) {
+    const rec = this.records.get(id)
+    if (!rec) return
+    this.records.delete(id)
+    clearPendingForSession(id)
+    try {
+      rec.session.dispose()
+    } catch {
+      /* 已释放 */
+    }
+    try {
+      rmSync(join(config.metaDir, `${id}.json`))
+    } catch {
+      /* 侧车本就不存在 */
+    }
   }
 
   /** 全量释放（进程退出时） */

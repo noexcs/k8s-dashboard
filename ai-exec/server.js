@@ -214,7 +214,14 @@ async function handleChat(req, res) {
 
   // 冷加载（_build 最慢数百 ms）期间客户端已走（F2-P3）：'close' 不重放，writeHead 之后
   // 才注册的监听器对早到的断连永不触发——不起 run，否则无消费者跑完整轮、写工具照执行
-  if (res.destroyed) return
+  if (res.destroyed) {
+    // F7-P3:acquire 已经完成才发现在途期客户已走——零消息会话顺手回收,
+    // 否则盘上幽灵行（records+metaDir）永不消失;有消息（续流/恢复）不动
+    try {
+      if ((rec.session.messages?.length ?? 0) === 0) registry.drop(rec.id)
+    } catch { /* 回收失败只留幽灵行,不炸请求 */ }
+    return
+  }
   // SSE 响应头（Go 反代侧逐帧 flush，这里 Node 端 res.write 即发出）
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
@@ -319,8 +326,11 @@ async function handleChat(req, res) {
   // 合法 handoff 中前一归属方收尾在同一广播迭代内先执行（其订阅在先），接管时 owner 已 null，
   // 故「owner 非 null 且非自己」才拒；陈旧 owner 的唯一源（owner 断连）由 close 同步清补齐。
   adapter.onActivate = () => {
-    if (rec.owner !== null && rec.owner !== reqId) return
+    // 激活即本条消息已投递（observer 门只认自己的 user message_end）——撤回窗口结束。
+    // 必须早于归属拒绝 return（F7-P3）:同文本双请求中被拒的一度消息照常被前一 run
+    // 消化,标志停 true 会在其断连时冒充 pendingMessageCount===1 误 clearQueue 删别人
     myPromptQueued = false
+    if (rec.owner !== null && rec.owner !== reqId) return
     rec.owner = reqId
     rec.sseRef.write = write
     rec.sseRef.onPause = () => adapter.finishEarly()
@@ -344,6 +354,9 @@ async function handleChat(req, res) {
     // queued：流继续，adapter 在本条消息投递后转发、agent_settled 收尾（onFinished 关流）。
     // null：agent_settled 广播窗口内被 pi 延迟执行（_deferredSettledActions），
     //       run 稍后照常开始，observer 门会在 user 消息投递时激活。
+    // F7-P3:null 同 queued 皆可撤回——断连时 close 若判 owner!==reqId 且标志 false,
+    // 延迟 run 会对着死流跑完整轮;置 true 后断连走 clearQueue 撤回（count===1 护栏不变）
+    if (phase === null) myPromptQueued = true
     return
   }
 
@@ -576,6 +589,9 @@ const inspectInflight = new Map()
 const recentClusters = new Map()
 /** @param {string} cluster */
 function touchRecentCluster(cluster) {
+  // F7-P3:?cluster= 是任意查询串:乱码名曾直接进 LRU,8 格满员把真集群挤出后台扫描,
+  // watchdog 还去探垃圾 endpoint。kubecontext 名 = DNS label 子集,白名单外一律不进
+  if (typeof cluster !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(cluster)) return
   recentClusters.set(cluster, Date.now())
   if (recentClusters.size > 8) {
     const oldest = [...recentClusters.entries()].sort((a, b) => a[1] - b[1])[0]
@@ -958,19 +974,14 @@ async function route(req, res) {
     sendJson(res, r.ok ? 200 : 400, r)
     return
   }
-  if (req.method === 'GET' && p === '/capacity') {
-    const { clusterCapacity } = await import('./lib/capacity.js')
-    const c = await clusterCapacity(url.searchParams.get('cluster') || 'default')
-    // 失败就是 5xx：包成 200 会让前端 retry:0 + staleTime 组合把失败演成一整班不刷新的「–」
-    sendJson(res, c ? 200 : 502, c ?? { error: 'capacity unavailable（后端集群不可达或无权限）' })
-    return
-  }
   if (req.method === 'POST' && p === '/audit') return await handleAudit(req, res)
   // 待批准写操作清单（FAB 角标：「等你批准」是值班真待办，不能只活在聊天面板里）
   if (req.method === 'GET' && p === '/pending') {
     const cluster = url.searchParams.get('cluster')
     const items = pendingItems().filter((it) => !cluster || it.cluster === cluster)
-    return sendJson(res, 200, { items })
+    // F7-P3:toolCallId/sessionId 全前端无消费方（Fab 只读 cluster/kind/name/ts），
+    // 曾把服务端内部 id 广播到任意同源 GET——清单收敛到实际契约
+    return sendJson(res, 200, { items: items.map(({ toolCallId, sessionId, ...pub }) => pub) })
   }
   if (req.method === 'GET' && p === '/disposition') {
     return sendJson(res, 200, { items: dispList(url.searchParams.get('cluster') ?? 'default') })

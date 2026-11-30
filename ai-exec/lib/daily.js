@@ -47,7 +47,9 @@ export function recordDaily(report, diff) {
       cluster: report.cluster,
       ts: report.generatedAt,
       worst: prevWorst,
-      ...(report.water ? { water: report.water } : {}),
+      // F7-P3:本轮无水位（clusterCapacity 内部吞错返回 null,瞬时 403/超时即触发）
+      // 不能把当日早前拿到的水位抹掉——周回看 tooltip 曾因此永久缺格（同 worst 保大数纪律）
+      ...(report.water ? { water: report.water } : prev?.water ? { water: prev.water } : {}),
       // 计数取当日最新一次扫描；added/resolved 取当日累计并集
       findings,
       added: [...new Set([...(prev?.added ?? []), ...(diff?.added ?? [])])].slice(0, 500),

@@ -176,10 +176,11 @@ export async function resolveModel(modelId) {
   const active = activeLlm()
   if (normalized.includes('/')) {
     const [prov = LLM_PROVIDER, ...rest] = normalized.split('/')
-    const id = rest.join('/')
-    const model = rt.getModel(prov, id)
+    const model = rt.getModel(prov, rest.join('/'))
     if (model) return model
-    throw new Error(`模型不可用：${modelId}（当前目录：${allModelIds().join(', ') || '空'}）`)
+    // F7-P3:网关型裸 id 本身就含 '/'（deepseek/deepseek-chat——overrides 明面支持
+    // one-api/OpenRouter 形态）。旧版一律当 provider 前缀切,解析失败还把正确 id
+    // 打进「模型不可用」文案。前缀不命中改走下方裸 id 目录序,两头都不误伤
   }
   // 裸 id：active provider 优先，其次目录序——旧前端/旧会话只带模型名不受影响
   const activeKey = providerKey(active.providerId)

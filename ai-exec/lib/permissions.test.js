@@ -144,6 +144,11 @@ test('isAutoAllowedGenericRead 拦 secrets 读取、明文解码与非 GET', () 
   // 形状异常一律保守走门
   assert.equal(isAutoAllowedGenericRead('k8s_get', undefined), false)
   assert.equal(isAutoAllowedGenericRead('k8s_get', {}), false)
+  // F7-P1:WHATWG URL 发送端静默删除控制字符——`secre<LF>ts` 落地就是 secrets 段,
+  // 判定必须先剥控制字符（与 assertClusterPath 同归一口径）,否则 confirm 档免批直通
+  assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/namespaces/prod/secre\nts' }), false)
+  assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/namespaces/prod/sec\trets' }), false)
+  assert.equal(isAutoAllowedGenericRead('k8s_request', { method: 'GET', apiPath: '/api/v1/sec%09rets' }), false)
   // 其他工具不受 smart 门影响
   assert.equal(isAutoAllowedGenericRead('delete_resource', { apiPath: '/api/v1/services' }), false)
 })

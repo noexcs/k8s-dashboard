@@ -93,9 +93,14 @@ export function isAutoAllowedGenericRead(name, params) {
  */
 function hitsSecretsSegment(apiPath) {
   const raw = apiPath.split('?')[0] ?? ''
+  // F7-P1:URL 解析会静默删除控制字符——`secre<LF>ts` 在发送端就是 secrets 段。
+  // 判定前先剥控制字符(与 assertClusterPath 同一归一口径),同源三闸一并收紧
+  const norm = raw.replace(/[\x00-\x20\x7f]/g, '')
+  if (norm.toLowerCase().split('/').includes('secrets')) return true
   if (raw.toLowerCase().split('/').includes('secrets')) return true
   try {
-    return decodeURIComponent(raw).toLowerCase().split('/').includes('secrets')
+    // 解码串同样先剥控制字符(%09/%0a 解出来的 TAB/LF 也会被 URL 删掉拼段)
+    return decodeURIComponent(raw).replace(/[\x00-\x20\x7f]/g, '').toLowerCase().split('/').includes('secrets')
   } catch {
     return true
   }

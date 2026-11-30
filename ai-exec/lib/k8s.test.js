@@ -30,6 +30,12 @@ const REJECT = [
   '/api/%2e/v1',
   // 归一化后才违规（原始串看着合法）
   '/api/v1/namespaces/default/pods/..%2F..%2Fsecrets',
+  // F7-P1:WHATWG URL 解析静默删除 TAB/LF/CR——拼回 secrets 段,旧表全漏
+  '/api/v1/namespaces/prod/secre\nts',
+  '/api/v1/namespaces/prod/sec\trets',
+  '/api/v1/namespaces/prod/secre\r\ns',
+  '/api/v1/namespaces/prod/secrets\x00',
+  '/api/v1/namespaces/prod/secret s',
 ]
 
 const ALLOW = [
