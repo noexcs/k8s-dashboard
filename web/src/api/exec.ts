@@ -23,6 +23,9 @@ interface ExecOptions {
   tty?: boolean
   /** exec 命令。默认 ['sh']。 */
   command?: string[]
+  /** F32-P3:取消信号覆盖**握手期**——CONNECTING 中 abort 直接 close 掐断拨号
+   * （tailnet 拨号 5–65s 是本仓实测常态,取消此前只在 execPod resolve 后生效) */
+  signal?: AbortSignal
 }
 
 export interface ExecHandle {
@@ -53,7 +56,7 @@ export function execCapture(
   signal?: AbortSignal,
 ): Promise<{ code: number | null; chunks: Uint8Array[]; reason: string }> {
   const { promise, resolve, reject } = Promise.withResolvers<{ code: number | null; chunks: Uint8Array[]; reason: string }>()
-  void execPod(cluster, namespace, pod, container, { tty: false, command })
+  void execPod(cluster, namespace, pod, container, { tty: false, command, signal })
     .then(handle => {
       const chunks: Uint8Array[] = []
       let settled = false
@@ -183,12 +186,20 @@ export function execPod(
   let wsOpen = false
   const openTimer = setTimeout(() => fail(t('pods:dialTimeout')), WS_OPEN_TIMEOUT_MS)
 
-  const fail = (reason: string) => {
+  const fail = (reason: string, err?: Error) => {
     if (settled) return
     settled = true
     clearTimeout(openTimer)
     ws.close()
-    reject(new Error(reason))
+    reject(err ?? new Error(reason))
+  }
+
+  // F32-P3:握手期取消监听必须在 ws 创建处挂——execCapture 的 abort 接线在
+  // execPod resolve 之后,≤90s 握手窗口内用户切页,拨号照做、容器里命令起跑、
+  // WS 白占 90s。AbortError 形状与 capture 路径一致(调用方按 name 静默)
+  if (opts.signal) {
+    if (opts.signal.aborted) fail('exec aborted', new DOMException('execPod aborted', 'AbortError'))
+    else opts.signal.addEventListener('abort', () => fail('exec aborted', new DOMException('execPod aborted', 'AbortError')), { once: true })
   }
 
   const emitExit = (code: number | null, reason: string) => {

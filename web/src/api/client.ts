@@ -421,7 +421,9 @@ function kindOf(resource: string): string | undefined {
       .filter(([, def]) => typeof (def as { resource?: string }).resource === 'string')
       .map(([kind, def]) => [(def as { resource: string }).resource, kind]),
   )
-  return map[resource]
+  // resource 可来自审计/接口的任意串:'constructor' 命中原型会把 Function 当 kind 用
+  // (JSON.stringify 静默丢字段,审计跳详情链接失效)。F32-P3 同纪律
+  return Object.hasOwn(map, resource) ? map[resource] : undefined
 }
 
 /**
@@ -492,8 +494,11 @@ export async function deleteCluster(name: string): Promise<void> {
   if (!res.ok) throw new Error((await res.text()).trim().slice(0, 200) || `HTTP ${res.status}`)
 }
 
-export const podsPath = (ns: string) => `/api/v1/namespaces/${ns}/pods`
-export const eventsPath = (ns: string) => `/api/v1/namespaces/${ns}/events`
+// F32-P3:段级编码补齐——ns 来自 useParams 解码原文(深链 x%3Fq%3D1 → "x?q=1"),
+// 裸插值把路径截断且向代理注入任意 query(assertNoDotSegments 只查 ? 前,拦不住);
+// 与 listPath/itemPath/streamLogs 的 F15-P2 口径对齐
+export const podsPath = (ns: string) => `/api/v1/namespaces/${encodeURIComponent(ns)}/pods`
+export const eventsPath = (ns: string) => `/api/v1/namespaces/${encodeURIComponent(ns)}/events`
 export const namespacesPath = '/api/v1/namespaces'
 
 export type { WatchEvent }

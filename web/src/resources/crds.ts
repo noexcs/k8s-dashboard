@@ -100,7 +100,7 @@ async function discoverCrds(cluster: string): Promise<{ defs: ResourceDef<K8sObj
   // kind 去重按下方既有的 versionScore 择优（非先到即优）
   const seen = new Set<string>()
   const groupVersions = (ext.groups ?? []).flatMap(g => {
-    if (g.name === '' || BUILTIN_GROUPS[g.name] || seen.has(g.name)) return []
+    if (g.name === '' || Object.hasOwn(BUILTIN_GROUPS, g.name) || seen.has(g.name)) return []
     seen.add(g.name)
     const served = (g.versions ?? []).filter(v => v.served !== false).map(v => v.groupVersion)
     const preferred = g.preferredVersion?.groupVersion

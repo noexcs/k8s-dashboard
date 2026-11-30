@@ -229,7 +229,7 @@ function ListBody({
   const canPatch = can(checks[4])
   // 批量重启：仅 RESTARTABLE kind；门随实际动作（rollout 注解=patch 本体；RS=delete pods）
   const canBulkRestart =
-    def.kind in RESTARTABLE && (ROLLOUT_RESTARTABLE[def.kind] ? can(checks[4]) : can(checks[5]))
+    Object.hasOwn(RESTARTABLE, def.kind) && (ROLLOUT_RESTARTABLE[def.kind] ? can(checks[4]) : can(checks[5]))
   // 行级聚合日志入口（Job 首批）：checks[6] 只在 kind=Job 时存在（见上方条件 spread）
   const canRowLogs = def.kind === 'Job' && can(checks[6])
   // Node 列表:注入 metrics-server 用量(registry 列经 NodeUsageContext 读取)。

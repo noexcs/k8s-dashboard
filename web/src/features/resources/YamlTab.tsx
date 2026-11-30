@@ -46,7 +46,14 @@ export function useYamlEdit({ cluster, path }: { cluster: string; path: string }
     setDraft('')
     setApplyError(null)
     setConflict(false)
+    // F32-P3:在途 Apply 的收尾不再归属本页(见 doApply 的 mine() 闸),转圈必须随身份复位
+    setApplying(false)
   }
+  // F32-P3:doApply 异步回写的身份闸数据源——PUT 结果落谁页看渲染期最新身份,
+  // 跨对象在途回写会把 A 的 409/红字弹到 B 上(reloadYaml 还会静默弃 B 草稿)。
+  // 同 F27-P3 ResourceDetailPage aliveRef/identRef 纪律,YAML 写路径曾漏收
+  const activeIdentRef = useRef(`${cluster}|${path}`)
+  activeIdentRef.current = `${cluster}|${path}`
 
   const startEdit = useCallback(() => {
     // F23-P2:GET 未落定时 startEdit 快照 '' 且永不再回放——空编辑器挂着,
@@ -64,6 +71,8 @@ export function useYamlEdit({ cluster, path }: { cluster: string; path: string }
   }, [])
 
   const doApply = useCallback(async () => {
+    const ident = activeIdentRef.current
+    const mine = () => activeIdentRef.current === ident
     setApplying(true)
     setApplyError(null)
     try {
@@ -75,13 +84,15 @@ export function useYamlEdit({ cluster, path }: { cluster: string; path: string }
       // 乐观锁由 API server 校验 resourceVersion
       await putObject(cluster, path, obj, 'YAML 编辑 Apply')
       queryClient.invalidateQueries({ queryKey: ['yaml', cluster, path] })
-      setEditing(false)
+      // toast/缓存失效与位置无关,照发;编辑态回写只认原对象
+      if (mine()) setEditing(false)
       toast.success(t('res:yamlApplied'))
     } catch (err) {
+      if (!mine()) return // 已换对象/离开:A 的失败不许在 B 页弹「冲突」或常驻红字
       if (err instanceof ApiError && err.isConflict) setConflict(true)
       else setApplyError(err instanceof Error ? err.message : String(err))
     } finally {
-      setApplying(false)
+      if (mine()) setApplying(false)
     }
   }, [cluster, path, draft, queryClient, t])
 

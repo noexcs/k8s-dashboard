@@ -61,7 +61,11 @@ function parseQuery(raw: string): { kind: string | null; term: string } {
   const s = raw.trim()
   const m = /^(\S+)\s(.*)$/.exec(s)
   if (m) {
-    const kind = KIND_ALIASES[m[1].toLowerCase()]
+    // F32-P3:KIND_ALIASES 是纯字面量表——输入 'constructor'/'toString' 等前缀命中
+    // Object.prototype 成员(truthy)→「命中别名」判据失真,搜索对全部 kind 过滤成空,
+    // 把「查不了」演成「没有」(同 F30/F31 查表纪律)
+    const aliasKey = m[1].toLowerCase()
+    const kind = Object.hasOwn(KIND_ALIASES, aliasKey) ? KIND_ALIASES[aliasKey] : undefined
     if (kind) return { kind, term: m[2].trim() }
   }
   return { kind: null, term: s }
