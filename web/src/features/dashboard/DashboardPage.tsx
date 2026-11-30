@@ -935,7 +935,7 @@ function RecentChangesCard({ cluster }: { cluster: string }) {
           const e = rw.verb ? { ...rw, verb: normVerbOf(rw.verb) } : rw
           const verb = VERB_LABELS[e.verb ?? ''] ? t(VERB_LABELS[e.verb ?? '']) : e.verb
           // 对象链接与账面同判据：kind 在注册表且有 name 才一跳详情，否则保持纯文本
-          const def = e.kind ? RESOURCE_MAP[e.kind] : undefined
+          const def = e.kind && Object.hasOwn(RESOURCE_MAP, e.kind) ? RESOURCE_MAP[e.kind] : undefined
           const link = def && e.name ? detailRoute(def, e.cluster ?? cluster, e.ns ?? 'cluster', e.name) : null
           return (
             <div key={`${e.ts}|${e.verb}|${e.target ?? ''}`} className={cn(LIST_GRID_ROW, 'h-9 flex last:border-b-0')}>

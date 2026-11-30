@@ -103,6 +103,7 @@ export function PromptInput({
   const formRef = useRef<HTMLFormElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const attachUid = useRef(0)
+  const sendSeq = useRef(0) // F38-P3:发送世代,f.text() 慢读取不得盖过发送清空
   const canSend = value.trim().length > 0 && !busy && !disabled
   // N3：置灰钮必须自带原因（persona 以为没反应连按 3 次）。置灰只有一种现场：没输入内容；
   // AI 未就绪（disabled 属性）时输入框整体禁用，由 serviceNotReady 区域统一说明，
@@ -114,11 +115,13 @@ export function PromptInput({
     if (!canSend) return
     // 无内容的附件不带 content 字段，由调用方决定如何呈现
     onSend(value, files.map(({ name, content }) => (content == null ? { name } : { name, content })))
+    sendSeq.current += 1 // 在途附件读取的落笔自此作废
     setFiles([])
   }
 
   // 附件：文本类文件（≤50KB）读入内容；二进制/超限只留文件名（k8s 场景：贴 YAML 问 AI）
   const addFiles = (list: File[]) => {
+    const seq = sendSeq.current
     void (async () => {
       const items: InternalFile[] = []
       for (const f of list) {
@@ -137,7 +140,9 @@ export function PromptInput({
         attachUid.current += 1
         items.push({ id: `attach-${attachUid.current}`, name: f.name, content: content ?? undefined })
       }
-      setFiles(cur => [...cur, ...items])
+      // F38-P3:iCloud 占位文件等慢读取可达秒级;期间发送→setFiles([]) 已清空,
+      // 无条件落笔会把已发送附件挂回输入框并随下一条重发
+      if (seq === sendSeq.current) setFiles(cur => [...cur, ...items])
     })()
   }
 

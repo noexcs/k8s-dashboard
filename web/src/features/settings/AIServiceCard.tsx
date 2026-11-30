@@ -700,7 +700,13 @@ export function AIServiceCard() {
           <Bell className="size-4 shrink-0 text-muted-foreground" aria-hidden />
           <span className="text-[13px] font-medium">{t('settings:aiNotify')}</span>
           {notifyOn === undefined ? (
-            <Skeleton className="h-5 w-20 rounded-full" />
+            // F38-P3:两条链路皆失败(=ai-exec 不可达)落「–」不演永久加载——
+            // 同卡瓦片在 cfgFail 下已落「–」,徽标骨架是矛盾叙述(F36-P3 同口径)
+            cfgFail ? (
+              <Badge variant="outline" className="min-w-0 shrink text-muted-foreground">–</Badge>
+            ) : (
+              <Skeleton className="h-5 w-20 rounded-full" />
+            )
           ) : (
             // 未配置是中性缺省态，不占 destructive 红（红只留给不可达/失败）
             <Badge variant="secondary" className={cn('min-w-0 shrink', !notifyOn && 'text-muted-foreground')}>

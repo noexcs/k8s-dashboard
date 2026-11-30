@@ -130,10 +130,11 @@ export function ChangeLogPage() {
     const all = [...new Set((q.data ?? []).map((e) => normVerb(e.verb) ?? ''))].filter(Boolean)
     const keep = ['deny', 'expired', 'acked', 'ignored', 'unack'].filter(v => all.includes(v))
     const list = [...keep, ...all.filter(v => !keep.includes(v)).slice(0, 12 - keep.length)].slice(0, 12)
-    // F37-P2：已选 verb 必须在 chip 行里——选「删除」后切时间窗只剩 1 个 verb 时
-    // 整行不渲染,verbFilter 仍生效、表空且全页无清除入口(换集群因重挂才顺带复位)
-    if (verbFilter && !list.includes(verbFilter)) list[0] = verbFilter
-    return { list, hidden: all.length - list.length }
+    // F37-P2 的 list[0]= 强留有双重洞(F38-F1/F2)：挤掉真实 verb(deny 恰排 keep 首位,
+    // 被顶掉后 hidden 谎报 0)；且只剩已选 verb 时 >1 渲染闸仍压整行,筛选生效却无清除
+    // 入口。改头部 prepend 不占名额,hidden 只按 all↔list 计;「筛选生效」本身即行在场资格
+    const shown = verbFilter && !list.includes(verbFilter) ? [verbFilter, ...list] : list
+    return { list: shown, hidden: Math.max(0, all.length - list.length) }
   }, [q.data, verbFilter])
   const verbLabel = (v: string) => (VERB_LABELS[v] ? t(VERB_LABELS[v]) : v)
   // chip 选中态全站统一 primary（caution 在本页语义 = 破坏性动作，不作通用选中色）；focus 环对齐 ui/button
@@ -216,7 +217,7 @@ export function ChangeLogPage() {
           </Button>
         </div>
       </div>
-      {verbs.list.length > 1 && (
+      {(verbs.list.length > 1 || (verbFilter != null && verbs.list.length > 0)) && (
         <div className="mb-2 flex flex-wrap items-center gap-1.5" role="group" aria-label={t('audit:groupAction')}>
           <span className="text-xs text-muted-foreground">{t('audit:groupAction')}</span>
           {verbs.list.map((v) => (
@@ -294,7 +295,7 @@ export function ChangeLogPage() {
         )}
         {rows.map(e => {
           // 有 kind+name 的条目一跳进详情（意图层→对象层；旧条目无 kind 保持纯文本）
-          const def = e.kind ? RESOURCE_MAP[e.kind] : undefined
+          const def = e.kind && Object.hasOwn(RESOURCE_MAP, e.kind) ? RESOURCE_MAP[e.kind] : undefined
           // F9-P3:namespaced 条目缺 ns 时不得伪造 'cluster' 命名空间——AI patch_resource
           // 的 ns 可选（服务端兜底 default）而审计存原始参数,伪造 ns 的深链对存活对象
           // 宣判 404。仓内规范守卫见 registry.tsx/EventsPage,scope 复核后才产链接

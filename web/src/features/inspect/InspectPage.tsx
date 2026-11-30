@@ -100,7 +100,7 @@ function diffKeyRoute(key: string, cluster: string): string | null {
   // 会 404/撞同名无关对象;这两段的差异名单不产路由(纯文本),行内链接另有 instance
   if (section === 'failed-jobs' || section === 'running-jobs') return null
   const k = kind || SECTIONS[section]?.kind
-  const def = k ? RESOURCE_MAP[k] : undefined
+  const def = k && Object.hasOwn(RESOURCE_MAP, k) ? RESOURCE_MAP[k] : undefined
   if (!def || !name) return null
   return detailRoute(def, cluster, ns || 'cluster', name)
 }
@@ -770,7 +770,7 @@ export function InspectPage() {
                   {clean.map((e, ei) => {
                     // 处置接缝：详情链接 + 处置状态 + 问 AI；键与后端 findingKey 同构
                     const kind = entryKind(f.id, e)
-                    const def = kind ? RESOURCE_MAP[kind] : undefined
+                    const def = kind && Object.hasOwn(RESOURCE_MAP, kind) ? RESOURCE_MAP[kind] : undefined
                     // F5-P2:CronJob 归一条目 name=owner 名而 kind=Job——路由按实例名才指得回
                     // 真 Job(按归一名 404;若恰有同名无关 Job 更会静默跳错对象)
                     const routeName = e.instance ?? e.name

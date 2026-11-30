@@ -253,7 +253,10 @@ function RoleRefCell({ roleRef, ns }: { roleRef?: RbacRoleRef; ns: string }) {
   const name = roleRef?.name
   if (!name) return cell(undefined)
   const kind = roleRef?.kind ?? ''
-  const def = RESOURCE_MAP[kind]
+  // F38-P3:hasOwn 纪律第五处——roleRef.kind API 侧无枚举校验,`kind:"toString"`
+  // 命中原型成员拼出 /r/undefined/ 死链(同型已修 GlobalSearch/site-header/
+  // ResourceListPage/crds,本处是这张表最后一处裸查)
+  const def = Object.hasOwn(RESOURCE_MAP, kind) ? RESOURCE_MAP[kind] : undefined
   const resolvable = def && (def.scope === 'cluster' || (ns !== '' && ns !== 'cluster'))
   if (!resolvable) return cell(`${kind}/${name}`, 'font-mono text-xs')
   return (

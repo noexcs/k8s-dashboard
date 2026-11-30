@@ -35,6 +35,20 @@ const read = (cluster: string): Prefs => {
 
 const stores = new Map<string, { v: Prefs; subs: Set<() => void> }>()
 
+// F38-P3:与 useFavorites 同型——store 快照 + write 整键覆写,跨标签页后写者吞
+// 前者偏好。只换 v 不清 subs(subs 是本 tab 的订阅者,删 store 会自断订阅)
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', e => {
+    const prefix = 'k8s-nav:'
+    if (!e.key || !e.key.startsWith(prefix)) return
+    const cluster = e.key.slice(prefix.length)
+    const s = stores.get(cluster)
+    if (!s) return
+    s.v = read(cluster)
+    for (const cb of s.subs) cb()
+  })
+}
+
 const store = (cluster: string) => {
   let s = stores.get(cluster)
   if (!s) {

@@ -146,9 +146,12 @@ export function ChartsTab({
         <Button
           variant="outline"
           onClick={() => {
-            // 引导态下 charts 查询是禁用/无意义的：刷新 = 重新探测仓库列表
-            if (noRepos) void refetchRepos()
-            else void refetch()
+            // 引导态下 charts 查询是禁用/无意义的：刷新 = 重新探测仓库列表。
+            // F38-F3:repoData 在场但这次探测失败(noRepos=false)时表格照跑、
+            // reposProbeFailed 无 Alert 出口——刷新必须同时命中失败的 repos
+            // 查询,否则本 tab 存活期内永不重试
+            if (noRepos || reposProbeFailed) void refetchRepos()
+            if (!noRepos) void refetch()
           }}
           disabled={isFetching || reposFetching}
         >
@@ -169,6 +172,14 @@ export function ChartsTab({
         </div>
       ) : (
         <>
+          {reposProbeFailed && (
+            // F38-F3:「有仓但这次没探成」此前完全静默——表格照渲染过期快照,
+            // 选刚删的仓库装图表必失败且无病因线索
+            <Alert className="mb-3">
+              <AlertTriangle />
+              <AlertDescription>{t('helm:reposStaleNotice')}</AlertDescription>
+            </Alert>
+          )}
           {error != null && (
             <Alert variant="destructive" className="mb-3">
               <AlertTriangle />
