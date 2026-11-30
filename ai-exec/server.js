@@ -202,7 +202,14 @@ async function handleChat(req, res) {
   // 会话级同类自动放行一并作废（批准卡第三键的文案承诺）
   if (permission && !isApprovalContinuation) {
     if (rec.permRef.mode !== permission) clearAutoAllowForSession(rec.id)
-    rec.permRef.mode = /** @type {'readonly' | 'confirm' | 'full'} */ (permission)
+    // 放松档位不得在 run 进行/挂卡期间生效（F3-P2）：permRef 是会话级共享对象，
+    // 批准卡挂着时从输入框发新消息带 full → 当前 run 解冻后所有后续写工具读到 full
+    // 直接放行，逐条批准被跳。收紧（readonly）随时生效；放松推迟到本 run 结束后下一条请求。
+    const cur = rec.permRef.mode
+    const isRelax = permission === 'full' || (permission === 'confirm' && cur === 'readonly')
+    if (!(rec.session.isStreaming && isRelax)) {
+      rec.permRef.mode = /** @type {'readonly' | 'confirm' | 'full'} */ (permission)
+    }
   }
 
   // 冷加载（_build 最慢数百 ms）期间客户端已走（F2-P3）：'close' 不重放，writeHead 之后
@@ -272,6 +279,13 @@ async function handleChat(req, res) {
   res.on('close', () => {
     if (ended) return
     unsubscribe()
+    // 排队未激活的请求断连＝撤回（F3-P2）：pi 的 abort 不清队列（其交互模式自己调
+    // clearQueue），断连者排着的消息会在之后的 run 末尾被投递执行——来路不明的写操作
+    // +webhook 告警，且投递瞬间按「被排队消息接管」掐掉当时在播的流。
+    // pendingMessageCount===1 时队列里唯一一条必是本人这条（多条时不清，别删别人的）。
+    if (myPromptQueued && rec.session.pendingMessageCount === 1) {
+      try { rec.session.clearQueue() } catch { /* 队列状态竞态：清不掉不炸断连清理 */ }
+    }
     if (rec.owner === reqId) {
       // 归属方断连：同步清 owner/sseRef——onActivate 守卫判据要求陈旧 owner 不留（否则挡后续合法接管），
       // 不能等 onFinished 异步收尾；abort 让 run 走 _finish 路径而非僵尸续跑
@@ -286,6 +300,8 @@ async function handleChat(req, res) {
 
   let phase = null
   let promptError = null
+  // 本请求的 prompt 是否还排在 pi 队列里未激活（断连撤回判据用，F3-P2）
+  let myPromptQueued = false
   // run 归属交接（两条激活路径共用）：'started' 经 activate()、排队 run 经 observer 门自激活。
   // 本请求成为 run 归属方：工具执行中的权限通知（写确认帧）走本流；
   // 确认门挂起时经 onPause 提前收尾本流（run 保持 parked，等审批续流）。
@@ -298,6 +314,7 @@ async function handleChat(req, res) {
   // 故「owner 非 null 且非自己」才拒；陈旧 owner 的唯一源（owner 断连）由 close 同步清补齐。
   adapter.onActivate = () => {
     if (rec.owner !== null && rec.owner !== reqId) return
+    myPromptQueued = false
     rec.owner = reqId
     rec.sseRef.write = write
     rec.sseRef.onPause = () => adapter.finishEarly()
@@ -308,6 +325,7 @@ async function handleChat(req, res) {
       streamingBehavior: 'followUp',
       preflightResult: (p) => {
         phase = p
+        if (p === 'queued') myPromptQueued = true
         if (p === 'started') adapter.activate()
       },
     })
@@ -395,12 +413,14 @@ async function handleApprovalContinuation(res, write, finishResponse, rec, appro
     return
   }
 
+  let anyDecided = false
   for (const a of approvals) {
     // 先放行门（false = 门已裁决/已超时/归属不符：忽略，run 已自行推进）——
     // 审计与回帧都必须以放行结果为准（F2-P3）：旧卡重复点「拒绝」或自动拒后再按，
     // decideApproval 已返回 false 却先写了 deny 账，账面出现没发生过的「人拒绝了」
     const decided = decideApproval(a.toolCallId, a.approved, rec.id, typeof a.note === 'string' ? a.note.slice(0, 200) : undefined)
     if (!decided) continue
+    anyDecided = true
     if (!a.approved) {
       // 否决 AI 建议=值班决策：进审计（含理由），与「忽略一条巡检」同等待遇
       const metaItem = pendingItems().find((it) => it.toolCallId === a.toolCallId)
@@ -418,6 +438,13 @@ async function handleApprovalContinuation(res, write, finishResponse, rec, appro
     if (!a.approved) {
       write({ type: 'tool-output-denied', toolCallId: a.toolCallId })
     }
+  }
+  // 一条都没放行＝整张卡是陈旧的（重复提交/超时后点击）：如实收尾（F3-P2）。
+  // 继续挂着会以 observer 身份转发当前任意在飞 run——前端把另一轮的回答并进旧气泡，
+  // 空闲时会话还平白多一个占审批位的死订阅。
+  if (!anyDecided) {
+    adapter.fail('审批已失效或此前已裁决，本续流没有可接管的事件')
+    return
   }
 
   // 客户端在续流中途断开：observer 语义，不中止 run
@@ -644,6 +671,11 @@ async function handleAbort(sessionId, res) {
   const rec = registry.peek(sessionId)
   if (rec && rec.session.isStreaming) {
     await rec.session.abort()
+    // 点「停止」＝撤回排队中的下一条（F3-P2）：abort 不清队列，停止后排着的旧消息
+    // 会在下个 run 末尾复活执行
+    if (rec.session.pendingMessageCount > 0) {
+      try { rec.session.clearQueue() } catch { /* 同上 */ }
+    }
     sendJson(res, 200, { aborted: true })
   } else {
     sendJson(res, 200, { aborted: false })

@@ -79,6 +79,8 @@ interface KindResult {
   def: AnyResourceDef
   items: K8sObject[]
   ok: boolean
+  /** 该 kind 返回条数触到 limit=500（F3-P3）：结果有盲区，「未找到」不许说满 */
+  truncated?: boolean
 }
 
 interface Hit {
@@ -139,6 +141,7 @@ export function GlobalSearch() {
         def: defs[i],
         items: r.status === 'fulfilled' ? r.value.items : [],
         ok: r.status === 'fulfilled',
+        truncated: r.status === 'fulfilled' && r.value.items.length >= 500,
       }))
     },
     // 懒触发：12 kind × 500 对象的首开成本只付给真的要搜的用户（大集群弹窗空转数秒）
@@ -310,7 +313,9 @@ export function GlobalSearch() {
                   <EmptyTitle className="text-[13px]">
                     {tf('core:notFound', { q: q.trim() })}
                   </EmptyTitle>
-                  <EmptyDescription className="text-xs">{t('core:notFoundHint')}</EmptyDescription>
+                  <EmptyDescription className="text-xs">
+                    {(data ?? []).some(k => k.truncated) ? t('core:notFoundCapped') : t('core:notFoundHint')}
+                  </EmptyDescription>
                 </EmptyHeader>
               </Empty>
             ) : (

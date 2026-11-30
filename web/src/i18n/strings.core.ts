@@ -32,6 +32,7 @@ export const STRINGS_CORE: Record<string, Entry> = {
   'core:searching': { zh: '搜索中…', en: 'Searching…' },
   'core:searchMinLen': { zh: '输入至少 2 个字符开始搜索', en: 'Type at least 2 characters to search' },
   'core:searched': { zh: '已搜索 {n} 种资源', en: 'Searched {n} resource types' },
+  'core:notFoundCapped': { zh: '未找到匹配项。注意：每种资源只扫描前 500 条，结果可能不完整——可到对应列表页用筛选器全量查找', en: 'No matches. Note: only the first 500 objects per kind are scanned, results may be incomplete — use the filters on the kind’s list page for a full search' },
   'core:searchedFailed': { zh: '（{f} 种失败）', en: ' ({f} failed)' },
   'core:resultsCount': { zh: '{n} 条结果', en: '{n} results' },
   'core:close': { zh: '关闭', en: 'Close' },

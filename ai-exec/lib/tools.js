@@ -137,11 +137,20 @@ export function createK8sExtension(clusterRef, permRef, sessionId, sseRef) {
               // kind 供审计页跳详情；params 里不带的工具（helm/ssh 类）留空不强猜
               kind: typeof p.kind === 'string' ? p.kind : undefined,
               ns: typeof (p.namespace ?? p.ns) === 'string' ? String(p.namespace ?? p.ns) : undefined,
-              name: typeof p.name === 'string' ? p.name : undefined,
+              // 对象名派生补 pod/node（F3-P2）：exec_pod（ns+pod）此前 target 记成裸命名空间、
+              // drain（node）连 target 都没有——审计里指认不出动了哪个 Pod/节点
+              name: [p.name, p.pod, p.node].find((/** @type {unknown} */ v) => typeof v === 'string'),
               target:
-                [p.namespace ?? p.ns, p.name].filter((/** @type {unknown} */ v) => typeof v === 'string').join('/') ||
+                [p.namespace ?? p.ns, [p.name, p.pod, p.node].find((/** @type {unknown} */ v) => typeof v === 'string')]
+                  .filter((/** @type {unknown} */ v) => typeof v === 'string').join('/') ||
+                (typeof p.node === 'string' ? String(p.node) : undefined) ||
                 apiPathTarget(p.apiPath) ||
                 undefined,
+              // exec 命令进 summary（F3-P2）：exec_pod 的 changed 恒真（ls 也算变更），
+              // 没有 command 的审计条目既看不出干了什么又挤占账本轮换
+              ...(name === 'exec_pod' && Array.isArray(p.command)
+                ? { summary: String(/** @type {unknown[]} */ (p.command).join(' ')).slice(0, 200) }
+                : {}),
             })
           }
           return out

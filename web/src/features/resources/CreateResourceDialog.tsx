@@ -267,10 +267,12 @@ export function CreateResourceDialog({
           createdN += 1
           firstHref ??= detailRoute(def, cluster, useNs, created.metadata.name)
         } catch (e) {
-          // 已存在 → apply 语义：取服务端最新 resourceVersion 覆盖本地值后 PUT
+          // 已存在 → 就地 PUT：取服务端最新 resourceVersion 过乐观锁。注意这是整体替换
+          // （非 SSA 字段合并），文案与审计名如实（F3-P3：曾标 kubectl apply 语义，
+          // 文档没写的字段如 replicas 会被静默打回默认值）
           if (!(e instanceof ApiError) || e.status !== 409) throw e
           const cur = await get<K8sObject>(cluster, itemHref)
-          await putObject(cluster, itemHref, { ...doc.body, metadata: { ...doc.body.metadata, resourceVersion: cur.metadata.resourceVersion } }, '已存在→Apply 覆盖（YAML/编辑器）')
+          await putObject(cluster, itemHref, { ...doc.body, metadata: { ...doc.body.metadata, resourceVersion: cur.metadata.resourceVersion } }, '已存在→整体覆盖 PUT（YAML/编辑器）')
           updatedN += 1
           firstHref ??= detailRoute(def, cluster, useNs, cur.metadata.name)
         }

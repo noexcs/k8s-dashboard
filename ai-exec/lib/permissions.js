@@ -224,9 +224,9 @@ export function gateWriteTool(toolName, ctx) {
   // 不弹卡直接执行；免批不免账，verb 带 `:子动作` 后缀进审计（tools.js 的写账面对
   // dryRun 本就不留痕，rollout status 的条目属既有口径，见 exec.md 风险自审）。
   // readonly 档不放行（与 smart 门同口径：用户显式收紧的契约，写类工具整体拒绝）。
+  const p = /** @type {Record<string, unknown>} */ (ctx.input && typeof ctx.input === 'object' ? ctx.input : {})
   const ro = readOnlySubAction(toolName, ctx.input)
   if (ro) {
-    const p = /** @type {Record<string, unknown>} */ (ctx.input && typeof ctx.input === 'object' ? ctx.input : {})
     const target =
       [p.ns ?? p.namespace, p.name].filter((/** @type {unknown} */ v) => typeof v === 'string').join('/') ||
       (typeof p.apiPath === 'string' ? p.apiPath : typeof p.node === 'string' ? p.node : '')
@@ -243,8 +243,18 @@ export function gateWriteTool(toolName, ctx) {
     } catch { /* 审计失败不拦执行 */ }
     return Promise.resolve({ ok: true })
   }
-  // 再查会话级同类自动放行（批准卡第三键授权过），未命中才发审批帧
-  if (autoAllow.get(ctx.sessionId)?.has(toolName)) return Promise.resolve({ ok: true })
+  // 再查会话级同类自动放行（批准卡第三键授权过），未命中才发审批帧。
+  // 但敏感面永不进名单（F3-P2）：名单按工具名匹配，泛型读工具（k8s_get/k8s_request）
+  // 一旦因普通读取进名单，后续读 Secret 明文/decodeSecret/同路径写都不弹卡——
+  // smart 门只放行非敏感 GET，敏感读恰恰全落在这条 gate 路径上，注释里的承诺此前未实现。
+  const auto = autoAllow.get(ctx.sessionId)
+  if (auto?.has(toolName)) {
+    const ap = typeof p.apiPath === 'string' ? p.apiPath : ''
+    const genericReadTool = toolName === 'k8s_get' || toolName === 'k8s_request'
+    const sensitive = (genericReadTool && hitsSecretsSegment(ap)) || p.decodeSecret === true
+      || (toolName === 'k8s_request' && String(p.method ?? 'GET').toUpperCase() !== 'GET')
+    if (!sensitive) return Promise.resolve({ ok: true })
+  }
   return new Promise((resolve) => {
     /** @type {boolean} */
     let settled = false

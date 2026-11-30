@@ -153,6 +153,8 @@ export function InstallChartDialog({
     setStatus(null)
     const release = it ? releaseName : (ut?.releaseName ?? '')
     const action = it ? 'install' : 'upgrade'
+    // 轮询状态用的 ns 必须与实际写入的一致（新建走自定义 ns 时不能查旧 ns）
+    const relNs = it ? (createNs ? newNs.trim() : ns) : (ut?.namespace ?? ns)
     try {
       if (it) {
         await installRelease(cluster, {
@@ -177,7 +179,7 @@ export function InstallChartDialog({
         if (!mounted.current) return
         toast.info(t('helm:upgradeSubmitted'))
       }
-      const s = await waitForAction(cluster, release, action, 5 * 60_000, next => {
+      const s = await waitForAction(cluster, release, action, relNs, 5 * 60_000, next => {
         if (mounted.current) setStatus(next)
       }, waitCtl.current?.signal)
       if (!mounted.current) return

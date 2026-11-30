@@ -600,7 +600,10 @@ export function buildInsightTools(clusterRef) {
               ...(notes.length > 0 ? { notes } : {}),
             }
           }
-          const evRows = asArr(events.data.items).slice(0, EVENT_CAP)
+          // 先按时间倒序再截断（F3-P3）：未排序 slice 拿的是「任意 15 条」而非最近
+          const evRows = asArr(events.data.items)
+            .sort((/** @type {any} */ a, /** @type {any} */ b) => String(b.lastTimestamp ?? b.eventTime ?? '').localeCompare(String(a.lastTimestamp ?? a.eventTime ?? '')))
+            .slice(0, EVENT_CAP)
           const evs = eventIndex(asArr(events.data.items))
           /** @type {string[]} */ const summary = []
           /** @type {AnomalyPart[]} */ const anomalies = []
@@ -859,7 +862,8 @@ export function buildInsightTools(clusterRef) {
             horizontalpodautoscalers: hpaItems.length,
             jobs: { total: jobItems.length, failed: jobFailed },
             cronjobs: { total: cronItems.length, abnormal: cronBad },
-            warningEvents: { total: asArr(events.data.items).length, listed: evRows.length },
+            // 拉取受 limit=200 截断，「total」不许冒充全量（F3-P3）：capped 明示这是下限
+            warningEvents: { total: asArr(events.data.items).length, listed: evRows.length, ...(asArr(events.data.items).length >= 200 ? { capped: true } : {}) },
           }
           /** @param {string[]} lines @param {number} width @returns {string[]} */
           const capped = (lines, width) => lines.map((s) => cut(s, width))

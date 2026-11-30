@@ -92,9 +92,19 @@ export function FilesTab({
   const loadGen = useRef(0)
   // 上传的 exec handle 存 ref：切走页面时由 cleanup 关闭（Q1#7 exec WS 无取消路径）
   const upExecRef = useRef<ExecHandle | null>(null)
-  useEffect(() => () => {
-    upExecRef.current?.close()
-    upExecRef.current = null
+  // execCapture 的取消源：导航/卸载时 abort，拔留在服务端的僵尸 exec（F3-P3）
+  const execAbortRef = useRef<AbortController | null>(null)
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    execAbortRef.current = new AbortController()
+    return () => {
+      mountedRef.current = false
+      execAbortRef.current?.abort()
+      execAbortRef.current = null
+      upExecRef.current?.close()
+      upExecRef.current = null
+    }
   }, [])
 
   const load = useCallback(
@@ -102,7 +112,7 @@ export function FilesTab({
       setBusy(true)
       setError(null)
       try {
-        const r = await execCapture(cluster, ns, pod, container, ['sh', '-c', `ls -lA ${q(p)} 2>&1`])
+        const r = await execCapture(cluster, ns, pod, container, ['sh', '-c', `ls -lA ${q(p)} 2>&1`], 60_000, execAbortRef.current?.signal)
         if (gen !== loadGen.current) return
         const text = new TextDecoder().decode(decode(r.chunks))
         if (r.code !== 0 || text.includes('No such file') || text.includes('Not a directory')) {
@@ -146,7 +156,7 @@ export function FilesTab({
     const g = ++previewGen.current
     setBusy(true)
     try {
-      const r = await execCapture(cluster, ns, pod, container, ['sh', '-c', `head -c 65536 ${q(full)} 2>&1`])
+      const r = await execCapture(cluster, ns, pod, container, ['sh', '-c', `head -c 65536 ${q(full)} 2>&1`], 60_000, execAbortRef.current?.signal)
       const bytes = decode(r.chunks)
       const binary = bytes.subarray(0, 800).includes(0)
       if (g !== previewGen.current) return
@@ -162,7 +172,7 @@ export function FilesTab({
     const full = joinPath(path, e.name)
     setBusy(true)
     try {
-      const r = await execCapture(cluster, ns, pod, container, ['sh', '-c', `cat ${q(full)}`], 120_000)
+      const r = await execCapture(cluster, ns, pod, container, ['sh', '-c', `cat ${q(full)}`], 120_000, execAbortRef.current?.signal)
       if (r.code !== 0) throw new Error(new TextDecoder().decode(decode(r.chunks)).trim() || `exit ${r.code}`)
       const blob = new Blob([decode(r.chunks).buffer as ArrayBuffer])
       const url = URL.createObjectURL(blob)
@@ -172,9 +182,12 @@ export function FilesTab({
       a.click()
       URL.revokeObjectURL(url)
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err))
+      // 卸载/导航后的 AbortError 不弹（F3-P3：120s 大文件下载期间切页是常规动线）
+      if (mountedRef.current && !(err instanceof DOMException && err.name === 'AbortError')) {
+        toast.error(err instanceof Error ? err.message : String(err))
+      }
     } finally {
-      setBusy(false)
+      if (mountedRef.current) setBusy(false)
     }
   }
 
@@ -196,6 +209,12 @@ export function FilesTab({
         tty: false,
         command: ['sh', '-c', `head -c ${payload.length} | base64 -d > ${q(tmp)} && mv ${q(tmp)} ${q(target)}`],
       })
+      // execPod 在途时切了页：cleanup 已跑完，这里再存的 handle 没人 close、后续
+      // setState 全部落空（F3-P3）——立即关闭并放弃本次上传
+      if (!mountedRef.current) {
+        handle.close()
+        return
+      }
       upExecRef.current = handle
       // holder 对象而非裸变量：闭包赋值不参与 TS 控制流窄化（属性窄化在函数调用处重置）
       const exitRef: { v: { code: number | null; reason: string } | null } = { v: null }

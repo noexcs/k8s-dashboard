@@ -11,7 +11,7 @@
 //   - 除 data/binaryData/stringData 外的所有字段（type、labels、annotations、immutable…）
 //     从服务端最新对象原样 merge，表单不碰不丢；
 //   - immutable=true 的资源 API 上就拒改，编辑无意义 → 触发按钮禁用并说明要先删重建。
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, FileText, Lock, Loader2, Plus, X } from 'lucide-react'
 import { stringify } from 'yaml'
@@ -115,6 +115,11 @@ function decodeText(raw: string): { text: string; bytes: number } | { bytes: num
   }
   // 双条件：少量 U+FFFD 不算二进制（正常文本里也可能混一个），成规模的乱码才判二进制
   if (bad >= 3 && bad / text.length > 0.1) return { bytes: buf.length }
+  // 往返校验兜底（F3-P3）：1-2 个坏字节的短值过得了双条件，但解码已损失——
+  // 保存走 stringData 重新编码，原字节被 U+FFFD 改写（下次以 Pod 拉取认证失败才暴露）。
+  // 重新编码与原 base64 不一致 ⇒ 有损 ⇒ 转只读行（raw 原样带过，绝不重新编码）。
+  const reB64 = btoa(String.fromCharCode(...new TextEncoder().encode(text)))
+  if (reB64 !== raw) return { bytes: buf.length }
   return { text, bytes: buf.length }
 }
 
@@ -222,12 +227,16 @@ export function KeyValueEditor({
   const path = itemPath(def, ns, name)
 
   // 打开瞬间才回填（不用 effect 跟随 obj 身份变化）：编辑中途 watch/refetch 不能把用户已改的表单冲掉
+  const baseRvRef = useRef('')
   const openEditor = () => {
     if (!kind) return
     const parsed = parseObj(kind, obj)
     setRows(parsed.rows)
     setRoData(parsed.roData)
     setRoBinary(parsed.roBinary)
+    // 乐观锁凭据=表单数据所属版本的 RV（F3-P2）：save 时现取的最新 RV 会让 PUT 永远成功，
+    // 并发编辑的后写者静默回退先写者的键，isConflict 分支不可达
+    baseRvRef.current = (obj.metadata as { resourceVersion?: string } | undefined)?.resourceVersion ?? ''
     setConfirm(false)
     setOpen(true)
   }
@@ -327,6 +336,9 @@ export function KeyValueEditor({
       const cur = await get<K8sObject>(cluster, path)
       const base = { ...(cur as unknown as Record<string, unknown>) }
       delete base.status // 只读汇总字段，不必回传
+      // RV 用打开时的定格值：服务端已变（他人保存）→ 409 → 下面的 isConflict 分支
+      // 如实提示；GET 仍负责非表单字段（type/labels/未编辑键）的合并
+      base.metadata = { ...(base.metadata as object ?? {}), resourceVersion: baseRvRef.current }
       await putObject(cluster, path, buildBody(base, kind, rows, roData) as unknown as K8sObject, `${kind} 键值编辑保存`)
       // 有可重启引用方才挂动作（诚实原则：没有可作用对象就不演快捷）；权限细节点击时才点名
       toast.success(

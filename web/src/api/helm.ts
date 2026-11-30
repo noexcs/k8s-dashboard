@@ -333,9 +333,10 @@ export interface HelmActionStatus {
   message?: string
 }
 
-/** 查询异步操作状态。操作刚触发前无记录 → HttpError(500)，调用方按 processing 处理。 */
-function actionStatus(cluster: string, name: string, action: HelmAction): Promise<HelmActionStatus> {
-  return req<HelmActionStatus>(cluster, `/action/status${qs({ name, action })}`)
+/** 查询异步操作状态。操作刚触发前无记录 → HttpError(500)，调用方按 processing 处理。
+ *  namespace 非空时按 ns 作用域键查（后端键含 ns，跨 ns 同名 release 不串台）。 */
+function actionStatus(cluster: string, name: string, action: HelmAction, namespace?: string): Promise<HelmActionStatus> {
+  return req<HelmActionStatus>(cluster, `/action/status${qs({ name, action, namespace })}`)
 }
 
 /**
@@ -347,6 +348,7 @@ export async function waitForAction(
   cluster: string,
   name: string,
   action: HelmAction,
+  namespace: string,
   timeoutMs = 5 * 60_000,
   onPoll?: (s: HelmActionStatus) => void,
   signal?: AbortSignal,
@@ -357,7 +359,7 @@ export async function waitForAction(
     if (signal?.aborted) throw abortErr()
     let s: HelmActionStatus
     try {
-      s = await actionStatus(cluster, name, action)
+      s = await actionStatus(cluster, name, action, namespace)
     } catch (e) {
       // 状态尚未写入（缓存未命中）→ 视作 processing
       if (e instanceof HttpError && e.status === 500) {

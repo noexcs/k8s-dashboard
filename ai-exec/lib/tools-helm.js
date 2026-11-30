@@ -218,7 +218,7 @@ export function buildHelmTools(clusterRef) {
             signal,
           })
           helmTriggered(status, body)
-          const actionStatus = await helmActionStatus(cluster(), params.name, 'install', signal)
+          const actionStatus = await helmActionStatus(cluster(), params.name, 'install', ns, signal)
           return { name: params.name, namespace: ns, chart: params.chart, version: params.version || 'latest', triggered: true, actionStatus }
         })
         return result(data)
@@ -270,7 +270,7 @@ export function buildHelmTools(clusterRef) {
             signal,
           })
           helmTriggered(status, body)
-          const actionStatus = await helmActionStatus(cluster(), params.name, 'upgrade', signal)
+          const actionStatus = await helmActionStatus(cluster(), params.name, 'upgrade', params.ns, signal)
           return { name: params.name, namespace: params.ns, chart, version, triggered: true, actionStatus }
         })
         return result(data)
@@ -293,7 +293,7 @@ export function buildHelmTools(clusterRef) {
             signal,
           })
           helmTriggered(status, body)
-          const actionStatus = await helmActionStatus(cluster(), params.name, 'uninstall', signal)
+          const actionStatus = await helmActionStatus(cluster(), params.name, 'uninstall', params.ns, signal)
           return { name: params.name, namespace: params.ns, triggered: true, actionStatus }
         })
         return result(data)
@@ -317,7 +317,7 @@ export function buildHelmTools(clusterRef) {
             signal,
           })
           helmTriggered(status, body)
-          const actionStatus = await helmActionStatus(cluster(), params.name, 'rollback', signal)
+          const actionStatus = await helmActionStatus(cluster(), params.name, 'rollback', params.ns, signal)
           return { name: params.name, namespace: params.ns, toRevision: params.toRevision, triggered: true, actionStatus }
         })
         return result(data)

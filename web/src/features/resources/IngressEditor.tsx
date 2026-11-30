@@ -9,7 +9,7 @@
 //   - rule.host 留空 = 匹配所有 host（仅按 path 转发），预览里不写 host 键；
 //   - defaultBackend 与 rules 可共存（未命中规则的请求兜底），不是二选一。
 // 保存：编辑先 GET 最新 resourceVersion 再 PUT（乐观锁，409 明确提示重开）；新建 POST collection。
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { stringify as yamlStringify } from 'yaml'
 import { AlertTriangle, Globe, Loader2, Plus, X } from 'lucide-react'
@@ -620,10 +620,13 @@ export function IngressEditor({
   const isEdit = obj !== undefined
 
   // 打开瞬间才回填（不用 effect 跟随 obj 身份变化）：编辑中途 watch/refetch 不能把用户已改的表单冲掉
+  const baseRvRef = useRef('')
   const openEditor = () => {
     const next = obj ? parseObj(obj) : defaultForm()
     if (obj && name) next.name = name
     setForm(next)
+    // 乐观锁凭据=表单所属版本（F3-P2）：save 现取最新 RV 会静默覆盖并发编辑者
+    baseRvRef.current = (obj?.metadata as { resourceVersion?: string } | undefined)?.resourceVersion ?? ''
     setConfirm(false)
     setOpen(true)
   }
@@ -687,7 +690,7 @@ export function IngressEditor({
             ...meta,
             name: cur.metadata.name,
             namespace: ns,
-            resourceVersion: cur.metadata.resourceVersion,
+            resourceVersion: baseRvRef.current || cur.metadata.resourceVersion,
           },
           spec: { ...passthrough, ...(asRecord(body.spec) ?? {}) },
         } as unknown as K8sObject, 'Ingress 表单保存')

@@ -8,7 +8,7 @@
 //   - 规则内 from/to 缺省 = 放行全部来源（与「一条规则都没有」相反），UI 单独提示。
 // 保存：编辑先 GET 最新 resourceVersion 再 PUT（乐观锁，409 明确提示重开）；新建 POST collection。
 // YAML 生成器自带（YamlTab 只导出 load/parse，没有 dump），输出 block 风格，可被 yaml 包往返。
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, Loader2, Plus, ShieldCheck, Wand2, X } from 'lucide-react'
 import { toast } from 'sonner'
@@ -641,12 +641,15 @@ export function NetworkPolicyEditor({
   const isEdit = obj !== undefined
 
   // 打开瞬间才回填（不用 effect 跟随 obj 身份变化）：编辑中途 watch/refetch 不能把用户已改的表单冲掉
+  const baseRvRef = useRef('')
   const openEditor = () => {
     const next = obj ? parseObj(obj) : defaultForm()
     if (obj && name) next.name = name
     setForm(next)
     setNameDirty(false)
     setSubmitAttempted(false)
+    // 乐观锁凭据=表单所属版本（F3-P2）：save 现取最新 RV 会静默覆盖并发编辑者的规则
+    baseRvRef.current = (obj?.metadata as { resourceVersion?: string } | undefined)?.resourceVersion ?? ''
     setConfirm(false)
     setOpen(true)
   }
@@ -692,8 +695,8 @@ export function NetworkPolicyEditor({
     setBusy(true)
     try {
       if (isEdit) {
-        // 表单不带 resourceVersion：保存前取服务端最新值，避免覆盖他人刚做的改动；
-        // r10 低-1：metadata 整体透传(仅去 managedFields)，ownerReferences/finalizers 不再被重组丢弃
+        // 表单值来自打开时的对象：RV 用定格值而非现取值（F3-P2），他人已改 → 409 冲突提示；
+        // GET 仍负责 metadata 透传（仅去 managedFields），ownerReferences/finalizers 不丢
         const cur = await get<K8sObject>(cluster, path)
         const { managedFields: _mf, ...meta } = cur.metadata as unknown as Record<string, unknown>
         void _mf
@@ -703,7 +706,7 @@ export function NetworkPolicyEditor({
             ...meta,
             name: cur.metadata.name,
             namespace: ns,
-            resourceVersion: cur.metadata.resourceVersion,
+            resourceVersion: baseRvRef.current || cur.metadata.resourceVersion,
           },
         } as unknown as K8sObject, 'NetworkPolicy 表单保存')
         toast.success(tf('np:savedUpdate', { name: cur.metadata.name }))

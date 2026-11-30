@@ -34,7 +34,7 @@ function pct(part, whole) {
 
 // ---------- K8s 最小类型（只声明本模块用到的字段） ----------
 
-/** @typedef {object} K8sCondition @property {string} type @property {string} status @property {string} [reason] @property {string} [message] @property {string} [lastHeartbeatTime] */
+/** @typedef {object} K8sCondition @property {string} type @property {string} status @property {string} [reason] @property {string} [message] @property {string} [lastHeartbeatTime] @property {string} [lastTransitionTime] */
 
 /**
  * @typedef {object} K8sNode
@@ -134,7 +134,9 @@ function podRequests(p) {
       if (m1 != null) im = Math.max(im, m1)
     }
     // 没声明过该维度时保持 null（显示 '-'），别冒充 0 承诺
-    return { cpu: anyCpu || ic > 0 ? cpu + ic : null, memory: anyMem || im > 0 ? mem + im : null }
+    // kubelet 有效请求 = max(Σcontainers, max(initContainers))，不是两者相加（F3-P3）：
+    // init 串行执行完才起主容器；相加把「还能塞几个副本」系统性算少、容量卡跟着错
+    return { cpu: anyCpu || ic > 0 ? Math.max(cpu ?? 0, ic) : null, memory: anyMem || im > 0 ? Math.max(mem ?? 0, im) : null }
   }
   return { requests: sum('requests'), limits: sum('limits') }
 }
@@ -239,7 +241,7 @@ export function buildNodeTools(clusterRef) {
             /** @type {Promise<{ items: K8sPod[] }>} */ (
               list(cluster(), '/api/v1/pods', { fieldSelector: `spec.nodeName=${name},status.phase!=Succeeded` }, signal)
             ),
-            /** @type {Promise<{ items: Array<{ type?: string; reason?: string; message?: string; lastTimestamp?: string; count?: number }> }>} */ (
+            /** @type {Promise<{ items: Array<{ type?: string; reason?: string; message?: string; lastTimestamp?: string; eventTime?: string; count?: number }> }>} */ (
               list(cluster(), '/api/v1/events', { fieldSelector: `involvedObject.kind=Node,involvedObject.name=${name}` }, signal)
             ),
             // metrics 缺失是常态（metrics-server 未装）：失败置 null，不让整个 view 失败
@@ -313,7 +315,8 @@ export function buildNodeTools(clusterRef) {
               message: cd.message?.slice(0, 200) ?? null,
               lastHeartbeat: cd.lastHeartbeatTime ?? null,
             })),
-            readySince: readyCond?.lastHeartbeatTime ?? node.metadata.creationTimestamp ?? null,
+            // lastHeartbeat 稳态下持续刷新，「就绪时长」恒显示刚刚；翻转时刻才是语义（F3-P3）
+            readySince: readyCond?.lastTransitionTime ?? node.metadata.creationTimestamp ?? null,
             nodeInfo: node.status?.nodeInfo ?? null,
             addresses: node.status?.addresses ?? [],
             capacity: node.status?.capacity ?? null,
@@ -336,7 +339,10 @@ export function buildNodeTools(clusterRef) {
             pods: podRows,
             warningEvents: eventsRes.items
               .filter((e) => e.type === 'Warning')
-              .slice(-10)
+              // 最近 N 条必须先排序（F3-P3）：apiserver 不保证 events 按时间返回，
+              // 未排序 slice(-10) 拿到的是「随机 10 条」而非最近
+              .sort((a, b) => String(b.lastTimestamp ?? b.eventTime ?? '').localeCompare(String(a.lastTimestamp ?? a.eventTime ?? '')))
+              .slice(0, 10)
               .map((e) => ({ reason: e.reason, message: e.message?.slice(0, 200), count: e.count ?? 1, last: e.lastTimestamp ?? null })),
           }
         })
@@ -487,7 +493,13 @@ export function buildNodeTools(clusterRef) {
             else if (status === 429) {
               const msg = body && typeof body === 'object' ? /** @type {{ message?: string }} */ (body).message : undefined
               blocked.push({ pod, reason: typeof msg === 'string' ? msg.slice(0, 200) : 'Eviction API 拒绝（PDB 预算不足）' })
-            } else if (status === 404) evicted.push(pod) // 已消失算成功
+            } else if (status === 404) {
+              // 只有「该 Pod 不存在」才算驱逐成功（F3-P3）：未注册 policy/v1 的旧集群上
+              // eviction 端点本身 404，一律算成功等于零驱逐报全成功
+              const r = body && typeof body === 'object' ? /** @type {{ reason?: string }} */ (body).reason : undefined
+              if (r === 'NotFound') evicted.push(pod)
+              else failed.push({ pod, reason: 'Eviction API 404 且非 Pod 不存在（集群可能未注册 policy/v1），未执行驱逐' })
+            }
             else {
               const msg = body && typeof body === 'object' ? /** @type {{ message?: string }} */ (body).message : undefined
               failed.push({ pod, reason: typeof msg === 'string' ? msg.slice(0, 200) : `HTTP ${status}` })

@@ -473,19 +473,19 @@ export function sleep(ms, signal) {
  * 实测：只查一次会稳定拿到 processing（后端异步还没落库），模型因此连查 4 次
  * helm_releases 并去翻 helm secret 猜结果；而失败原因（如「repo bitnami not found」）
  * 就在同一响应的 message 里，之前被丢掉，模型只能自己猜。
- * @param {string} cluster @param {string} name
- * @param {'install' | 'upgrade' | 'uninstall' | 'rollback'} action
+ * @param {string} cluster @param {string} name @param {'install' | 'upgrade' | 'uninstall' | 'rollback'} action
+ * @param {string} namespace ns 作用域状态键（F3-P3）：后端键含 ns，跨 ns 同名 release 状态互不串台
  * @param {AbortSignal | undefined} [signal]
  * @returns {Promise<{ status: string; message?: string }>}
  */
-export async function helmActionStatus(cluster, name, action, signal) {
+export async function helmActionStatus(cluster, name, action, namespace, signal) {
   /** @type {{ status: string; message?: string } | null} */
   let last = null
   for (let i = 0; i < 6; i++) {
     if (i > 0) await sleep(1500, signal)
     try {
       const { status, body } = await request(cluster, 'GET', '/helm/action/status', {
-        params: { name, action },
+        params: { name, action, namespace },
         signal,
       })
       if ((status === 200 || status === 202) && body && typeof body === 'object') {

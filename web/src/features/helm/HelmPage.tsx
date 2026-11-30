@@ -403,7 +403,7 @@ function HelmDetailPage({ cluster, ns, name }: { cluster: string; ns: string; na
       await uninstallRelease(cluster, ns, name)
       if (!mounted.current) return
       toast.info(tf('sys:uninstalling', { name }))
-      const s = await waitForAction(cluster, name, 'uninstall', 5 * 60_000, undefined, waitCtl.current?.signal)
+      const s = await waitForAction(cluster, name, 'uninstall', ns, 5 * 60_000, undefined, waitCtl.current?.signal)
       if (!mounted.current) return
       if (s.status === 'success') {
         toast.success(tf('sys:uninstalled', { name }))
@@ -430,7 +430,7 @@ function HelmDetailPage({ cluster, ns, name }: { cluster: string; ns: string; na
       await rollbackRelease(cluster, ns, name, revision)
       if (!mounted.current) return
       toast.info(tf('sys:rollingBack', { name, rev: revision }))
-      const s = await waitForAction(cluster, name, 'rollback', 5 * 60_000, undefined, waitCtl.current?.signal)
+      const s = await waitForAction(cluster, name, 'rollback', ns, 5 * 60_000, undefined, waitCtl.current?.signal)
       if (!mounted.current) return
       if (s.status === 'success') {
         toast.success(tf('sys:rolledBack', { rev: revision }))

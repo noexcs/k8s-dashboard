@@ -288,7 +288,13 @@ export function buildDeployTools(clusterRef) {
             return (o.status?.updatedNumberScheduled ?? 0) >= d && (o.status?.numberReady ?? 0) >= d
           }
           const want = o.spec?.replicas ?? 0
-          return (o.status?.updatedReplicas ?? 0) >= want && (o.status?.readyReplicas ?? 0) >= want
+          // updatedReplicas=新 RS 的 Pod 数（不要求 Ready），readyReplicas=全部 RS 汇总——
+          // 单副本滚动（maxSurge=1）首拍新 Pod 还 Pending、老 Pod 顶着 ready 就会误判收敛
+          // （F3-P2）。补 kubectl 口径：可用副本达标 且 总副本数≤更新数（旧副本已全部终止）
+          return (o.status?.updatedReplicas ?? 0) >= want
+            && (o.status?.readyReplicas ?? 0) >= want
+            && (o.status?.availableReplicas ?? 0) >= want
+            && (o.status?.replicas ?? 0) <= (o.status?.updatedReplicas ?? 0)
         }
         const data = await safe(async () => {
           let last = null

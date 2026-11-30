@@ -280,7 +280,7 @@ export const STRINGS_RES: Record<string, Entry> = {
   'res:apply': { zh: '应用', en: 'Apply' },
   'res:create': { zh: '创建', en: 'Create' },
   'res:createTitle': { zh: 'YAML 创建 / Apply', en: 'Create / Apply YAML' },
-  'res:createDesc': { zh: '粘贴一个或多个 YAML 文档（--- 分隔，空文档跳过）；已存在的资源就地更新（kubectl apply 语义）；命名空间缺省时使用当前列表页命名空间', en: 'Paste one or more YAML documents (--- separated, empty docs skipped); existing resources are updated in place (kubectl apply semantics); namespace defaults to the current list page' },
+  'res:createDesc': { zh: '粘贴一个或多个 YAML 文档（--- 分隔，空文档跳过）；已存在的资源整体覆盖（PUT：文档未写的字段回服务端默认值，非 kubectl apply 的字段合并）；命名空间缺省时使用当前列表页命名空间', en: 'Paste one or more YAML documents (--- separated, empty docs skipped); existing resources are fully replaced (PUT: fields absent from the document fall back to server defaults, not kubectl apply field merging); namespace defaults to the current list page' },
   'res:createBlank': { zh: '空白', en: 'Blank' },
   'res:createSubmit': { zh: '创建', en: 'Create' },
   'res:creating': { zh: '创建中…', en: 'Creating…' },

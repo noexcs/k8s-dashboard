@@ -50,6 +50,7 @@ export function execCapture(
   container: string,
   command: string[],
   timeoutMs = 60_000,
+  signal?: AbortSignal,
 ): Promise<{ code: number | null; chunks: Uint8Array[]; reason: string }> {
   const { promise, resolve, reject } = Promise.withResolvers<{ code: number | null; chunks: Uint8Array[]; reason: string }>()
   void execPod(cluster, namespace, pod, container, { tty: false, command })
@@ -62,11 +63,25 @@ export function execCapture(
         handle.close()
         reject(new Error(t('pods:execTimeout')))
       }, timeoutMs)
+      // 调用方取消要拔 WS（F3-P3）：execCapture 此前无取消路径，切页/导航后僵尸 exec
+      // 最长跑到 120s 超时——api/exec 头注「调用方切页后自行 close」的约定这里断了
+      const onAbort = () => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        handle.close()
+        reject(new DOMException('execCapture aborted', 'AbortError'))
+      }
+      if (signal) {
+        if (signal.aborted) return onAbort()
+        signal.addEventListener('abort', onAbort, { once: true })
+      }
       handle.onOutput(c => chunks.push(c))
       handle.onExit((code, reason) => {
         if (settled) return
         settled = true
         clearTimeout(timer)
+        signal?.removeEventListener('abort', onAbort)
         resolve({ code, chunks, reason })
       })
     })
