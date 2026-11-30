@@ -473,9 +473,10 @@ export function PodDetailPage() {
 
         <TabsContent value="logs" className="min-h-0 flex-1">
           <LogsView
-            // F7-P3:Pod→Pod 同路由 pattern 复用实例——container 只在首挂载取
-            // containers[0],带着旧 Pod 的容器名直连新 Pod → apiserver 400 假故障红框
-            key={pod!}
+            // F7-P3:Pod->Pod 同路由 pattern 复用实例--container 只在首挂载取
+            // containers[0],带着旧 Pod 的容器名直连新 Pod -> apiserver 400 假故障红框
+            // F8-P3:ClusterSwitcher 保后缀切集群同样复用,旧容器名跨集群照撞 400 → key 并入 cluster
+            key={`${cluster!}/${pod!}`}
             cluster={cluster!}
             ns={ns!}
             pod={pod!}
@@ -485,7 +486,7 @@ export function PodDetailPage() {
 
         <TabsContent value="terminal" className="min-h-0 flex-1">
           <TerminalView
-            key={`${pod!}-${debugName ?? 'main'}`}
+            key={`${cluster!}/${pod!}-${debugName ?? 'main'}`}
             initial={debugName ?? undefined}
             cluster={cluster!}
             ns={ns!}

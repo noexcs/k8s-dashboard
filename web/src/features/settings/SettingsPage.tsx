@@ -176,15 +176,21 @@ function ColorField({ label, hint, className, presets, value, onPick, preview, d
 // 未自定义时滑杆停在工程默认值上（Tailwind 基准）；拖回默认 = 该项清零（交还主题）
 const RADIUS_DEFAULT = 5
 const DENSITY_DEFAULT = 4
-// 主题层生效像素(apply() 同步跑过后的 computed;面板随 useTheme 重渲拿到新主题值);
-// dist 主题块值为 rem,px/rem 自适应换算
-const livePx = (name: string, fallback: number) => {
+// 主题人格档生效像素（临时摘掉用户 inline 覆盖再读 computed，同步读写回、单线程无竞态窗口）;
+// F8-P3:曾直读 live computed——useTheme.apply 的覆盖写的正是同一变量，覆盖存在时
+// 「主题值」≡覆盖值，滑杆 onChange 的「拖回主题值即清覆盖」比较恒假，主题联动失效
+// （2026-11 修复目标名存实亡）。px/rem 自适应：dist 主题块值为 rem
+const themeBasePx = (name: string, fallback: number) => {
   if (typeof document === 'undefined') return fallback
-  const raw = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+  const el = document.documentElement
+  const prev = el.style.getPropertyValue(name)
+  if (prev) el.style.removeProperty(name)
+  const raw = getComputedStyle(el).getPropertyValue(name).trim()
+  if (prev) el.style.setProperty(name, prev)
   const v = parseFloat(raw)
   if (!Number.isFinite(v)) return fallback
   if (!raw.endsWith('rem')) return v
-  return v * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16)
+  return v * (parseFloat(getComputedStyle(el).fontSize) || 16)
 }
 const FONT_DEFAULT = 100
 
@@ -244,8 +250,8 @@ export function SettingsPage() {
   const { lang, setLang } = useLang()
   const { theme, setTheme, resolved, id, setThemeId, custom, setCustom, resetCustom } = useTheme()
   // 未覆盖的滑杆回显主题人格档生效值(锐角/柔圆主题各显示自己的档),拖到同值即清覆盖
-  const themeRadiusPx = livePx('--dt-radius-base', RADIUS_DEFAULT)
-  const themeDensityPx = livePx('--dt-spacing-scale-default', DENSITY_DEFAULT)
+  const themeRadiusPx = themeBasePx('--dt-radius-base', RADIUS_DEFAULT)
+  const themeDensityPx = themeBasePx('--dt-spacing-scale-default', DENSITY_DEFAULT)
   const themeOpt = THEME_OPTIONS.find(o => o.value === theme)!
   const langOpt = LANGS.find(o => o.value === lang) ?? LANGS[0]
   const overrideCount = Object.keys(custom).length

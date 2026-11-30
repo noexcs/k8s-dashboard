@@ -46,6 +46,16 @@ export function PromSettingsCard({ id }: { id?: string }) {
   const queryClient = useQueryClient()
   const [cfg, setCfg] = useState<Form>(() => toForm(readPromConfig(cluster)))
   const [saved, setSaved] = useState(() => !!readPromConfig(cluster))
+  // F8-P2:/c/:cluster/settings 单 pattern，ClusterSwitcher 保后缀原位替换 → 本实例
+  // 跨集群复用，而 cfg/saved 只在挂载时读旧集群：页眉 A→B 后表单谎报 A 的 URL、
+  // stored(B) 为空判 dirty，零编辑单击保存就把 A 配置写进 B 槽。切集群即刻
+  // 派生重置（渲染期赋值，React 官方 derived-state 姿势，hook 数不变）
+  const [formCluster, setFormCluster] = useState(cluster)
+  if (formCluster !== cluster) {
+    setFormCluster(cluster)
+    setCfg(toForm(readPromConfig(cluster)))
+    setSaved(!!readPromConfig(cluster))
+  }
   const [confirmClear, setConfirmClear] = useState(false)
   const clearTimer = useRef<number | undefined>(undefined)
   // Q1#13：noStore 与卸载清理上移到早退之前——hook 数在单次挂载内恒定是本页不变量，

@@ -253,6 +253,11 @@ export function AIServiceCard() {
     void q.refetch()
   }
   const testProvider = async (arg: { id?: string; baseUrl: string; apiKey?: string; api: string }, slot: string) => {
+    // F8-P3:同槽位探测可被慢响应晚到覆写（autoProbe 无 busy 门,改址后旧地址的慢探测
+    // 仍会把「可用/失败·N 模型」写回新地址槽）。代际号:只有发起时的最新一代能落笔
+    const gen = (probeGenRef.current[slot] ?? 0) + 1
+    probeGenRef.current[slot] = gen
+    const stale = () => probeGenRef.current[slot] !== gen
     setPTests(m => ({ ...m, [slot]: { state: 'busy' } }))
     try {
       const r = await fetch('/ai/config/test-llm', {
@@ -261,6 +266,7 @@ export function AIServiceCard() {
         body: JSON.stringify({ baseUrl: arg.baseUrl, apiKey: arg.apiKey ?? '__KEEP__', api: arg.api, ...(arg.id ? { id: arg.id } : {}) }),
       })
       const d = (await r.json()) as { ok?: boolean; error?: string; models?: ProvModel[] }
+      if (stale()) return d
       setPTests(m => ({ ...m, [slot]: d.ok ? { state: 'ok', models: d.models ?? [] } : { state: 'fail', err: d.error ?? '' } }))
       // 表单态测通且列表还是空的（新建/刚清完）：目录结果直接落列表，一步到位。
       // 落地必须在 updater 里比对当前地址（F1Web P3）：冷启动网关数秒才回，期间用户改址
@@ -275,7 +281,7 @@ export function AIServiceCard() {
       }
       return d
     } catch (e) {
-      setPTests(m => ({ ...m, [slot]: { state: 'fail', err: e instanceof Error ? e.message.slice(0, 100) : '' } }))
+      if (!stale()) setPTests(m => ({ ...m, [slot]: { state: 'fail', err: e instanceof Error ? e.message.slice(0, 100) : '' } }))
       return null
     }
   }
@@ -321,6 +327,8 @@ export function AIServiceCard() {
   }
   // 地址/密钥/格式失焦后自动拉一次模型目录（sig 去重，不重播）；手动「测试连接」保留
   const probeSigRef = useRef('')
+  // F8-P3:每槽位探测代际号,晚到的旧探测不许落笔（见 testProvider）
+  const probeGenRef = useRef<Record<string, number>>({})
   const maybeAutoProbe = (f: null | ProvForm) => {
     if (!f) return
     const baseUrl = f.baseUrl.trim()
