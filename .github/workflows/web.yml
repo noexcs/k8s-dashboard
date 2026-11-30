@@ -55,16 +55,18 @@ jobs:
         run: docker build -f Dockerfile -t k8s-dash:rel .
 
       - name: Assert image contents
+        # F42Infra 三轮残余 P3 当场补:断言对两 tag 循环——rel 不止「建得成」,
+        # 运行面 node ≥ ai-exec engines(22.19)也成事实闸(Dockerfile:69 注释的
+        # apk nodejs 版本断言由 CI 验证);awk 单独成段避 shell 引号嵌套
         run: |
-          docker run --rm --entrypoint sh k8s-dash:ci -c '
-            test -x /headlamp/headlamp-server &&
-            test -f /headlamp/frontend/index.html &&
-            test -d /opt/ai-exec/lib &&
-            ! ls /opt/ai-exec/lib/*.test.js >/dev/null 2>&1
-          '
-          # F42Infra 复核 P3:不只证文件在——node 与真实 ENTRYPOINT 可执行(断言
-          # 本身走 --entrypoint sh,绕不开 ENTRYPOINT 就得显式测它)
-          docker run --rm --entrypoint sh k8s-dash:ci -c '
-            command -v node &&
-            test -x /headlamp/entrypoint.sh
-          '
+          for IMG in k8s-dash:ci k8s-dash:rel; do
+            docker run --rm --entrypoint sh "$IMG" -c '
+              test -x /headlamp/headlamp-server &&
+              test -x /headlamp/entrypoint.sh &&
+              test -f /headlamp/frontend/index.html &&
+              test -d /opt/ai-exec/lib &&
+              ! ls /opt/ai-exec/lib/*.test.js >/dev/null 2>&1
+            '
+            docker run --rm --entrypoint node "$IMG" -p 'process.versions.node' |
+              awk -F. '{exit ($1 > 22 || ($1 == 22 && $2 >= 19)) ? 0 : 1}'
+          done
