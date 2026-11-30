@@ -48,11 +48,21 @@ export function ClusterSettingsCard({ id }: { id?: string }) {
   }
 
   // 新增行闪光确认（库内 [data-flash] 约定）：对比上一帧集群名单，认不出的行闪 400ms
+  // F29-P3:名单未落定(null)时不得让挂载即跑的 effect 把首份名单钉成基线——
+  // 深链/慢网首访 /settings 时全部既有集群齐闪「刚添加」。基线只在 config 数据
+  // 真正换过一轮后建立:ref 恒等于「上一份已渲染名单」,首帧空集 no-flash 由
+  // prevNames 为 null 走空集分支保持(渲染式,不吃 StrictMode 双跑)
   const prevNames = useRef<Set<string> | null>(null)
+  const curNames = clusters.map(c => c.name)
+  const fresh = prevNames.current ? new Set(curNames.filter(n => !prevNames.current!.has(n))) : new Set<string>()
   useEffect(() => {
+    // F29-P3:基线只从非空名单建立——config 未落定时 clusters=[] 是常态,拿它钉基线
+    // 等于首份真实名单「全认不出」:深链/慢网首访 /settings 全部既有集群齐闪
+    // 「刚添加」,null 哨兵的首帧不闪设计被这步播种作废。代价:零集群场景首个
+    // 新增行不闪,少一个视觉反馈远好过整表烟花
+    if (clusters.length === 0) return
     prevNames.current = new Set(clusters.map(c => c.name))
   }, [clusters])
-  const fresh = prevNames.current ? new Set(clusters.map(c => c.name).filter(n => !prevNames.current!.has(n))) : new Set<string>()
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['config'] })
 

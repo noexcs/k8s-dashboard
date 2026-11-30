@@ -111,14 +111,28 @@ class HttpError extends Error {
   }
 }
 
-async function withTimeout(ms: number): Promise<{ signal: AbortSignal; dispose: () => void }> {
+async function withTimeout(ms: number): Promise<{ signal: AbortSignal; dispose: () => void; abort: () => void }> {
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(new Error(t('sys:timeout'))), ms)
-  return { signal: ctrl.signal, dispose: () => clearTimeout(timer) }
+  return {
+    signal: ctrl.signal,
+    dispose: () => clearTimeout(timer),
+    abort: () => ctrl.abort(new DOMException('helm request aborted', 'AbortError')),
+  }
 }
 
-async function req<T>(cluster: string, path: string, init?: RequestInit): Promise<T> {
-  const { signal, dispose } = await withTimeout(BASE_TIMEOUT_MS)
+async function req<T>(cluster: string, path: string, init?: RequestInit, outer?: AbortSignal): Promise<T> {
+  const { signal, dispose, abort } = await withTimeout(BASE_TIMEOUT_MS)
+  // F29-P3:调用方 signal 必须接进 fetch——waitForAction 注释承诺「abort 即刻退出」,
+  // 但 req 独用内部超时信号:abort 落在 in-flight 轮询时 fetch 要等自身 ≤120s 落定、
+  // 已-aborted signal 上的 sleep 监听又永不触发,关弹窗后连接被占最长 ~2min。
+  // 手动串联不用 AbortSignal.any(Safari<17.4 无)
+  let onOuterAbort: (() => void) | undefined
+  if (outer) {
+    if (outer.aborted) throw new DOMException('helm request aborted', 'AbortError')
+    onOuterAbort = abort
+    outer.addEventListener('abort', onOuterAbort, { once: true })
+  }
   try {
     const res = await fetch(`/clusters/${encodeURIComponent(cluster)}/helm${path}`, {
       ...init,
@@ -144,6 +158,7 @@ async function req<T>(cluster: string, path: string, init?: RequestInit): Promis
     return body as T
   } finally {
     dispose()
+    if (outer && onOuterAbort) outer.removeEventListener('abort', onOuterAbort)
   }
 }
 
@@ -335,8 +350,8 @@ export interface HelmActionStatus {
 
 /** 查询异步操作状态。操作刚触发前无记录 → HttpError(500)，调用方按 processing 处理。
  *  namespace 非空时按 ns 作用域键查（后端键含 ns，跨 ns 同名 release 不串台）。 */
-function actionStatus(cluster: string, name: string, action: HelmAction, namespace?: string): Promise<HelmActionStatus> {
-  return req<HelmActionStatus>(cluster, `/action/status${qs({ name, action, namespace })}`)
+function actionStatus(cluster: string, name: string, action: HelmAction, namespace?: string, signal?: AbortSignal): Promise<HelmActionStatus> {
+  return req<HelmActionStatus>(cluster, `/action/status${qs({ name, action, namespace })}`, undefined, signal)
 }
 
 /**
@@ -359,7 +374,7 @@ export async function waitForAction(
     if (signal?.aborted) throw abortErr()
     let s: HelmActionStatus
     try {
-      s = await actionStatus(cluster, name, action, namespace)
+      s = await actionStatus(cluster, name, action, namespace, signal)
     } catch (e) {
       // 状态尚未写入（缓存未命中）→ 视作 processing
       if (e instanceof HttpError && e.status === 500) {

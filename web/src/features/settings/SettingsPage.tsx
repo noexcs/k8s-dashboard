@@ -56,8 +56,11 @@ function useColorChannel(ref: RefObject<HTMLInputElement | null>, preview: (hex:
     const revert = () => {
       if (!dirty) return
       dirty = false
-      el.value = fns.current.committedOf()
+      // F29-P3:顺序必须先擦后读——--primary 经 var 链解析,preview 的 inline 幽灵色
+      // 未擦除前 committedOf() 读回的正是被放弃的颜色(注释承诺「重开面板显示 store
+      // 真值」当场落空)。先 reapplyTheme 擦幽灵,再取 store 真值复位 input
       reapplyTheme()
+      el.value = fns.current.committedOf()
     }
     const onInput = () => {
       dirty = true

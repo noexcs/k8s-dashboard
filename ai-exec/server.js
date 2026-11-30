@@ -434,6 +434,12 @@ async function handleApprovalContinuation(res, write, finishResponse, rec, appro
 
   if (!rec.session.isStreaming) {
     // run 已不存在（超时回收/已中止）：没有可续流的事件源
+    // F29-P2:兄弟分支同害——超时自动拒后点击/「停止」后点旧卡/双点后到者全落
+    // 此处(卡面自书 10min 自动拒=产品自设动线),只 fail 不回帧则 part 永冻
+    // approval-responded、transport 从全部消息重组 approvals,此后新消息按陈旧
+    // 续流路由、用户文本整体丢弃,刷新前不可用(真 server+桩网关实跑帧序
+    // start→error→finish 无终态帧)。c9835c9 只修了 parked 分支,早退前先补帧
+    for (const a of approvals) write({ type: 'tool-output-denied', toolCallId: a.toolCallId })
     adapter.fail('会话已停止，无法继续执行')
     return
   }
@@ -447,7 +453,14 @@ async function handleApprovalContinuation(res, write, finishResponse, rec, appro
     // 裁决后再 find 恒 undefined，deny 账的「对象」列永远退化成 toolCallId 前 8 位
     const metaItem = pendingItems().find((it) => it.toolCallId === a.toolCallId)
     const decided = decideApproval(a.toolCallId, a.approved, rec.id, typeof a.note === 'string' ? a.note.slice(0, 200) : undefined)
-    if (!decided) continue
+    if (!decided) {
+      // F29-P3:不可裁决的陈旧卡在循环内逐条补终态帧——终态帧只挂 !anyDecided 时,
+      // 混合批 [陈旧卡,新卡] 里新卡裁决成 anyDecided=true,冻结卡永远无帧、
+      // 每条新请求继续混批,瘫痪固化(实跑: bogus 卡全程无 denied)。
+      // 代价同 F28-P2:他页已批准执行的卡本页显示「已拒绝」,比冻结瘫痪诚实
+      write({ type: 'tool-output-denied', toolCallId: a.toolCallId })
+      continue
+    }
     anyDecided = true
     if (!a.approved) {
       // 否决 AI 建议=值班决策：进审计（含理由），与「忽略一条巡检」同等待遇
@@ -470,13 +483,8 @@ async function handleApprovalContinuation(res, write, finishResponse, rec, appro
   // 继续挂着会以 observer 身份转发当前任意在飞 run——前端把另一轮的回答并进旧气泡，
   // 空闲时会话还平白多一个占审批位的死订阅。
   if (!anyDecided) {
-    // F28-P2:收尾前必须给每张陈旧卡补终态帧——客户端点击时已本地把 part 置成
-    // approval-responded,只 fail 不回帧则该 part 永冻:web transport 从全部消息
-    // 重组 approvals,此后任何新消息都被按陈旧续流优先路由、用户文本整体丢弃
-    // (锁版 @ai-sdk/react 实跑:新文本连 user 气泡都不生成、0 次抵达模型),
-    // 刷新前会话不可用。denied 终态让 SDK 回退 part;代价=他页已批准执行的场景
-    // 本页显示「已拒绝」,比永久瘫痪诚实
-    for (const a of approvals) write({ type: 'tool-output-denied', toolCallId: a.toolCallId })
+    // F28-P2 的终态帧补写已下沉到裁决循环与 !isStreaming 早退（F29-P2/P3:
+    // 兄弟分支与混合批两处覆盖缺口）,此处只管如实收尾
     adapter.fail('审批已失效或此前已裁决，本续流没有可接管的事件')
     return
   }

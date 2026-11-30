@@ -535,6 +535,9 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
         setRestoreErr('')
       } catch (e) {
         // 服务暂不可达：保留当前会话——但「点击像没生效」必须给出可见原因（Q1#6）
+        // F29-P3:catch 也要过世代闸(F5-P3 注释「catch 同闸」此处曾失约)——
+        // 快切 B→C 且 B 迟滞 reject,旧错误横幅会贴进正在显示的 C 会话
+        if (gen !== restoreGen.current) return
         setRestoreErr(e instanceof Error ? e.message : String(e))
       } finally {
         if (gen === restoreGen.current) setRestoring(false)

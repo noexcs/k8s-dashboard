@@ -201,6 +201,15 @@ export function AIServiceCard() {
         void cfgQ.refetch()
         // 模型/网关还原同样改运行时状态——横幅上的「模型数」不刷会留着已消失的覆盖值
         void q.refetch()
+        // F29-P3:「换 webhook 必清测试结论」不变量(saveCfg/F28 同款)对还原路径
+        // 同样成立——还原 notifyWebhookUrl 后瓦上曾继续挂旧通道的「发送成功」,
+        // 在途测试(resolve 时)照样落笔。仅 webhook 键触发,其余键的送达结论不受影响
+        if (key === 'notifyWebhookUrl') {
+          testGenRef.current += 1
+          setTestState('idle')
+          setTestError('')
+          setTestNote('')
+        }
       }
     } catch (e) {
       setCfgErr(key, tf('settings:cfgRevertFail', { err: e instanceof Error ? e.message : '' }))
