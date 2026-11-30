@@ -714,7 +714,10 @@ export function buildInsightTools(clusterRef) {
           /** @type {AnomalyPart[]} */ const anomalies = []
           /** @param {string} kind @param {string} name @param {string} base @param {Record<string, unknown> | null} [ev] */
           const bad = (kind, name, base, ev) => {
-            const e = ev ?? evs.lookup(kind, name)
+            // F38-P2:null=「查过没有」必须原样保留——?? 兜底会把 lookupKind 的
+            // 严格 null 落回带 byName 裸名兜底的 lookup,同名跨 kind 事件复活,
+            // F37-P3 整修成死代码。只有「没传 ev」(undefined)才允许兜底现查
+            const e = ev !== undefined ? ev : evs.lookup(kind, name)
             anomalies.push({ kind, name, base: base || '状态异常（无更多细节）', ev: evText(e ?? null) })
           }
           /** @param {unknown[]} items */
