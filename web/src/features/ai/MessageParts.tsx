@@ -305,7 +305,7 @@ function ToolRow({ part, streaming, runClosed = false }: { part: ToolPart; strea
   const t = useT()
   // 服务端工具 part：type 为 tool-<name>（dynamic-tool 兜底）
   const name = part.type === 'dynamic-tool' ? part.toolName : part.type.slice('tool-'.length)
-  const meta = TOOL_META[name] ?? { icon: Wrench, label: name }
+  const meta = toolMetaOf(name)
   const Icon = meta.icon
   const denied = part.state === 'output-denied'
   const approved = part.state === 'approval-responded'
@@ -475,6 +475,14 @@ const DELETE_TOOLS: Record<string, true> = {
   helm_uninstall: true,
 }
 
+// F30-P3:工具名来自流内 tool part(ai-exec ui-message.js 对模型 toolCall 名原样
+// 透传,幻觉/注入可产 'constructor');TOOL_META['constructor'] 命中原型成员时
+// `??` 兜底失效、meta.icon=undefined → <Icon/> createElement(undefined) throw。
+// 兜底对象本就是设计内「任意外来名」通道,hasOwn 把它补严
+function toolMetaOf(name: string): { icon: LucideIcon; label: string } {
+  return Object.hasOwn(TOOL_META, name) ? TOOL_META[name]! : { icon: Wrench, label: name }
+}
+
 /** 新手A：批准卡标题下一行人话「这个动作对服务意味着什么」——后果语义，与 TOOL_META
  *  标签（动作名）互补。只收录真实会弹批准卡的写/执行工具里的高频 10 个；未收录工具
  *  不加新行，回落既有人话参数摘要（human.line）。措辞进 strings.ai.ts（ai:act* 键）。 */
@@ -629,7 +637,7 @@ export function ApprovalRow({
   // 原始参数是唯一决策信息，收起=盲批结构，低#5）默认展开；用户手动开合后以手动为准
   const [rawOpen, setRawOpen] = useState<boolean | null>(null)
   const name = part.type === 'dynamic-tool' ? part.toolName : part.type.slice('tool-'.length)
-  const meta = TOOL_META[name] ?? { icon: Wrench, label: name }
+  const meta = toolMetaOf(name)
   const approvalId = 'state' in part && part.state === 'approval-requested' ? part.approval.id : undefined
   const inputText =
     part.input != null ? (typeof part.input === 'string' ? part.input : JSON.stringify(part.input, null, 2)) : ''
@@ -646,7 +654,10 @@ export function ApprovalRow({
   const sensitive = !readOnly && isSensitiveReadIntent(name, part.input)
   const destructive = DELETE_TOOLS[name] === true
   // 后果行人话（r7 新手A：rollout 按 action 分句，undo 带 revision 必显修订号）
-  const actionKey = name === 'rollout' ? rolloutActionKey(part.input) : TOOL_ACTION_TEXT[name]
+  // F30-P3:TOOL_ACTION_TEXT 同款原型链——命中时 actionKey=函数,`actionKey != null`
+  // 为真、t(函数) 原样回传直渲 throw。DELETE_TOOLS 的 `=== true` 判据原型成员天然
+  // 落 false,不改
+  const actionKey = name === 'rollout' ? rolloutActionKey(part.input) : Object.hasOwn(TOOL_ACTION_TEXT, name) ? TOOL_ACTION_TEXT[name] : undefined
   const actionText =
     actionKey === 'ai:actRolloutUndoRev'
       ? tf('ai:actRolloutUndoRev', { r: String((part.input as { revision?: number } | null)?.revision) })

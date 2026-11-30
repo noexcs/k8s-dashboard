@@ -75,7 +75,14 @@ function Breadcrumb() {
       if (v === 'r' || v === 'ns') continue // 路由占位段
       // cluster scope 详情的 'cluster' 占位段（/r/Node/cluster/name）
       if (v === 'cluster' && RESOURCE_MAP[rest[i - 1]]?.scope === 'cluster') continue
-      const label = PAGE_LABELS[v] ?? RESOURCE_MAP[v]?.label ?? dec(v)
+      // F30-P3:v 是 URL 段原文,/c/C/constructor 让 PAGE_LABELS['constructor'] 命中
+      // 原型成员返回函数,t() 原样回传后 React child 即 throw;抛错落 header 边界
+      // (key 不含 pathname,站内不复位)→ 页头卡错误卡到手动重试。RESOURCE_MAP
+      // 同下标本就在 label/scope 的可选链后落 undefined,一并 hasOwn 收口
+      const label =
+        (Object.hasOwn(PAGE_LABELS, v) ? PAGE_LABELS[v] : undefined) ??
+        (Object.hasOwn(RESOURCE_MAP, v) ? RESOURCE_MAP[v]?.label : undefined) ??
+        dec(v)
       // 跳转目标 = 当前段的前缀路径；段是 ns 值（前段为 'ns' 占位）时
       // /c/C/ns/N 本身不是路由 → 追加下一段拼成「该 ns 下的列表页」
       const end = rest[i - 1] === 'ns' && i + 1 < rest.length ? i + 2 : i + 1
