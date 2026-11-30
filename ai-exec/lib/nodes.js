@@ -2,7 +2,7 @@
 /**
  * 节点视角工具（契约 T1）：node_view 只读诊断 + drain 驱逐编排（写，走权限门）。
  * 纯导出模块：不 import tools.js；result/safe/parseQty 直接 import tools-helpers（逐字同实现）。
- * 导出 committedByNode 供 tools.js 的 top 在 metrics-server 缺失时退化用。
+ * 导出 committedByNode 供 capacity.js/tools-overview.js 在 metrics-server 缺失时退化用（F13-P3 改正：原注谎报 tools.js）。
  */
 import { Type } from 'typebox'
 import { list, get, request, listAllPaged, BackendError } from './k8s.js'
@@ -168,8 +168,9 @@ export async function committedByNode(cluster, signal, notes) {
   return committedFromPods(/** @type {K8sPod[]} */ (/** @type {unknown} */ (items)))
 }
 
+/** 内部聚合 helper：仅本模块 committedByNode 消费（F13-P3:曾 export 而零外部导入） */
 /** @param {K8sPod[]} items */
-export function committedFromPods(items) {
+function committedFromPods(items) {
   /** @type {Record<string, {pods: number, requestsCpu: number, requestsMem: number, limitsCpu: number, limitsMem: number}>} */
   const out = {}
   for (const p of items) {

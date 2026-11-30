@@ -550,7 +550,8 @@ export function hitsSecretsIntent(name: string, input: unknown): boolean {
   const o = input as Record<string, unknown>
   if (typeof o.apiPath === 'string' && hitsSecretsSegment(o.apiPath)) return true
   if (typeof o.kind === 'string' && o.kind.toLowerCase() === 'secret') return true
-  if (name === 'apply_yaml' && typeof o.yaml === 'string' && /\bkind:\s*["']?Secret\b/.test(o.yaml)) return true
+  // F13-P2 与后端 hitsSecretsTarget 同步:冒号前空格/JSON 流式/引号键全形态
+  if (name === 'apply_yaml' && typeof o.yaml === 'string' && /["']?\bkind\b["']?\s*:\s*["']?Secret\b/.test(o.yaml)) return true
   return false
 }
 

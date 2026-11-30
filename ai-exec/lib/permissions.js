@@ -77,11 +77,16 @@ export function isAutoAllowedGenericRead(name, params) {
     params && typeof params === 'object' ? params : {}
   )
   if (typeof p.apiPath !== 'string' || !p.apiPath) return false
+  // F13-P2:/helm 透传面整段走门——assertClusterPath 的白名单含 /helm,而
+  // `GET /helm/releases?name=&namespace=` 返回 release 全量 values/config(明文凭据
+  // 常见);专用 helm_releases 只回摘要不构成此面,泛型读是该泄漏的唯一通道。
+  const wirePath = (name === 'k8s_get' ? k8sGetFinalPath(params) : p.apiPath).split('?')[0] ?? ''
+  if (wirePath === '/helm' || wirePath.startsWith('/helm/')) return false
   if (name === 'k8s_request' && p.method !== 'GET') return false
   if (p.decodeSecret === true) return false
   // F9-P1:k8s_get 判最终路径（name/ns 是 execute 才拼的,旧判定看不见）;
   // k8s_request 无拼装段,apiPath 即上线路径
-  return !hitsSecretsSegment(name === 'k8s_get' ? k8sGetFinalPath(params) : p.apiPath)
+  return !hitsSecretsSegment(wirePath)
 }
 
 /**
@@ -161,7 +166,9 @@ function hitsSecretsTarget(params) {
   const o = /** @type {Record<string, unknown>} */ (params && typeof params === 'object' ? params : {})
   if (typeof o.apiPath === 'string' && hitsSecretsSegment(o.apiPath)) return true
   if (typeof o.kind === 'string' && o.kind.toLowerCase() === 'secret') return true
-  if (typeof o.yaml === 'string' && /\bkind:\s*["']?Secret\b/.test(o.yaml)) return true
+  // F13-P2:YAML 键的可书写形态全覆盖——`kind: Secret`/`kind : Secret`(冒号前空格)/
+  // JSON 流式 `{"kind":"Secret"}`(YAML 1.2 合法)/单引号;旧正则只认 `kind:\s*`
+  if (typeof o.yaml === 'string' && /["']?\bkind\b["']?\s*:\s*["']?Secret\b/.test(o.yaml)) return true
   return false
 }
 

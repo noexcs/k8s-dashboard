@@ -160,6 +160,10 @@ test('isAutoAllowedGenericRead 拦 secrets 读取、明文解码与非 GET', () 
   assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/pods', ns: 'secrets', name: 'web' }), false)
   // 拼装修复不误伤常规单资源读
   assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/namespaces/default/configmaps', name: 'web' }), true)
+  // F13-P2:/helm 整段免批旁路封死——GET /helm/releases?name= 回 release 全量 values/config 明文
+  assert.equal(isAutoAllowedGenericRead('k8s_request', { method: 'GET', apiPath: '/helm/releases?name=web&namespace=prod' }), false)
+  assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/helm/releases' }), false)
+  assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/pods', ns: 'default' }), true)
   // 其他工具不受 smart 门影响
   assert.equal(isAutoAllowedGenericRead('delete_resource', { apiPath: '/api/v1/services' }), false)
 })
@@ -291,6 +295,13 @@ test('autoAllow：授权后同名工具免批，他名仍走门；档位清空',
   assert.equal(readOnlySubAction('delete_resource', { kind: 'Secret', ns: 'prod', name: 's1', dryRun: true }), null)
   assert.equal(readOnlySubAction('apply_yaml', { yaml: 'apiVersion: v1\nkind: Secret\nmetadata:\n  name: s1', dryRun: true }), null)
   assert.equal(readOnlySubAction('apply_yaml', { yaml: 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: c1', dryRun: true }), 'dryRun')
+  // F13-P2:YAML 全书写形态等价类(冒号前空格/JSON 流式/引号键)
+  assert.equal(readOnlySubAction('apply_yaml', { yaml: '{"kind": "Secret", "metadata": {"name": "s1"}}', dryRun: true }), null)
+  assert.equal(readOnlySubAction('apply_yaml', { yaml: '{"kind":"Secret"}', dryRun: true }), null)
+  assert.equal(readOnlySubAction('apply_yaml', { yaml: 'kind : Secret', dryRun: true }), null)
+  assert.equal(readOnlySubAction('apply_yaml', { yaml: "kind: 'Secret'", dryRun: true }), null)
+  // 不误伤:正文含 kind: Secretish 词样的普通清单、somekind 键
+  assert.equal(readOnlySubAction('apply_yaml', { yaml: 'kind: ConfigMap\ndata:\n  note: somekind : Secrets are fun', dryRun: true }), 'dryRun')
   assert.equal(readOnlySubAction('patch_resource', { kind: 'Deployment', ns: 'prod', name: 'web', dryRun: true }), 'dryRun')
   assert.equal(decideApproval('g1', false, 'saa'), true) // 他名仍进待批准队列
   assert.equal((await pg).ok, false)
