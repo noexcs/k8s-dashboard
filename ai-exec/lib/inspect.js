@@ -89,10 +89,31 @@ export async function buildClusterReport(cluster, signal) {
   ])
   /** @type {string[]} */
   const notes = []
+  // F18-P2:失败维度 → 受影响 section 的显式映射——单维 429/500 的残缺报告仍会
+  // 落盘（只有全维失败才整份拒收）,若不点名降级段,段内存量异常会被 diff 说成
+  // 「已恢复」、下轮恢复再计「新增」触发 webhook 假叫修。degradedSections 与
+  // truncatedSections 同型随报告落盘,diff 两侧据此排除。
+  /** @type {{ [dim: string]: string[] }} */
+  const DIM_SECTIONS = {
+    deps: ['unready-workloads'],
+    sts: ['unready-workloads'],
+    ds: ['unready-workloads'],
+    jobs: ['failed-jobs', 'running-jobs'],
+    cron: ['suspended-crons'],
+    pods: ['abnormal-pods', 'running-jobs'],
+    nodes: ['node-issues'],
+    events: ['warning-events'],
+    quotas: ['quota-pressure'],
+    secrets: ['tls-certs-expiring'],
+  }
+  /** @type {Set<string>} */
+  const degraded = new Set()
   let dimsFailed = 0
   for (const x of [deps, sts, ds, jobs, cron, pods, nodes, events, quotas, secrets]) {
     if (!x.ok && 'label' in x) {
-      notes.push(`${x.label}: ${'error' in x ? x.error : '?'}`)
+      const dim = x.label
+      notes.push(`${dim}: ${'error' in x ? x.error : '?'}`)
+      if (dim) for (const s of DIM_SECTIONS[dim] ?? []) degraded.add(s)
       dimsFailed++
     }
   }
@@ -304,7 +325,7 @@ export async function buildClusterReport(cluster, signal) {
   for (const f of findings) {
     for (const e of f.entries) e.key = findingKey(f, e)
   }
-  return { generatedAt: new Date().toISOString(), cluster, findings, notes, truncatedSections, dimsFailed }
+  return { generatedAt: new Date().toISOString(), cluster, findings, notes, truncatedSections, degradedSections: [...degraded], dimsFailed }
 }
 
 /**
@@ -336,11 +357,14 @@ function diffWithLast(/** @type {any} */ report) {
       // 命中同集群上一份才算 hasPrev（他集群/坏行不算——否则首次巡检谎称「与上次对比」）
       hasPrev = true
       prevGeneratedAt = prev.generatedAt ?? null
-      prevKeys = new Set((prev.findings ?? []).flatMap((/** @type {any} */ f) => f.entries.map((/** @type {any} */ e) => findingKey(f, e))))
+      // F18-P2:上一份的降级段不参与 resolved（读不到≠恢复了）
+      const prevDeg = new Set(prev.degradedSections ?? [])
+      prevKeys = new Set((prev.findings ?? []).filter((/** @type {any} */ f) => !prevDeg.has(f.id)).flatMap((/** @type {any} */ f) => f.entries.map((/** @type {any} */ e) => findingKey(f, e))))
       break
     } catch { /* 半行跳过 */ }
   }
-  const nowKeys = new Set(report.findings.flatMap((/** @type {any} */ f) => f.entries.map((/** @type {any} */ e) => findingKey(f, e))))
+  const nowDeg = new Set(report.degradedSections ?? [])
+  const nowKeys = new Set(report.findings.filter((/** @type {any} */ f) => !nowDeg.has(f.id)).flatMap((/** @type {any} */ f) => f.entries.map((/** @type {any} */ e) => findingKey(f, e))))
   // prevGeneratedAt：「疑似关联变更」归因下界——只有两次巡检之间的写才可能是恢复原因
   return {
     hasPrev,

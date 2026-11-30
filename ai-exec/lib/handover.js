@@ -45,8 +45,8 @@ export function get(id) {
 }
 
 /** 接班确认写进文档本体：审计是 300 条/2MB 的滚动账，交接凭证不能寄生在别人的轮换策略上 */
-/** @param {string} id @param {string} actor @returns {boolean} 是否找到并回写 */
-export function markAcked(id, actor) {
+/** @param {string} id @param {string} actor @param {string} [ackedTs] 回填场景传审计行原时刻（F18-P3），缺省=现在 @returns {boolean} 是否找到并回写 */
+export function markAcked(id, actor, ackedTs) {
   if (!existsSync(FILE)) return false
   const lines = readFileSync(FILE, 'utf8').split('\n')
   let hit = false
@@ -56,7 +56,9 @@ export function markAcked(id, actor) {
       const o = JSON.parse(l)
       if (o.id !== id) return l
       hit = true
-      return JSON.stringify({ ...o, ackedBy: actor || '', ackedTs: new Date().toISOString() })
+      // F18-P3:回填传审计行原 ts——回填时刻冒充接班时刻会造出「深链页/Popover/
+      // 409/审计账」第四处口径打架（本回填立项正是要消灭前三处）
+      return JSON.stringify({ ...o, ackedBy: actor || '', ackedTs: ackedTs || new Date().toISOString() })
     } catch {
       return l
     }

@@ -568,6 +568,14 @@ async function handleAutoAllow(req, res) {
 }
 
 /**
+ * 服务端自产审计 verb（F18-P2）：这些凭证行只能由本进程写入，
+ * POST /audit 一律拒收。新增服务端自产 verb 时必须同步登记。
+ * handover/handover_ack=交接凭证，config=设置变更，auto_allow=免询授权，
+ * deny/expired=审批裁决，acked/ignored/unack=异常处置。
+ */
+const SERVER_ONLY_VERBS = new Set(['handover', 'handover_ack', 'config', 'auto_allow', 'deny', 'expired', 'acked', 'ignored', 'unack'])
+
+/**
  * POST /audit：UI 写操作上报（client.ts put/post/patch/delete 成功后 fire-and-forget）。
  * AI 工具侧留痕在 tools.js 执行点直写同一 JSONL，两路在此汇合。
  * @param {import('node:http').IncomingMessage} req @param {import('node:http').ServerResponse} res
@@ -580,6 +588,12 @@ async function handleAudit(req, res) {
     if (typeof body[k] === 'string') entry[k] = body[k].slice(0, 500)
   }
   if (!entry.verb) throw new HttpError(400, 'verb 必填')
+  // F18-P2:UI 上报通道拉黑服务端自产 verb——handover_ack 是接班凭证的回填来源
+  // (本文件启动回填按 verb+target 查账),任何客户端 POST 同名 verb 即可伪造
+  // 「已被 X 接班」:UI 层确认按钮消失,重启回填后真接班 409 永久锁死、无自愈。
+  // UI 真实 verb 集=put/create/delete/patch/scale/evict/helm-*/autoAllow 展示名,
+  // 与下表无交集;工具留痕走 source:'ai' 直写不经本通道,同样不受影响。
+  if (SERVER_ONLY_VERBS.has(entry.verb)) throw new HttpError(400, `verb=${entry.verb} 由服务端专用通道写入，UI 不得上报`)
   auditRecord({ source: 'ui', ...entry })
   sendJson(res, 200, { ok: true })
 }
@@ -605,11 +619,14 @@ function touchRecentCluster(cluster) {
 }
 // 重启/换 key 重建后 recentClusters 不再清零：盘上报告出现过的集群回填扫描名单（LRU 8 封顶，最近报告优先）
 try {
-  // 倒序回填：listReports 新→旧，touch 顺序须旧→新——同毫秒 touch 下 Map 插入序决定淘汰序，
-  // 正序会把报告最新的集群最先挤出（与注释意图相反）
-  for (const r of [...listReports()].reverse()) {
-    if (r?.cluster) touchRecentCluster(r.cluster)
-  }
+  // F18-P3:不信任盘上行序——REPORT_CAP 轮换按集群分组重写(inspect.js perCluster),
+  // 文件并非全局时间序,旧「[...listReports()].reverse()」会让"首次报告最晚"的
+  // 集群占住 LRU 头部,报告最活跃的集群反而第一个被挤掉(重启后停摆扫描不再叫人)。
+  // 直按 generatedAt 升序 touch:最旧先 touch=最先淘汰,最新报告集群活到最后。
+  const backfill = listReports()
+    .filter((r) => r?.cluster && typeof r.generatedAt === 'string')
+    .sort((a, b) => String(a.generatedAt).localeCompare(String(b.generatedAt)))
+  for (const r of backfill) touchRecentCluster(r.cluster)
 } catch { /* 盘读失败不拖启动 */ }
 // 巡检调度器 nextAt 的模块级只读出口（watchdog 块内赋值；曾挂 globalThis.__k8sScanSched——
 // globalThis 无索引签名 tsc TS7017 三错，且跨块桥本无必要，直连类型化变量即可）
@@ -620,7 +637,7 @@ try {
   for (const h of handoverListAll()) {
     if (h.ackedTs || !h.ackUnknown) continue
     const hit = auditList(1000, { verb: 'handover_ack', target: h.id })[0]
-    if (hit) handoverMarkAcked(h.id, typeof hit.actor === 'string' ? hit.actor : '')
+    if (hit) handoverMarkAcked(h.id, typeof hit.actor === 'string' ? hit.actor : '', typeof hit.ts === 'string' ? hit.ts : undefined)
   }
 } catch { /* 回填失败不拖启动 */ }
 {
