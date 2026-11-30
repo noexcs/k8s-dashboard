@@ -227,8 +227,14 @@ function createResolver(cluster) {
         // （F24 只修了 abort 支）——部分失败不缓存为已完成：清零待下次重试（自愈），
         // 本轮「找不到」如实报「发现不完整」而非拼写错误
         if (scanFailed > 0) {
-          scanPartial = true
-          if (gen === generation) scanPromise = null
+          // F28-P3:scanPartial 与 scanPromise 必须同受代数守卫——rebind 已把两者
+          // 清零,旧 A 簇迟尾若无条件写 scanPartial=true,会把污染带给扫描完整的
+          // 新簇 B:B 内拼写错误全被谎成「发现不完整…稍后重试」,且 B 自己
+          // scanFailed=0 触发自愈清零前无收敛路径(桩实跑 errB→errC 复现)
+          if (gen === generation) {
+            scanPartial = true
+            scanPromise = null
+          }
         }
       })().catch((e) => {
         if (gen === generation) scanPromise = null
