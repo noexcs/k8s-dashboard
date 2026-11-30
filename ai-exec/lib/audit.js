@@ -15,8 +15,12 @@ const MAX_BYTES = 2 * 1024 * 1024
 export function record(entry) {
   try {
     if (existsSync(FILE) && statSync(FILE).size > MAX_BYTES) {
-      const tail = readFileSync(FILE, 'utf8').slice(-MAX_BYTES / 2)
-      writeFileSync(FILE, tail.slice(tail.indexOf('\n') + 1))
+      // 按字节裁（CJK 一行 ≈3 字节，utf8 slice 按字符数不缩容——账本会漂到 2 倍上限）
+      const buf = readFileSync(FILE)
+      let tail = buf.subarray(Math.max(0, buf.length - Math.floor(MAX_BYTES / 2)))
+      const nl = tail.indexOf(0x0a)
+      if (nl >= 0) tail = tail.subarray(nl + 1)
+      writeFileSync(FILE, tail)
     }
     appendFileSync(FILE, JSON.stringify({ ts: new Date().toISOString(), ...entry }) + '\n')
   } catch {

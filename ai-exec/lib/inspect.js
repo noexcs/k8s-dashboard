@@ -140,7 +140,8 @@ export async function buildClusterReport(cluster, signal) {
     const min = Number.isFinite(since) ? Math.round((Date.now() - since) / 60_000) : null
     if (min != null && min < 10 && !stuckCause(o)) return { lag: true, skip: true, note: null }
     return { lag: true, skip: false, note: min != null ? `滚动已进行 ${min} 分钟未收敛（新版本就绪不足）` : '新版本就绪不足/observedGeneration 滞后' }
-  }  /** @param {any} x @param {string} kind @param {(o:any)=>[string,boolean]} calc @param {boolean} [rollAware] */
+  }
+  /** @param {any} x @param {string} kind @param {(o:any)=>[string,boolean]} calc @param {boolean} [rollAware] */
   const scan = (x, kind, calc, rollAware) => {
     if (!x.ok) return
     for (const o of items(x.data)) {

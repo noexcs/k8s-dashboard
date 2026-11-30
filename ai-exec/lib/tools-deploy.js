@@ -218,7 +218,7 @@ export function buildDeployTools(clusterRef) {
               }
             }
             /** @type {any[]} */
-            const hItems = r.body?.items ?? []
+            const hItems = /** @type {any} */ (r.body)?.items ?? []
             const owner = hItems.find((h) => h.spec?.scaleTargetRef?.name === params.name && h.spec?.scaleTargetRef?.kind === kind)
             if (owner) {
               return {

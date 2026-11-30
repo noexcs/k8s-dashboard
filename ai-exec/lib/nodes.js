@@ -1,46 +1,12 @@
 // @ts-check
 /**
  * 节点视角工具（契约 T1）：node_view 只读诊断 + drain 驱逐编排（写，走权限门）。
- * 纯导出模块：不 import tools.js，自带 result/safe/parseQty 等价小函数；
+ * 纯导出模块：不 import tools.js；result/safe/parseQty 直接 import tools-helpers（逐字同实现）。
  * 导出 committedByNode 供 tools.js 的 top 在 metrics-server 缺失时退化用。
  */
 import { Type } from 'typebox'
 import { list, get, request, BackendError } from './k8s.js'
-
-// ---------- 模块本地 helper（tools.js 私有，不能 import，按契约复制最小等价实现） ----------
-
-/** 工具统一出口：结果同时给模型（JSON 文本）与 UI（details 结构化） */
-/** @template T @param {T} value @returns {{ content: Array<{ type: 'text'; text: string }>, details: T }} */
-const result = (value) => ({
-  content: [{ type: 'text', text: JSON.stringify(value) }],
-  details: value,
-})
-
-/** 出错不抛：返回 { error } 供模型如实转述 */
-/** @template T @param {() => Promise<T>} fn @returns {Promise<T | { error: string }>} */
-async function safe(fn) {
-  try {
-    return await fn()
-  } catch (e) {
-    return { error: e instanceof Error ? e.message : String(e) }
-  }
-}
-
-/** K8s quantity → 数值（cpu 毫核归一为核，内存归一为字节；与 tools.js 同口径） */
-/** @type {Record<string, number>} */
-const QTY_MULT = {
-  '': 1, n: 1e-9, u: 1e-6, m: 1e-3, k: 1e3, M: 1e6, G: 1e9, T: 1e12, P: 1e15,
-  Ki: 1024, Mi: 1024 ** 2, Gi: 1024 ** 3, Ti: 1024 ** 4, Pi: 1024 ** 5,
-}
-/** @param {string | undefined} v @returns {number | null} */
-function parseQty(v) {
-  if (!v) return null
-  const m = /^([0-9]+(?:\.[0-9]+)?)([A-Za-z]*)$/.exec(v.trim())
-  if (!m) return null
-  const suffix = m[2]
-  const mult = suffix === undefined ? undefined : QTY_MULT[suffix]
-  return mult === undefined ? null : Number(m[1]) * mult
-}
+import { result, safe, parseQty } from './tools-helpers.js'
 
 /** @param {number | null} v @returns {string} */
 function fmtCpuQty(v) {

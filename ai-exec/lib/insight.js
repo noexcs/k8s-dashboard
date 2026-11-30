@@ -10,6 +10,7 @@
 import { Type } from 'typebox'
 import { parse as yamlParse } from 'yaml'
 import { list, get, BackendError } from './k8s.js'
+import { safe, result } from './tools-helpers.js'
 
 /** diff 里单个值序列化上限（字符） */
 const VALUE_LIMIT = 200
@@ -20,17 +21,7 @@ const DIAG_LIMIT = 6_000
 /** 参与关联/输出的 Warning 事件条数上限 */
 const EVENT_CAP = 15
 
-// ---------- 通用小工具（与 tools.js 同形，本地自带） ----------
-
-/** 出错不抛：返回 { error } 供模型如实转述（与 tools.js 的 safe 一致） */
-/** @template T @param {() => Promise<T>} fn @returns {Promise<T | { error: string }>} */
-async function safe(fn) {
-  try {
-    return await fn()
-  } catch (e) {
-    return { error: e instanceof Error ? e.message : String(e) }
-  }
-}
+// ---------- 通用小工具（safe 已改为 import tools-helpers，与 tools.js 逐字同实现） ----------
 
 /** 按行 --- 切多文档 YAML（容错开头 ---、空段、注释段） */
 /** @param {string} yamlText @returns {string[]} */
@@ -463,13 +454,6 @@ function condition(owner, type) {
 export function buildInsightTools(clusterRef) {
   const cluster = () => clusterRef.value
   const { resolve } = createResolver(cluster)
-
-  /** 工具统一出口：结果同时给模型（JSON 文本）与 UI（details 结构化） */
-  /** @template T @param {T} value @returns {{ content: Array<{ type: 'text'; text: string }>, details: T }} */
-  const result = (value) => ({
-    content: [{ type: 'text', text: JSON.stringify(value) }],
-    details: value,
-  })
 
   /**
    * 单文档：解析 → discovery → GET 现资源 → merge diff。

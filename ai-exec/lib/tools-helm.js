@@ -64,7 +64,7 @@ export function buildHelmTools(clusterRef) {
       },
     },
 
-    // ---------- 写 / 执行工具（全权限；dryRun 优先，无审批门） ----------
+    // ---------- 写 / 执行工具（dryRun 优先；confirm 档经 tools.js 的 gateWriteTool 审批门，full 档直放） ----------
 
     k8s_get: {
       label: '泛型读取',

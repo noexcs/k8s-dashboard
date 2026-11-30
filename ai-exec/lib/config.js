@@ -20,8 +20,6 @@ export const DEFAULT_LLM_GATEWAY_BASE = ''
  * （冒烟容器: docker -p 4467:4467 → http://127.0.0.1:4467）。两者同值。
  */
 export const DEFAULT_BACKEND_BASE = 'http://127.0.0.1:4467'
-/** pi 内置工具（read/bash/edit/write…）全部禁用，仅保留 k8s extension 工具 */
-export const BUILTIN_TOOLS_DISABLED = true
 
 /** 读 env 字符串，空值/未设置回退缺省 */
 /** @param {string} name @param {string} dft @returns {string} */

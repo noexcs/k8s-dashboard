@@ -200,6 +200,7 @@ export function rollbackTemplate(template) {
   const meta = /** @type {Record<string, unknown>} */ (t.metadata && typeof t.metadata === 'object' ? t.metadata : {})
   const ann = /** @type {Record<string, string>} */ (meta.annotations && typeof meta.annotations === 'object' ? meta.annotations : {})
   // PUT 整份替换下 null 不删键——黑名单键直接不出现在结果里（FL20#4）
+  /** @type {Record<string, string>} */
   const annotations = {}
   for (const [k, v] of Object.entries(ann)) {
     if (!ROLLBACK_TEMPLATE_ANNOTATIONS.includes(k)) annotations[k] = v

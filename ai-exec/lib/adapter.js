@@ -128,6 +128,9 @@ export class UIMessageStreamAdapter {
     this.waitForUserText = waitForUserText ?? null
     /** 排队消息被投递后置 true；observer 模式初始 false */
     this.activated = !waitForUserText
+    /** @type {null | (() => void)} 本请求成为 run 归属方时触发一次（'started' 或 observer 自激活）；
+     *  服务端据此把 sseRef.write/onPause 与 owner 接到本流——否则排队 run 的审批帧无处发 */
+    this.onActivate = null
     this.finished = false
     this._stepOpen = false
     /** 当前 assistant 消息序号（chunk id 前缀，跨消息唯一） */
@@ -165,6 +168,7 @@ export class UIMessageStreamAdapter {
   activate() {
     this.activated = true
     this.waitForUserText = null
+    this.onActivate?.()
   }
 
   /**
@@ -199,6 +203,8 @@ export class UIMessageStreamAdapter {
         if (text === this.waitForUserText) {
           this.activated = true
           this.waitForUserText = null
+          // 排队 run 真正开始（本条消息投递）→ 接管 sseRef，否则本 run 的审批帧静默丢失
+          this.onActivate?.()
           if (process.env.AI_DEBUG_ADAPTER) console.error(`[adapter:gate] sessionId=${this.sessionId} ACTIVATED`)
         }
       } else if (ev.type === 'agent_settled') {

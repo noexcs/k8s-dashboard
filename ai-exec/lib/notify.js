@@ -7,7 +7,7 @@
  * 「生命线通道坏没坏」不能只剩设置页一颗手测按钮，通知风暴早晨之后面板要答得出
  * 「昨晚几点叫过、送没送到」。
  */
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { effective } from './overrides.js'
 import { config } from './config.js'

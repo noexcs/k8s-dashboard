@@ -8,7 +8,7 @@ import { config } from './config.js'
 const FILE = join(config.dataDir, 'config-override.json')
 
 /** 白名单：只有这些键可被 UI 改；端口/数据目录等一律 env-only */
-const ALLOW = new Set(['inspectIntervalMin', 'notifyWebhookUrl', 'panelBaseUrl', 'llmGatewayBase', 'llmApiKey', 'llmModel', 'llmProviders', 'llmActiveProvider'])
+export const ALLOW = new Set(['inspectIntervalMin', 'notifyWebhookUrl', 'panelBaseUrl', 'llmGatewayBase', 'llmApiKey', 'llmModel', 'llmProviders', 'llmActiveProvider'])
 
 /** API 格式白名单：与 pi models.json 的 api 枚举一致；openai-completions 覆盖 vLLM/Ollama/one-api 等兼容网关 */
 export const PROVIDER_APIS = new Set(['openai-completions', 'openai-responses', 'anthropic-messages', 'google-generative-ai'])

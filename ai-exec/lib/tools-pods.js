@@ -60,12 +60,12 @@ export function buildPodTools(clusterRef) {
         ns: Type.String(),
         name: Type.String(),
       }),
-      /** @param {string} _toolCallId @param {{ ns: string; name: string }} params @param {AbortSignal|undefined} _signal 未用 */
-      async execute(_toolCallId, params, _signal) {
+      /** @param {string} _toolCallId @param {{ ns: string; name: string }} params @param {AbortSignal|undefined} signal */
+      async execute(_toolCallId, params, signal) {
         const { ns, name } = params
         const data = await safe(async () => {
           const pod = /** @type {Pod} */ (
-            await get(cluster(), `/api/v1/namespaces/${encodeURIComponent(ns)}/pods/${encodeURIComponent(name)}`)
+            await get(cluster(), `/api/v1/namespaces/${encodeURIComponent(ns)}/pods/${encodeURIComponent(name)}`, signal)
           )
           return {
             name: pod.metadata.name,

@@ -34,7 +34,7 @@ import { toUIMessages } from './lib/ui-message.js'
 import { PERMISSION_MODES, decideApproval, pendingToolCallIds, pendingItems, allowToolForSession, autoAllowedTools, clearAutoAllowForSession } from './lib/permissions.js'
 import { record as auditRecord, list as auditList } from './lib/audit.js'
 import { notify, lastNotify } from './lib/notify.js'
-import { activeLlm, effective, normalizeModelEntry, PROVIDER_APIS, readOverrides, writeOverrides } from './lib/overrides.js'
+import { activeLlm, ALLOW, effective, normalizeModelEntry, PROVIDER_APIS, readOverrides, writeOverrides } from './lib/overrides.js'
 import { save as handoverSave, get as handoverGet, listRecent as handoverListRecent, listAll as handoverListAll, markAcked as handoverMarkAcked } from './lib/handover.js'
 import { listDaily } from './lib/daily.js'
 import { record as dispRecord, listLatest as dispList } from './lib/disposition.js'
@@ -276,29 +276,31 @@ async function handleChat(req, res) {
 
   let phase = null
   let promptError = null
-  rec.owner = reqId
+  // run 归属交接（两条激活路径共用）：'started' 经 activate()、排队 run 经 observer 门自激活。
+  // 本请求成为 run 归属方：工具执行中的权限通知（写确认帧）走本流；
+  // 确认门挂起时经 onPause 提前收尾本流（run 保持 parked，等审批续流）。
+  // 此前 owner 在 prompt() 前预写、queued 分支又抹成 null——把前一 run（A）的归属清掉，
+  // A 断连不再中止僵尸 run；排队 run 激活后也无人设 sseRef，批准卡丢帧 10 分钟自动拒。
+  adapter.onActivate = () => {
+    rec.owner = reqId
+    rec.sseRef.write = write
+    rec.sseRef.onPause = () => adapter.finishEarly()
+  }
   try {
     await rec.session.prompt(promptText, {
       expandPromptTemplates: false,
       streamingBehavior: 'followUp',
       preflightResult: (p) => {
         phase = p
-        if (p === 'started') {
-          adapter.activate()
-          // 本请求成为 run 归属方：工具执行中的权限通知（写确认帧）走本流；
-          // 确认门挂起时经 onPause 提前收尾本流（run 保持 parked，等审批续流）
-          rec.sseRef.write = write
-          rec.sseRef.onPause = () => adapter.finishEarly()
-        } else if (p === 'queued') {
-          rec.owner = null
-        }
+        if (p === 'started') adapter.activate()
       },
     })
   } catch (e) {
     promptError = e
   }
 
-  if (phase === 'queued' || phase === null) {
+  // prompt() 在 preflight 前 reject（phase 仍 null）时必须落下面的 fail 分支，否则 SSE 永挂无错误帧
+  if ((phase === 'queued' || phase === null) && !promptError) {
     // queued：流继续，adapter 在本条消息投递后转发、agent_settled 收尾（onFinished 关流）。
     // null：agent_settled 广播窗口内被 pi 延迟执行（_deferredSettledActions），
     //       run 稍后照常开始，observer 门会在 user 消息投递时激活。
@@ -522,10 +524,16 @@ function touchRecentCluster(cluster) {
 }
 // 重启/换 key 重建后 recentClusters 不再清零：盘上报告出现过的集群回填扫描名单（LRU 8 封顶，最近报告优先）
 try {
-  for (const r of listReports()) {
+  // 倒序回填：listReports 新→旧，touch 顺序须旧→新——同毫秒 touch 下 Map 插入序决定淘汰序，
+  // 正序会把报告最新的集群最先挤出（与注释意图相反）
+  for (const r of [...listReports()].reverse()) {
     if (r?.cluster) touchRecentCluster(r.cluster)
   }
 } catch { /* 盘读失败不拖启动 */ }
+// 巡检调度器 nextAt 的模块级只读出口（watchdog 块内赋值；曾挂 globalThis.__k8sScanSched——
+// globalThis 无索引签名 tsc TS7017 三错，且跨块桥本无必要，直连类型化变量即可）
+/** @type {() => {min:number,nextAt:number}|null} */
+let getScanSched = () => null
 // 旧交接档回填：ackedTs 上线前接过的班，从审计账找回凭证——否则深链页/Popover/409 闸门三处口径打架
 try {
   for (const h of handoverListAll()) {
@@ -577,7 +585,7 @@ try {
       setTimeout(scanAll, 5_000).unref()
     }
   }
-  globalThis.__k8sScanSched = () => scanSched
+  getScanSched = () => scanSched
 }
 
 /**
@@ -859,7 +867,8 @@ async function route(req, res) {
         return String(v)
       }
       for (const k of Object.keys(patch)) {
-        if (!['inspectIntervalMin', 'notifyWebhookUrl', 'panelBaseUrl', 'llmGatewayBase', 'llmApiKey', 'llmModel', 'llmProviders', 'llmActiveProvider'].includes(k)) continue
+        // 键清单从 overrides.ALLOW 派生：双手抄时新增可改键忘同步此表 = 改动静默绕账
+        if (!ALLOW.has(k)) continue
         // 列表每次全量 PUT：序列化比较，没实际变化不记账（防「打开-保存」刷审计）
         if (JSON.stringify(before[k] ?? null) === JSON.stringify(after[k] ?? null)) continue
         auditRecord({
@@ -928,7 +937,7 @@ async function route(req, res) {
     const cluster = url.searchParams.get('cluster') ?? 'default'
     // 首页/巡检页常开 = 集群自动纳管后台扫描（此前只有手动点过「开始巡检」的集群才被扫，冷启动自锁）
     touchRecentCluster(cluster)
-    return sendJson(res, 200, { items: listReports(cluster), inspectIntervalMin: Number(effective('inspectIntervalMin')), nextScanAt: globalThis.__k8sScanSched ? globalThis.__k8sScanSched()?.nextAt ?? null : null })
+    return sendJson(res, 200, { items: listReports(cluster), inspectIntervalMin: Number(effective('inspectIntervalMin')), nextScanAt: getScanSched()?.nextAt ?? null })
   }
 
   sendJson(res, 404, { error: `未知端点：${req.method} ${p}` })

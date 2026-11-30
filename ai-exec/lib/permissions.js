@@ -26,7 +26,6 @@
 
 /** @typedef {'readonly' | 'confirm' | 'full'} PermissionMode */
 
-import { config } from './config.js'
 import { effective } from './overrides.js'
 import { record as auditRecord } from './audit.js'
 import { notify } from './notify.js'
