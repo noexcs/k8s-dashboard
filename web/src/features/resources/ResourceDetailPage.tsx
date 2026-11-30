@@ -101,7 +101,7 @@ export function ResourceDetailPage() {
   const fromYamlAlias = location.pathname.includes('/yaml/')
   if (!fromYamlAlias) {
     if (def.dedicated === 'pods' && ns !== 'cluster') {
-      return <Navigate to={`/c/${cluster}/ns/${encodeURIComponent(ns)}/pods/${encodeURIComponent(name)}`} replace />
+      return <Navigate to={`/c/${encodeURIComponent(cluster ?? '')}/ns/${encodeURIComponent(ns)}/pods/${encodeURIComponent(name)}`} replace />
     }
     if (def.dedicatedDetail) {
       return <Navigate to={detailRoute(def, cluster, ns, name)} replace />
@@ -588,7 +588,7 @@ function DetailBody({
                   name={name}
                   onCreated={() => {
                     setExposeOpen(false)
-                    navigate(`/c/${cluster}/r/Service/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`)
+                    navigate(`/c/${encodeURIComponent(cluster ?? '')}/r/Service/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`)
                   }}
                 />
               )}

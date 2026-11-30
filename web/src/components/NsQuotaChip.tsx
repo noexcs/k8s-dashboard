@@ -190,7 +190,7 @@ export function NsQuotaChip() {
 
       {!isPending && bars.length > 0 && (
         <Link
-          to={`/c/${cluster}/r/ResourceQuota/${encodeURIComponent(ns)}`}
+          to={`/c/${encodeURIComponent(cluster)}/r/ResourceQuota/${encodeURIComponent(ns)}`}
           className="flex items-center gap-2 rounded px-1 py-0.5 transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
           title={tf('nsq:chipTitle', { ns })}
           aria-label={tf('nsq:openQuota', { ns })}

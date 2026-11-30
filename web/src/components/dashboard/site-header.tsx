@@ -61,12 +61,12 @@ function Breadcrumb() {
   const crumbs: Crumb[] = []
   if (rest[0] === 'handover' && rest.length === 2) {
     // /handover/:id：中段无列表路由（通用前缀规则会生成死链被 catch-all 弹走）；末级裸 id 换可读标签
-    crumbs.push({ label: PAGE_LABELS.handover, to: `/c/${encodeURIComponent(cluster)}/inspect` }, { label: `#${rest[1]}`, to: null })
+    crumbs.push({ label: PAGE_LABELS.handover, to: `/c/${cluster}/inspect` }, { label: `#${rest[1]}`, to: null })
   } else if (rest[0] === 'helm' && rest.length === 3) {
     // /helm/:ns/:name 详情：ns 无独立列表路由 → 跳回 release 列表
     crumbs.push(
-      { label: PAGE_LABELS.helm, to: `/c/${encodeURIComponent(cluster)}/helm` },
-      { label: dec(rest[1]), to: `/c/${encodeURIComponent(cluster)}/helm` },
+      { label: PAGE_LABELS.helm, to: `/c/${cluster}/helm` },
+      { label: dec(rest[1]), to: `/c/${cluster}/helm` },
       { label: dec(rest[2]), to: null },
     )
   } else {
@@ -79,12 +79,12 @@ function Breadcrumb() {
       // 跳转目标 = 当前段的前缀路径；段是 ns 值（前段为 'ns' 占位）时
       // /c/C/ns/N 本身不是路由 → 追加下一段拼成「该 ns 下的列表页」
       const end = rest[i - 1] === 'ns' && i + 1 < rest.length ? i + 2 : i + 1
-      crumbs.push({ label, to: `/c/${encodeURIComponent(cluster)}/${rest.slice(0, end).join('/')}` })
+      crumbs.push({ label, to: `/c/${cluster}/${rest.slice(0, end).join('/')}` })
     }
     if (crumbs.length > 0) crumbs[crumbs.length - 1].to = null // 末级 = 当前页
   }
   // 首级集群名 → 总览（已是总览时不可点）
-  const items: Crumb[] = [{ label: clusterLabel, to: crumbs.length > 0 ? `/c/${encodeURIComponent(cluster)}` : null }, ...crumbs]
+  const items: Crumb[] = [{ label: clusterLabel, to: crumbs.length > 0 ? `/c/${cluster}` : null }, ...crumbs]
 
   return (
     <BreadcrumbNav className="min-w-0">
