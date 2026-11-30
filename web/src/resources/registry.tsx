@@ -888,8 +888,12 @@ export function kindIconFor(kindOrDef: string | { kind: string; iconName?: strin
   const kind = typeof kindOrDef === 'string' ? kindOrDef : kindOrDef.kind
   const def = typeof kindOrDef === 'string' ? (RESOURCE_MAP[kind] as { iconName?: string } | undefined) : kindOrDef
   const anno = def?.iconName?.trim().toLowerCase()
-  if (anno && CRD_ICON_LIBRARY[anno]) return CRD_ICON_LIBRARY[anno]
-  return NAV_ICONS[kind] ?? CRD_ICON_POOL[fnv1a(kind) % CRD_ICON_POOL.length]
+  // F31-P2:白名单机制本体就是这两张表——原型成员(注解值 'Constructor'/kind '__proto__')
+  // 命中的是 Object/Object.prototype,非组件被当 <Icon/> 渲染=侧栏整组崩(同 F30 三连纪律)
+  if (anno && Object.hasOwn(CRD_ICON_LIBRARY, anno)) return CRD_ICON_LIBRARY[anno]
+  return Object.hasOwn(NAV_ICONS, kind)
+    ? NAV_ICONS[kind]
+    : CRD_ICON_POOL[fnv1a(kind) % CRD_ICON_POOL.length]
 }
 
 /**

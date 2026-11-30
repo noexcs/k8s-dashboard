@@ -4,6 +4,7 @@
 import { FileCode, Table2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { stringify as yamlStringify } from 'yaml'
+import { downloadBlob } from '@/lib/download'
 import { tf, useT } from '@/i18n'
 import type { K8sObject } from '@/api/types'
 import { colsFor, type AnyResourceDef, type Col } from '@/resources/registry'
@@ -50,13 +51,7 @@ function exportCols(def: AnyResourceDef): Col<K8sObject>[] {
 }
 
 function download(filename: string, text: string, mime: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: mime }))
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  a.click()
-  // click 后立即 revoke 在部分浏览器会掐断下载，延迟一拍让浏览器取件
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
+  downloadBlob(filename, new Blob([text], { type: mime })) // F31-P7:延迟 revoke 口径已抽入 lib/download.ts
 }
 
 export function ExportButton({

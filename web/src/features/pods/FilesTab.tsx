@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Download, File as FileIcon, FileText, Folder, Home, Loader2, RefreshCw, Upload, X } from 'lucide-react'
 import { toast } from 'sonner'
+import { downloadBlob } from '@/lib/download'
 import { execCapture, execPod, type ExecHandle } from '@/api/exec'
 import { tf, useT } from '@/i18n'
 import { Button } from '@/components/ui/button'
@@ -82,6 +83,18 @@ export function FilesTab({
   const [path, setPath] = useState('/')
   const [entries, setEntries] = useState<FileEntry[] | null>(null)
   const [busy, setBusy] = useState(false)
+  // F31-P5:单一布尔被 load/preview/download 三方共写——大文件下载在途时预览先返回,
+  // finally 把还在跑的下载解成「空闲」(转圈停、Refresh/Upload 复活)。代数守卫管数据
+  // 作废管不了「在途操作存在性」,改引用计数:谁 begin 谁 end,末个结束才落空闲
+  const busyCount = useRef(0)
+  const beginBusy = () => {
+    busyCount.current += 1
+    setBusy(true)
+  }
+  const endBusy = () => {
+    busyCount.current = Math.max(0, busyCount.current - 1)
+    if (busyCount.current === 0) setBusy(false)
+  }
   const [error, setError] = useState<string | null>(null)
   const [preview, setPreview] = useState<{ name: string; text?: string; binary?: boolean } | null>(null)
   const [uploading, setUploading] = useState(false)
@@ -112,7 +125,7 @@ export function FilesTab({
 
   const load = useCallback(
     async (p: string, gen: number) => {
-      setBusy(true)
+      beginBusy()
       setError(null)
       try {
         const r = await execCapture(cluster, ns, pod, container, ['sh', '-c', `ls -lA ${q(p)} 2>&1`], 60_000, execAbortRef.current?.signal)
@@ -136,7 +149,8 @@ export function FilesTab({
         if (gen !== loadGen.current) return
         setError(e instanceof Error ? e.message : String(e))
       } finally {
-        if (gen === loadGen.current) setBusy(false)
+        // 代数作废的旧 load 也要减自己那笔(计数与 begin 严格配对,世代只管数据落不落)
+        endBusy()
       }
     },
     [cluster, ns, pod, container],
@@ -159,7 +173,7 @@ export function FilesTab({
   const previewFile = async (e: FileEntry) => {
     const full = joinPath(path, e.name)
     const g = ++previewGen.current
-    setBusy(true)
+    beginBusy()
     try {
       const r = await execCapture(cluster, ns, pod, container, ['sh', '-c', `head -c 65536 ${q(full)} 2>&1`], 60_000, execAbortRef.current?.signal)
       const bytes = decode(r.chunks)
@@ -179,30 +193,27 @@ export function FilesTab({
       if (err instanceof DOMException && err.name === 'AbortError') return
       toast.error(err instanceof Error ? err.message : String(err))
     } finally {
-      if (g === previewGen.current) setBusy(false)
+      endBusy()
     }
   }
 
   const download = async (e: FileEntry) => {
     const full = joinPath(path, e.name)
-    setBusy(true)
+    beginBusy()
     try {
       const r = await execCapture(cluster, ns, pod, container, ['sh', '-c', `cat ${q(full)}`], 120_000, execAbortRef.current?.signal)
       if (r.code !== 0) throw new Error(new TextDecoder().decode(decode(r.chunks)).trim() || `exit ${r.code}`)
       const blob = new Blob([decode(r.chunks).buffer as ArrayBuffer])
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = e.name
-      a.click()
-      URL.revokeObjectURL(url)
+      // F31-P7:统一走共享 downloadBlob(延迟 revoke)——click 后立即 revoke 在部分
+      // 浏览器掐断下载,ExportButton.tsx:57-59 是本仓自己实测记录过的结论,此处曾自相矛盾
+      downloadBlob(e.name, blob)
     } catch (err) {
       // 卸载/导航后的 AbortError 不弹（F3-P3：120s 大文件下载期间切页是常规动线）
       if (mountedRef.current && !(err instanceof DOMException && err.name === 'AbortError')) {
         toast.error(err instanceof Error ? err.message : String(err))
       }
     } finally {
-      if (mountedRef.current) setBusy(false)
+      endBusy()
     }
   }
 

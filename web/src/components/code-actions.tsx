@@ -4,6 +4,7 @@ import * as React from "react"
 import { DownloadIcon, WrapTextIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
+import { downloadBlob } from "@/lib/download"
 import { CodeBlockActions, CodeBlockCopyButton } from "@/components/ui/code-block"
 import { useT } from "@/i18n"
 
@@ -11,12 +12,8 @@ import { useT } from "@/i18n"
 // 标题行 = [换行切换][下载][复制]；wrap 状态由调用方传给 CodeBlockContent。
 
 function download(value: string, filename: string) {
-  const url = URL.createObjectURL(new Blob([value], { type: "text/plain" }))
-  const link = document.createElement("a")
-  link.href = url
-  link.download = filename
-  link.click()
-  URL.revokeObjectURL(url)
+  // F31-P7:延迟 revoke 统一走 downloadBlob
+  downloadBlob(filename, new Blob([value], { type: "text/plain" }))
 }
 
 export function useCodeActions(value: string, filename?: string) {

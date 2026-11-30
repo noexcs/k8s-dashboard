@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Download, Loader2, Pause, Play } from 'lucide-react'
 import { streamLogs } from '@/api/client'
+import { downloadBlob } from '@/lib/download'
 import { tf, useT } from '@/i18n'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -174,12 +175,8 @@ export function WorkloadLogsDialog({
 
   const download = () => {
     const text = rows.map(r => `${r.ts} [${r.pod}] ${r.line}`).join('\n')
-    const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }))
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `${name}-combined.log`
-    a.click()
-    URL.revokeObjectURL(url)
+    // F31-P7:延迟 revoke 统一走 downloadBlob
+    downloadBlob(`${name}-combined.log`, new Blob([text], { type: 'text/plain;charset=utf-8' }))
   }
 
   return (

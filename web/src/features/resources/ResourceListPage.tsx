@@ -55,7 +55,9 @@ export function ResourceListPage() {
   // 深链刷新时 CRD 发现可能未完成：def 优先取 RESOURCE_MAP，其次直接取发现数据
   //（map 写入在 effect 里、晚于 render，不能只依赖 map）；发现未落定给占位。
   const { defs, isFetched, partial } = useCrds(cluster)
-  const def = kind ? RESOURCE_MAP[kind] ?? defs.find(d => d.kind === kind) : undefined
+  // F31-P3:kind 段是 URL 原文——'constructor' 命中原型拿到 Object(truthy)会跳过
+  // 「未知类型」出口并打 GET /api/undefined/undefined 假请求;hasOwn 后落 defs.find 正常路径
+  const def = kind ? (Object.hasOwn(RESOURCE_MAP, kind) ? RESOURCE_MAP[kind] : undefined) ?? defs.find(d => d.kind === kind) : undefined
   // 搜索 ?q=（形态=逐字符写 URL 一律 replace，不污染前进后退历史；刷新/分享首屏按 URL 回填）。
   // 输入框值走本地 state：URL 派生值做受控值时，快速键入的 replace 导航回环会抢跑丢字符
   // （实拍 q=cash 吞 r）。lastQ 记录“我方最后一次写入”：URL 变化不是我方造成的（前进后退/

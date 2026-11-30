@@ -5,6 +5,7 @@
 import { Clock, Download, Filter, History, Maximize2, Minimize2, Pause, Play, RefreshCw, Trash2, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { streamLogs } from '@/api/client'
+import { downloadBlob } from '@/lib/download'
 import { ansiToNode, hasAnsi, stripAnsi } from '@/lib/ansi'
 import { Button } from '@/components/ui/button'
 import { Alert } from '@/components/ui/alert'
@@ -230,12 +231,8 @@ export function LogsView(props: {
 
   const downloadLogs = () => {
     const blob = new Blob([shownText.endsWith('\n') ? shownText : shownText + '\n'], { type: 'text/plain;charset=utf-8' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `${pod}-${container || 'all'}${timestamps ? '-ts' : ''}.log`
-    a.click()
-    URL.revokeObjectURL(url)
+    // F31-P7:延迟 revoke 统一走 downloadBlob（旧立即 revoke 与 ExportButton 实测结论互斥）
+    downloadBlob(`${pod}-${container || 'all'}${timestamps ? '-ts' : ''}.log`, blob)
   }
 
   return (

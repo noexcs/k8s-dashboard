@@ -76,7 +76,8 @@ export function ResourceDetailPage() {
   // 深链刷新时 CRD 发现可能未完成：def 优先取 RESOURCE_MAP，其次直接取发现数据
   //（map 写入在 effect 里、晚于 render，不能只依赖 map）；发现未落定给占位。
   const { defs, isFetched, partial } = useCrds(cluster)
-  const def = kind ? RESOURCE_MAP[kind] ?? defs.find(d => d.kind === kind) : undefined
+  // F31-P3:同列表页——URL 原文 kind 不许命中原型成员绕过 NotFoundState 出口
+  const def = kind ? (Object.hasOwn(RESOURCE_MAP, kind) ? RESOURCE_MAP[kind] : undefined) ?? defs.find(d => d.kind === kind) : undefined
   // 发现是两跳 + retry:4（单跳 20s 超时），tailnet 中继深链能挂 30s+。5s 未落定即
   // 放弃「马上就好」的假象：占位从脉冲骨架降级为纯平铺静态块（发现完成时仍增量升级）
   const [discoveryGaveUp, setDiscoveryGaveUp] = useState(false)

@@ -185,7 +185,10 @@ function buildBody(
 ): Record<string, unknown> {
   const body: Record<string, unknown> = { ...base }
   const editable = rows.map(r => ({ key: r.key.trim(), value: r.value })).filter(r => !(r.key === '' && r.value === '')) // 全空行 = 占位行，跳过
-  const data: Record<string, string> = {}
+  // F31-P3:null 原型——键名恰为 '__proto__' 时 {} 表的赋值命中 Object.prototype setter
+  // 被静默丢弃(ConfigMap 键规则允许该名字),PUT 整体替换=该键真删且无报错。
+  // F24-P2 修了 hasOwn 读侧,这是赋值写侧的另一半
+  const data: Record<string, string> = Object.create(null)
   for (const r of editable) data[r.key] = r.value
   if (kind === 'ConfigMap') {
     // data 由表单完全表达：有行或原本就有 data（表达「清空」意图）才写；stringData 从不写

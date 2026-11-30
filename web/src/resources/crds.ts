@@ -210,7 +210,8 @@ export function useCrds(cluster: string | undefined): { defs: ResourceDef<K8sObj
   useEffect(() => {
     if (!data) return
     for (const d of data.defs) {
-      if (RESOURCE_MAP[d.kind]) continue
+      // F31-P3:kind 恰为原型名('constructor' 等)时旧判据恒真——该 CRD 永远注册不进来
+      if (Object.hasOwn(RESOURCE_MAP, d.kind)) continue
       RESOURCE_MAP[d.kind] = d
     }
   }, [data])

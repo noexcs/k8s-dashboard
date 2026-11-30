@@ -454,8 +454,13 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
     onBusyChange?.(busy)
   }, [busy, onBusyChange])
 
+  // F31-P6:清草稿只跟 cluster 走。「服务就绪」以前挂在同一 effect 的 deps 上——
+  // 模型列表落地瞬间把刚预填的「问 AI」问题(askBus 注入,无就绪门)连同附件抹掉,
+  // 且输入框当时 disabled,用户根本看不到"填过又被清"
+  const lastClearedCluster = useRef<string | null>(null)
   useEffect(() => {
-    // 切集群（父层 key 重挂载）或服务就绪状态变化后清空输入草稿与附件
+    if (lastClearedCluster.current === cluster) return
+    lastClearedCluster.current = cluster
     setInput('')
     setSessionKey(k => k + 1)
   }, [cluster, aiReady])

@@ -22,6 +22,7 @@ import { dispStale } from '@/lib/disp'
 import { aiGet } from '@/api/ai'
 import { actorFields } from '@/lib/storage'
 import { shortTime } from '@/lib/format'
+import { downloadBlob } from '@/lib/download'
 import { RESOURCE_MAP, detailRoute } from '@/resources/registry'
 import { askAi } from '@/features/ai/askBus'
 
@@ -367,12 +368,8 @@ export function InspectPage() {
   const exportMd = async () => {
     const built = await buildMd()
     if (!built || !report) return
-    const url = URL.createObjectURL(new Blob([built.md], { type: 'text/markdown' }))
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `inspect-${cluster}-${report.generatedAt.slice(0, 16)}.md`
-    a.click()
-    URL.revokeObjectURL(url)
+    // F31-P7:延迟 revoke 统一走 downloadBlob
+    downloadBlob(`inspect-${cluster}-${report.generatedAt.slice(0, 16)}.md`, new Blob([built.md], { type: 'text/markdown' }))
   }
 
   // 交接落盘：此前交班是全产品唯一离开 URL 网络的产物（本地文件 + IM 传输 + 无回执）。

@@ -64,7 +64,10 @@ export function useLang(): { lang: Lang; setLang: (l: Lang) => void } {
 
 /** 查字典；缺失 key 返回 key 本身（开发期可见） */
 export function t(key: string): string {
-  const e = STRINGS[key]
+  // F31-P3:根上收 hasOwn——集群数据/流内工具名等非字面量 key 命中原型成员时,
+  // 旧实现返回 undefined(声明 string 的契约说谎,下游「非空即可渲染」判据全体失真;
+  // tf 更直接 TypeError)。缺失一律落 key 原文,调用侧回落链随之恢复
+  const e = Object.hasOwn(STRINGS, key) ? STRINGS[key] : undefined
   return e ? e[lang] : key
 }
 
