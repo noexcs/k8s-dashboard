@@ -589,7 +589,7 @@ export function AIServiceCard() {
       {
         overridden: row?.overridden,
         envHint: `env ${envName} = ${envText}`,
-        loading: !cfgQ.data,
+        loading: !cfgQ.data && !cfgFail,
         mono: key !== 'inspectIntervalMin' && String(row?.value ?? '') !== '',
         envMono: /^[\x20-\x7e]*$/.test(envText),
         valKey: row ? `${row.value}|${row.overridden}` : undefined,
@@ -617,7 +617,7 @@ export function AIServiceCard() {
       {
         overridden: row?.overridden,
         envHint: `env LLM_API_KEY = ${row?.envConfigured ? t('settings:aiKeyOn') : envUnset}`,
-        loading: !cfgQ.data,
+        loading: !cfgQ.data && !cfgFail,
         envMono: false,
         valKey: row ? `${row.configured}|${row.overridden}` : undefined,
         rk: 'view-llmApiKey',
@@ -917,6 +917,13 @@ export function AIServiceCard() {
     </div>
   )
 
+  // /ai/config 失败出口（F36-P3）：ai-exec 挂/overrides 坏时,7 枚瓦片曾恒「加载中」、
+  // 编辑钮灰死、retry:0 不自愈零出口——同屏 /ai/status 横幅诚实「不可达」两套矛盾叙述。
+  // 瓦片骨架门 loading→失败落「–」;顶部一条错误行点名病因+重试,不演永久加载
+  const cfgFail = cfgQ.isError && !cfgQ.data
+    ? `: ${cfgQ.error instanceof Error ? cfgQ.error.message.slice(0, 60) : String(cfgQ.error).slice(0, 60)}`
+    : ''
+
   // ---- 健康横幅：一眼状态。探活要回答「服务挂了、网关挂了还是没模型」----
   const modelCount = st?.modelCount ?? st?.models?.length ?? 0
   const modelIds = (st?.models ?? []).map(m => m.id)
@@ -1015,6 +1022,17 @@ export function AIServiceCard() {
       >
         <div className="space-y-4">
           {banner}
+          {cfgFail && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p role="alert" className="min-w-0 break-words text-xs text-destructive">
+                {t('settings:aiCfgLoadFailed')}{cfgFail}
+              </p>
+              <Button size="sm" variant="outline" aria-disabled={cfgQ.isFetching || undefined} onClick={() => void cfgQ.refetch()}>
+                <RefreshCw className={cn(cfgQ.isFetching && 'animate-spin')} />
+                {t('core:retry')}
+              </Button>
+            </div>
+          )}
           {providersBlock}
           <p className="flex items-start gap-1.5 border-t pt-3 text-xs leading-5 text-muted-foreground">
             <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />

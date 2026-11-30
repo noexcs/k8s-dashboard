@@ -168,6 +168,7 @@ export const STRINGS_CORE: Record<string, Entry> = {
   'settings:customBgLightOnly': { zh: '仅浅色模式生效', en: 'light mode only' },
   'settings:resetOne': { zh: '重置该项', en: 'Reset this' },
   'settings:promUrlWins': { zh: '服务发现与直连 URL 都填写时，以 URL 为准', en: 'When both are filled in, the direct URL takes precedence' },
+  'settings:aiCfgLoadFailed': { zh: 'AI 配置读取失败，下方数值不可用', en: 'Failed to load AI config; values below are unavailable' },
   'settings:sidebar': { zh: '侧栏导航', en: 'Sidebar' },
   'settings:sidebarHint': { zh: '勾选控制条目显隐，拖动卡片或用上移/下移调整分组顺序；按集群保存到本地浏览器', en: 'Check to show/hide entries, drag cards or use move up/down to reorder sections; saved per-cluster in this browser' },
   'settings:sidebarReset': { zh: '重置侧栏设置', en: 'Reset sidebar' },
