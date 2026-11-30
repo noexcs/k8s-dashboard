@@ -182,6 +182,15 @@ export function writeSignal(signal, timeoutMs = WRITE_TIMEOUT_MS) {
   return signal ? AbortSignal.any([signal, t]) : t
 }
 
+/** writeSignal 到点 reason 判定（G-3 同族共用）：AbortSignal.timeout 的 reason 是
+ *  DOMException（Node 非 Error 子类），只能按 name 判。命中=「请求已发出、结果
+ *  未确认」场景（丢的是响应不是写），不得折成裸 timeout 文案 */
+/** @param {unknown} e */
+export function isWriteTimeout(e) {
+  const nm = e && typeof e === 'object' ? String(/** @type {{ name?: string }} */ (e).name) : ''
+  return nm === 'TimeoutError' || nm === 'AbortError'
+}
+
 /**
  * POST JSON 到后端顶层端点（不在 /clusters/{c} 透传下，如 /exec）。
  * 非 2xx 不抛错，同 request() 返回 { status, body }。

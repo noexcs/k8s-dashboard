@@ -5,7 +5,7 @@
  * 导出 committedByNode 供 capacity.js/tools-overview.js 在 metrics-server 缺失时退化用（F13-P3 改正：原注谎报 tools.js）。
  */
 import { Type } from 'typebox'
-import { list, get, request, listAllPaged, BackendError, writeSignal } from './k8s.js'
+import { list, get, request, listAllPaged, BackendError, writeSignal, isWriteTimeout } from './k8s.js'
 import { result, safe, parseQty, sleep } from './tools-helpers.js'
 
 /** @param {number | null} v @returns {string} */
@@ -532,11 +532,26 @@ export function buildNodeTools(clusterRef) {
           }
 
           // cordon：merge patch（Node 无 strategic 语义差异，unschedulable 是标量）
-          const { status: cordonStatus, body: cordonBody } = await request(cluster(), 'PATCH', `/api/v1/nodes/${encodeURIComponent(params.node)}`, {
-            body: { spec: { unschedulable: true } },
-            contentType: 'application/merge-patch+json',
-            signal: writeSignal(signal),
-          })
+          /** @type {{ status: number; body: unknown }} */
+          let cordon
+          try {
+            cordon = await request(cluster(), 'PATCH', `/api/v1/nodes/${encodeURIComponent(params.node)}`, {
+              body: { spec: { unschedulable: true } },
+              contentType: 'application/merge-patch+json',
+              signal: writeSignal(signal),
+            })
+          } catch (e) {
+            // G-3 同族（F41Exec 四轮附带）：30s 到点 PATCH 很可能已被 apiserver 受理
+            // （丢的是响应不是写）——裸 timeout 文案不提「节点可能已 cordon」，
+            // cordoned/note 全不产出、审计无条目，节点带 unschedulable 沉默悬着
+            if (!signal?.aborted && isWriteTimeout(e)) {
+              throw new Error(
+                'cordon 请求 30s 超时中断：PATCH 可能已被 apiserver 受理（节点可能已 cordon）。先用 node_view 复查 spec.unschedulable，必要时 patch 回 false，再重发 drain',
+              )
+            }
+            throw e
+          }
+          const { status: cordonStatus, body: cordonBody } = cordon
           if (cordonStatus >= 300) {
             const b = cordonBody && typeof cordonBody === 'object' ? /** @type {{ message?: string }} */ (cordonBody) : {}
             throw new Error(typeof b.message === 'string' ? b.message : `cordon 失败（HTTP ${cordonStatus}）`)
@@ -620,12 +635,9 @@ export function buildNodeTools(clusterRef) {
               // G-3:writeSignal 的 30s 自持超时是非用户 abort——落通用 e.message
               // （"This operation was aborted"）丢了「请求已发出、apiserver 可能已受理」
               // 的 F25-P3 口径，会被转述成确定的「驱逐失败」
-              const tickTimeout =
-                e && typeof e === 'object' &&
-                ['TimeoutError', 'AbortError'].includes(String(/** @type {{ name?: string }} */ (e).name))
               failed.push({
                 pod,
-                reason: tickTimeout
+                reason: isWriteTimeout(e)
                   ? 'Eviction 请求 30s 超时中断（请求已发出、apiserver 可能已受理，用 node_view 复查）'
                   : e instanceof Error ? e.message.slice(0, 200) : String(e),
               })
