@@ -10,6 +10,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createAgentSession, DefaultResourceLoader, SessionManager } from '@earendil-works/pi-coding-agent'
 import { config } from './config.js'
+import { effective } from './overrides.js'
 import { modelRuntime, resolveModel } from './model.js'
 import { SYSTEM_PROMPT } from './prompt.js'
 import { createK8sExtension } from './tools.js'
@@ -156,7 +157,9 @@ export class SessionRegistry {
       noContextFiles: true,
     })
     await loader.reload()
-    const model = await resolveModel(modelId ?? config.llmModel)
+    // 默认模型读生效值而非 env 底座（F1-P3）：UI 覆盖过 llmModel 后，直连 API/空模型列表
+    // 路径拿 env 旧名解析=按不存在的名解析
+    const model = await resolveModel(modelId ?? effective('llmModel'))
     const { session } = await createAgentSession({
       cwd: config.workspaceDir,
       agentDir: config.agentDir,

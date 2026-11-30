@@ -79,13 +79,19 @@ export function providerSpecs() {
   const specs = []
   const ov = readOverrides()
   const list = Array.isArray(ov.llmProviders) ? ov.llmProviders : []
-  if (String(config.llmGatewayBase)) {
+  // 闸门与取值必须同读生效值（F1-P1，两病同根）：曾判 String(config.llmGatewayBase)（仅 env 底座）
+  // 却取 ov.llmGatewayBase ?? config.llmGatewayBase——发行镜像 env 默认为空，设置页首次配置
+  // 永远进不了 models.json（provider 表恒空、聊天报「模型不可用」，/status 却显示已配置）；
+  // 且「空串=显式留空」语义下 '' ?? x 不回退，会写出 baseUrl:"" 触发 pi schema minLength:1
+  // 整份 models.json 校验失败、连坐全部 provider（writeModelsJson 对 apiKey 已防同病，:117 注释自证）。
+  const envBase = String(effective('llmGatewayBase'))
+  if (envBase) {
     // env 底座的模型集：llmModel 覆盖值（旧 UI 单覆盖也算进底座视图）
     const envModel = String(effective('llmModel'))
     specs.push({
       key: LLM_PROVIDER,
       name: 'env 网关',
-      baseUrl: String(ov.llmGatewayBase ?? config.llmGatewayBase),
+      baseUrl: envBase,
       api: 'openai-completions',
       apiKey: String(ov.llmApiKey ?? config.llmApiKey),
       models: envModel ? [{ id: envModel }] : [],

@@ -249,7 +249,10 @@ export function buildHelmTools(clusterRef) {
               '/helm/releases',
               { params: { name: params.name, namespace: params.ns }, signal },
             )
-            if (status >= 300) throw new Error(`release ${params.name} 不存在（HTTP ${status}）`)
+            // 只有 404 能下「不存在」结论（F1-P3）：401/5xx 也报不存在会把用户引向
+            // 「之前安装没落地」的错结论（工具描述教模型信这句话）
+            if (status === 404) throw new Error(`release ${params.name} 不存在（HTTP 404）`)
+            if (status >= 300) throw new Error(`读取 release ${params.name} 失败（HTTP ${status}）`)
             const r = /** @type {{ chart?: { metadata?: { name?: string; version?: string } } }} */ (body)
             chart = chart ?? r.chart?.metadata?.name
             version = version ?? r.chart?.metadata?.version ?? '*'

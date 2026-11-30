@@ -367,9 +367,15 @@ async function handleApprovalContinuation(res, write, finishResponse, rec, appro
   // 订阅必须先于放行门：门 resolve 后工具立即执行，tool_execution_end 不能丢
   const unsubscribe = rec.session.subscribe((ev) => adapter.onEvent(ev))
   // 本续流成为"活跃流"：同一 run 里下一个写工具门（sequential，至多再挂一个）
-  // 的 approval-request 帧写本流，onPause 提前收尾本流等下一次审批
-  rec.sseRef.write = write
-  rec.sseRef.onPause = () => adapter.finishEarly()
+  // 的 approval-request 帧写本流，onPause 提前收尾本流等下一次审批。
+  // 只在通道空闲时接管（F1-P2，与 handleChat 的 onActivate 守卫同判据）：多标签页各还原
+  // 同一张批准卡时，在已裁决页重按旧卡会开一条续流——无条件抢占会把审批通道从真正盯流
+  // 的页面劫走（后续 approval 帧写进旧卡页并 onPause 收尾，真流等不到卡 10 分钟自动拒）。
+  // 通道被占则本续流只转发既有 run 事件，不夺审批位。
+  if (!rec.sseRef.write) {
+    rec.sseRef.write = write
+    rec.sseRef.onPause = () => adapter.finishEarly()
+  }
   adapter.onFinished = () => {
     // 与 handleChat 同：当前事件分发结束后再退订（pi _emit 的遍历 splice 问题）
     queueMicrotask(unsubscribe)

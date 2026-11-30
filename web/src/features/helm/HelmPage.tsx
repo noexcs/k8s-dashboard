@@ -338,6 +338,10 @@ function HelmDetailPage({ cluster, ns, name }: { cluster: string; ns: string; na
   // 卸载同时 abort 在途轮询本体（Q1#9）——mounted 门只拦 setState，拦不住 3s×100 的请求循环
   const waitCtl = useRef<AbortController | null>(null)
   useEffect(() => {
+    // 必须每次挂载复位（F1Web P3）：StrictMode dev 双挂载走 setup→cleanup(false)→setup，
+    // 只有初始 useRef(true) 则第二次 setup 后终身 false——dev 里卸载/回滚的
+    // toast/轮询/返回列表全被门吞掉，按钮还卡忙态（finally 同样过不了门）
+    mounted.current = true
     waitCtl.current = new AbortController()
     return () => {
       mounted.current = false

@@ -6,7 +6,7 @@
  */
 import { Type } from 'typebox'
 import { list, get, request, BackendError } from './k8s.js'
-import { result, safe, parseQty } from './tools-helpers.js'
+import { result, safe, parseQty, sleep } from './tools-helpers.js'
 
 /** @param {number | null} v @returns {string} */
 function fmtCpuQty(v) {
@@ -489,14 +489,18 @@ export function buildNodeTools(clusterRef) {
             }
           }
 
-          // 等 evicted 消失：轮询 get 404，总预算 timeoutSeconds 均摊到每 500ms 一轮
+          // 等 evicted 消失：轮询 get 404，总预算 timeoutSeconds 均摊到每 500ms 一轮。
+          // abort 必须出循环（F1-P2）：否则 get 抛 AbortError 被下 catch 判「仍存在」，
+          // 空转满 timeoutSeconds 还把「探针被取消」谎报成「驱逐超时」；session.abort()
+          // 等 idle 也一起挂住（pi waitForIdle）
           const deadline = Date.now() + timeoutSeconds * 1000
           /** @type {string[]} */ let remaining = [...evicted]
-          while (remaining.length > 0 && Date.now() < deadline) {
+          while (remaining.length > 0 && Date.now() < deadline && !signal?.aborted) {
             const checked = await Promise.all(
               remaining.map(async (pod) => {
                 const [ns, n] = pod.split('/')
                 if (!ns || !n) return true
+                if (signal?.aborted) return false
                 try {
                   await get(cluster(), `/api/v1/namespaces/${encodeURIComponent(ns)}/pods/${encodeURIComponent(n)}`, signal)
                   return false // 仍存在
@@ -507,11 +511,13 @@ export function buildNodeTools(clusterRef) {
               }),
             )
             remaining = remaining.filter((_, i) => !checked[i])
-            if (remaining.length > 0 && Date.now() < deadline) {
-              // sleep 不超预算剩余（timeoutSeconds 均摊到 500ms 轮询间隔）
-              await new Promise((r) => setTimeout(r, Math.min(500, Math.max(50, deadline - Date.now()))))
+            if (remaining.length > 0 && Date.now() < deadline && !signal?.aborted) {
+              // sleep 不超预算剩余且随 abort 早醒（复用与 gate 同源的 sleep(ms, signal)）
+              await sleep(Math.min(500, Math.max(50, deadline - Date.now())), signal)
             }
           }
+          // abort 出循环 ≠ 驱逐超时：语义分开，note 不许谎报病因
+          const abortedEarly = signal?.aborted === true && remaining.length > 0
           return {
             cordoned: true,
             node: params.node,
@@ -520,10 +526,11 @@ export function buildNodeTools(clusterRef) {
             skippedDs: skippedDs.map((p) => `${p.metadata.namespace}/${p.metadata.name}`),
             failed,
             remaining,
-            timedOut: remaining.length > 0,
+            timedOut: remaining.length > 0 && !abortedEarly,
             uncordoned: false,
-            note:
-              remaining.length > 0
+            note: abortedEarly
+              ? `收到中止，停止等待 ${remaining.length} 个 Pod 消失（驱逐已发出，不代表驱逐失败；可稍后用 node_view 复查）`
+              : remaining.length > 0
                 ? `超时（${timeoutSeconds}s）仍有 ${remaining.length} 个 Pod 未消失，可稍后用 node_view 复查`
                 : '节点已 cordon 且不会自动 uncordon（kubectl drain 语义）；恢复调度用 patch_resource Node spec.unschedulable=false',
           }

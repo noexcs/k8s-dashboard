@@ -87,11 +87,17 @@ export function useWatch<T extends K8sObject>(opts: Opts<T>): WatchState<T> {
 
   // 「渲染期派生状态调整」:ctxKey 变了就在同一次渲染里换种子并重渲染,
   // 提交到屏幕的第一帧就带着缓存表——旧实现在 effect 重置 → 空表先画一帧骨架屏
+  // 上下文世代守卫（F1Web P3）：ctxKey 在渲染期就换了 mapRef，而旧 effect 的 cancelled/abort
+  // 要到 commit 后的 passive cleanup 才跑，中间可插入旧流一帧或已 resolve 的分页续订。
+  // 旧闭包若继续动 mapRef.current，会把旧集群/旧 ns 的行写进新上下文（幽灵行），
+  // 还会把新 map 登记成旧 ctxKey 的缓存，来回切时按种子 rv 增量续传→错行长期残留。
+  const ctxGenRef = useRef(ctxKey)
   if (syncKey !== ctxKey) {
     const s = cacheSeed<T>(ctxKey)
     mapRef.current = s?.map ?? new Map<string, T>()
     rvRef.current = s?.rv ?? null
     lastSyncRef.current = s?.lastSync ?? null
+    ctxGenRef.current = ctxKey
     setSyncKey(ctxKey)
     setTick(t => t + 1) // items memo 只认 tick:换 map 必须 bump,否则渲染旧数组
     setLastSync(s?.lastSync ?? null)
@@ -114,8 +120,12 @@ export function useWatch<T extends K8sObject>(opts: Opts<T>): WatchState<T> {
     if (!enabled) return
     // 上下文切换的重置/缓存种子由渲染期 syncKey 调整负责(见上),这里只跑 IO。
     // 种子 rv 非空时首轮直接增量续传;RV 过期走 410 → 下方退避清 rv → 全量 list。
-    const cacheNow = () =>
+    const cacheNow = () => {
+      if (stale()) return // 旧世代不许把当前 map 登记进旧 ctxKey 缓存（F1Web P3）
       cachePut(ctxKey, { map: mapRef.current, rv: rvRef.current, lastSync: lastSyncRef.current })
+    }
+    // 本 effect 绑定的上下文世代：渲染期一换 ctxKey，旧闭包的一切 map/缓存写入立即作废
+    const stale = () => ctxGenRef.current !== ctxKey
 
     let cancelled = false
     let ac: AbortController | null = null
@@ -137,6 +147,7 @@ export function useWatch<T extends K8sObject>(opts: Opts<T>): WatchState<T> {
     }
 
     const applyEvent = (ev: WatchEvent<T>) => {
+      if (stale()) return // 上下文已切换，旧流残留帧不落新 map（F1Web P3）
       // 流内 ERROR 帧（RV 过期/etcd 压缩，apiserver 以 Status 对象下发后关流）：
       // 必须抛出落入统一重连路径（catch 清 rvRef → 退避 → 全量重建）。
       // 当普通帧吞掉 = watch 静默陈旧，页面永远停在断线前的数据。
@@ -170,7 +181,7 @@ export function useWatch<T extends K8sObject>(opts: Opts<T>): WatchState<T> {
         if (continueToken) p.set('continue', continueToken)
         // 传 AbortSignal：卸载/切集群时中止在途的 list（多页 continue 中途也能掐断）
         const res = await list<T>(cluster, path, Object.fromEntries(p), ac?.signal)
-        if (cancelled) return
+        if (cancelled || stale()) return
         for (const item of res.items) fresh.set(item.metadata.uid, item)
         lastPageRV = res.metadata.resourceVersion
         continueToken = res.metadata.continue

@@ -89,6 +89,8 @@ export function InstallChartDialog({
   // 卸载同时 abort 轮询本体（Q1#9）——mounted 门只拦 setState，拦不住循环
   const waitCtl = useRef<AbortController | null>(null)
   useEffect(() => {
+    // 每次挂载复位（F1Web P3）：StrictMode 双挂载后不清则终身 false，轮询结果全被门吞
+    mounted.current = true
     waitCtl.current = new AbortController()
     return () => {
       mounted.current = false

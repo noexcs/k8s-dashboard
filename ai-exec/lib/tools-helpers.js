@@ -449,8 +449,9 @@ export function helmValuesB64(values) {
   return Buffer.from(yamlStringify(values)).toString('base64')
 }
 
+/** 可被 abort 早醒的 sleep（等待循环统一用它，裸 setTimeout 不响应取消） */
 /** @param {number} ms @param {AbortSignal | undefined} signal @returns {Promise<void>} */
-function sleep(ms, signal) {
+export function sleep(ms, signal) {
   return new Promise((resolve) => {
     const t = setTimeout(() => resolve(undefined), ms)
     signal?.addEventListener('abort', () => {
@@ -471,8 +472,8 @@ function sleep(ms, signal) {
  * @returns {Promise<{ status: string; message?: string }>}
  */
 export async function helmActionStatus(cluster, name, action, signal) {
-  /** @type {{ status: string; message?: string }} */
-  let last = { status: 'processing' }
+  /** @type {{ status: string; message?: string } | null} */
+  let last = null
   for (let i = 0; i < 6; i++) {
     if (i > 0) await sleep(1500, signal)
     try {
@@ -492,7 +493,9 @@ export async function helmActionStatus(cluster, name, action, signal) {
     }
     if (signal?.aborted) break
   }
-  return last
+  // 6 轮一次都没读到状态 ≠ processing（F1-P3）：端点持续报错也报「进行中」是谎报，
+  // 模型会转述「还在跑」然后什么都不等。unknown + 原因让失败可见。
+  return last ?? { status: 'unknown', message: `连续 6 次读取 ${action} 状态失败（端点报错或一直 404），无法确认结果，请用 helm_releases 复查` }
 }
 
 /**

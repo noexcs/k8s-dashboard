@@ -255,11 +255,16 @@ export function AIServiceCard() {
       })
       const d = (await r.json()) as { ok?: boolean; error?: string; models?: ProvModel[] }
       setPTests(m => ({ ...m, [slot]: d.ok ? { state: 'ok', models: d.models ?? [] } : { state: 'fail', err: d.error ?? '' } }))
-      // 表单态测通且列表还是空的（新建/刚清完）：目录结果直接落列表，一步到位
+      // 表单态测通且列表还是空的（新建/刚清完）：目录结果直接落列表，一步到位。
+      // 落地必须在 updater 里比对当前地址（F1Web P3）：冷启动网关数秒才回，期间用户改址
+      // 或失败重开表单，晚到的旧结果会把 A 址的模型清单+名称写进 B 址表单（保存即错配）。
+      // 外层闭包 provForm 判的是发起时的表单，拦不住晚到写入。
       if (d.ok && (d.models?.length ?? 0) > 0 && provForm && slot === (provForm.id ?? 'new') && provForm.models.length === 0) {
         const filled = d.models!
         const filledBaseUrl = arg.baseUrl.trim()
-        setProvForm(f => (f && f.models.length === 0 ? { ...f, models: filled, name: f.name.trim() || suggestName(filledBaseUrl, filled) } : f))
+        setProvForm(f => (f && f.models.length === 0 && f.baseUrl.trim() === filledBaseUrl
+          ? { ...f, models: filled, name: f.name.trim() || suggestName(filledBaseUrl, filled) }
+          : f))
       }
       return d
     } catch (e) {
@@ -283,11 +288,12 @@ export function AIServiceCard() {
       return
     }
     const d = await testProvider({ id: f.id, baseUrl, api: f.api, apiKey: f.apiKey === '' && f.hasKey ? '__KEEP__' : f.apiKey }, f.id ?? 'new')
+    // 同样只落给地址未变的表单（F1Web P3）：获取在途用户改址，旧网关目录不许写进新址表单
     if (d?.ok && d.models) {
       const prev = new Map(f.models.map(m => [m.id, m]))
       // 网关为准；但目录没报 ctx 时保留同 id 旧条目的元数据（此前获取/手填的信息不丢）
       const merged = d.models.map(nm => ({ ...nm, contextWindow: nm.contextWindow ?? prev.get(nm.id)?.contextWindow, maxTokens: nm.maxTokens ?? prev.get(nm.id)?.maxTokens }))
-      setProvForm(q => (q ? { ...q, models: merged, name: q.name.trim() || suggestName(baseUrl, merged) } : q))
+      setProvForm(q => (q && q.baseUrl.trim() === baseUrl ? { ...q, models: merged, name: q.name.trim() || suggestName(baseUrl, merged) } : q))
     }
   }
   // 手输添加：与服务端同规则（单段标识，无空格/逗号/引号）
@@ -830,9 +836,12 @@ export function AIServiceCard() {
               {t('settings:cfgCancel')}
             </Button>
           </div>
-          {provErr && <p role="alert" className="mt-2 break-words text-xs text-destructive">{provErr}</p>}
         </div>
       )}
+      {/* 行级操作（删除/设默认/切模型）都在列表态触发，错误出口必须在 provForm 块外，
+          否则 provForm===null 时 setProvErr 写进不可见作用域：PUT 失败无提示、radio 弹回，
+          用户以为已生效（F1Web P2）*/}
+      {provErr && <p role="alert" className="mt-2 break-words text-xs text-destructive">{provErr}</p>}
       {!provForm && (
         <Button size="sm" variant="outline" onClick={() => { setProvErr(''); setModelDraft(''); setModelErr(''); setProvForm({ name: '', baseUrl: '', apiKey: '', api: 'openai-completions', models: [] }) }}>
           <Plus />

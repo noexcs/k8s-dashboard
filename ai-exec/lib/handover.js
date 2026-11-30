@@ -16,7 +16,9 @@ const MAX_RECORDS = 50
  * @returns {{ id: string }}
  */
 export function save(h) {
-  const id = `h${Date.now().toString(36)}`
+  // 尾 3 位随机熵（F1-P3）：纯 Date.now 时同毫秒两份交班同 id——get 新→旧、markAcked
+  // 旧→新，ack 会写进旧档而新档 409 接班闸门永不生效
+  const id = `h${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`
   const line = JSON.stringify({ id, ts: new Date().toISOString(), ...h })
   appendFileSync(FILE, line + '\n')
   // 定条数轮换（MD 单份几 KB，50 份足够覆盖多集群数周的班次）
@@ -29,7 +31,7 @@ export function save(h) {
 
 /**
  * @param {string} id
- * @returns {{ id: string; ts: string; cluster: string; md: string; window?: string; actor?: string , ackedBy?: string; ackedTs?: string  } | null} | null, ackedBy?: string; ackedTs?: string  } | null}
+ * @returns {{ id: string; ts: string; cluster: string; md: string; window?: string; actor?: string; ackedBy?: string; ackedTs?: string } | null}
  */
 export function get(id) {
   if (!existsSync(FILE)) return null

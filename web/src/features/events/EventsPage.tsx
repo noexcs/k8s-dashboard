@@ -33,7 +33,10 @@ export function EventsPage() {
   // 用 ref 而非 state 回传，避免「新数组 → setState → 新数组」渲染死循环）
   const filteredRowsRef = useRef<Event[] | null>(null)
 
-  const { items, lastSync, reconnecting, error } = useWatch<Event>({
+  // forbidden 必须消费（F1Web P2）：账号有 events list 无 watch 权限时本页能列出快照，
+  // 但 watch 被 403 后 useWatch 永不重连——不显示停更标记，静止的「同步于」看起来像活数据。
+  // ResourceListPage/NodeDetailPage 都渲染 sys:watchStopped，本页此前独漏。
+  const { items, lastSync, reconnecting, forbidden, error } = useWatch<Event>({
     cluster: cluster!,
     path: allNs ? '/api/v1/events' : eventsPath(ns!),
   })
@@ -151,6 +154,7 @@ export function EventsPage() {
               {t('sys:reconnecting')}
             </span>
           )}
+          {forbidden && !reconnecting && <span className="whitespace-nowrap text-xs text-muted-foreground">{t('sys:watchStopped')}</span>}
         </div>
         {/* 窄屏：筛选控件整组换到第二行（w-full），避免被标题挤成竖排 */}
         <div className="ml-auto flex w-full flex-wrap items-center gap-2 @sm/main:w-auto">
