@@ -92,7 +92,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const { cluster } = useParams()
   const c = cluster!
   const t = useT()
-  const { defs: crds } = useCrds(c)
+  const { defs: crds, partial: crdsPartial } = useCrds(c)
   const nav = useNavPrefs(c)
 
   // 分组渲染数据：section → items；'crd' 组排到最后（order 里如此存储）；隐藏条目按 kind 剔除
@@ -107,12 +107,18 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
     (section): { key: string; label: string; items: NavRow[] }[] => {
       if (section === 'crd')
         return crds.length > 0
-          ? [{ key: 'crd', label: 'ui:customResources', items: crds.map(def => ({ to: listRoute(def, c), Icon: kindIconFor(def), label: def.label, hidden: nav.hidden.has(def.kind) })) }]
+          // F20-P3:有组读不到时如实标注——「列表只剩这些」≠「集群没有别的 CRD」
+          ? [{ key: 'crd', label: crdsPartial ? 'ui:crdsPartial' : 'ui:customResources', items: crds.map(def => ({ to: listRoute(def, c), Icon: kindIconFor(def), label: def.label, hidden: nav.hidden.has(def.kind) })) }]
           : []
       const items: NavRow[] = sectionItems(section).map(def => ({
         to: def.dedicated ? `/c/${encodeURIComponent(c)}/${def.dedicated}` : listRoute(def, c),
         // dedicated 资源的 ns 内列表/详情（/c/:c/ns/:ns/pods[:pod]）也高亮
-        re: def.dedicated ? new RegExp(`^/c/${encodeURIComponent(c)}/ns/[^/]+/${def.dedicated}(/[^/]+)?$`) : undefined,
+        // F20-P2:encodeURIComponent 不转义 !'()*-._~——名为 `prod(old` 的集群让
+        // 本行在渲染期 new RegExp 抛 SyntaxError 整站白屏（侧栏在 ErrorBoundary
+        // 外时连错误页都没有）;正则元字符必须再过一层转义,段值是不可信输入
+        re: def.dedicated
+          ? new RegExp(`^/c/${encodeURIComponent(c).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/ns/[^/]+/${def.dedicated}(/[^/]+)?$`)
+          : undefined,
         Icon: kindIconFor(def),
         label: def.label,
         hidden: nav.hidden.has(def.kind),

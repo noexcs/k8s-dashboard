@@ -50,9 +50,19 @@ export function AppLayout() {
         >
           {t('sys:skipToMain')}
         </a>
-        {cluster && <AppSidebar variant="inset" />}
+        {cluster && (
+          // F20-P2:侧栏/页头在 Outlet 的 ErrorBoundary 之外——它们的渲染期异常
+          // （如集群名衍生 RegExp 构造失败）会卸载整树白屏,无错误页无逃生门
+          <ErrorBoundary key={`chrome-${cluster}`}>
+            <AppSidebar variant="inset" />
+          </ErrorBoundary>
+        )}
         <SidebarInset className="min-h-0">
-          {cluster && <SiteHeader />}
+          {cluster && (
+            <ErrorBoundary key={`header-${cluster}`}>
+              <SiteHeader />
+            </ErrorBoundary>
+          )}
           <div className="flex min-h-0 flex-1 flex-col">
             <div id="k8s-main" tabIndex={-1} className="@container/main flex min-h-0 flex-1 flex-col gap-2 outline-none">
               {/* key=pathname：切换路由重置错误状态，单页崩溃不跨页残留 */}

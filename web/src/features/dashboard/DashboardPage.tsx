@@ -7,7 +7,7 @@ import { Loader2, TriangleAlert } from 'lucide-react'
 import { askAi } from '@/features/ai/askBus'
 import { useQuery } from '@tanstack/react-query'
 import { NavLink, useNavigate, useParams } from 'react-router-dom'
-import { list, namespacesPath } from '@/api/client'
+import { list, listMetrics, namespacesPath } from '@/api/client'
 import { aiGet } from '@/api/ai'
 import { tf, useT } from '@/i18n'
 import type { Deployment, Event as K8sEvent, K8sObject, Node, Pod } from '@/api/types'
@@ -328,14 +328,10 @@ export function DashboardPage() {
 
   const metrics = useQuery({
     queryKey: ['dashboard', c, 'metrics'],
-    // 本集群 metricsserver 只暴露 v1beta1（k3s）；v1 优先，失败回退
-    queryFn: async () => {
-      try {
-        return await list<MetricNode>(c, '/apis/metrics.k8s.io/v1/nodes')
-      } catch {
-        return list<MetricNode>(c, '/apis/metrics.k8s.io/v1beta1/nodes')
-      }
-    },
+    // F20-P3:改用 client.listMetrics(仅 404 才回退 v1beta1)——本地无条件 catch
+    // 回退让 metrics-server 失联集群双份请求,且真实死因(v1 的 401/503)被
+    // v1beta1 的错误覆盖;与 NodeDetailPage 等其余消费方同闸(质量审计同口径)
+    queryFn: () => listMetrics<MetricNode>(c, 'nodes'),
     refetchInterval: POLL_MS,
   })
 
@@ -827,7 +823,9 @@ export function DashboardPage() {
           <ClusterTrendChart
             samples={hist}
             loading={histLoading}
-            error={metrics.isError ? t('sys:metricsFailed') : undefined}
+            // F20-P3:summary 永久失败(403 等)时旧式 error 恒 undefined——趋势卡
+            // 无限「采样中」,与同页「读不到=–」口径相悖;summary 死因如实上传
+            error={metrics.isError ? t('sys:metricsFailed') : summary.isError ? tf('sys:loadFailed', { msg: errMsg(summary.error) }) : undefined}
           />
         </div>
         <div className="lg:col-span-2">

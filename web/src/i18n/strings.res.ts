@@ -367,6 +367,8 @@ export const STRINGS_RES: Record<string, Entry> = {
   'res:restartTitle': { zh: '重启工作负载', en: 'Restart workload' },
   'res:restartRolloutDesc': { zh: '将触发滚动重启：控制器按滚动策略逐个替换现有 {n} 个 Pod（restartedAt 注解，同 kubectl rollout restart）。', en: 'Triggers a rollout restart: the controller replaces the current {n} pods one by one (restartedAt annotation, same as kubectl rollout restart).' },
   'res:restartRolloutDescUnknown': { zh: '将触发滚动重启：控制器按滚动策略逐个替换现有 Pod（restartedAt 注解，同 kubectl rollout restart）。当前 Pod 列表读取失败，数量暂不可知，不影响重启本身。', en: 'Triggers a rollout restart: the controller replaces the current pods one by one (restartedAt annotation, same as kubectl rollout restart). The pod list failed to load, so the count is unknown — this does not affect the restart itself.' },
+  'res:aggStreamEnded': { zh: '日志流已结束（Pod 删除/重启或代理掐断），重连恢复跟随', en: 'Log streams ended (pod removed/restarted or proxy closed); reconnect to resume' },
+  'res:aggReconnect': { zh: '重连', en: 'Reconnect' },
   'res:applyPartialFail': { zh: '之前 {c} 个已创建、{m} 个已整体覆盖，之后失败：{msg}（整批并未回滚，重试将遇到 409/覆盖）', en: '{c} created and {m} overwritten before the failure: {msg} (the batch is not rolled back; retrying hits 409/overwrite)' },
   'res:restartRolloutBtn': { zh: '滚动重启', en: 'Rollout restart' },
   'res:restartRolloutDone': { zh: '已触发滚动重启', en: 'Rollout restart triggered' },

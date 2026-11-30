@@ -64,6 +64,7 @@ export const STRINGS_PODS: Record<string, Entry> = {
   'pods:filesEmpty': { zh: '（空文件）', en: '(empty file)' },
   'pods:filesBinary': { zh: '二进制文件，无法预览；请用下载', en: 'Binary file: use download' },
   'pods:filesLsFailed': { zh: '读取目录失败（exit {code}）', en: 'Failed to list directory (exit {code})' },
+  'pods:filesUploadTimeout': { zh: '上传等待超时：{name} 可能已在容器内落盘，请刷新目录核对（未确认成功，也未报失败）', en: 'Upload wait timed out: {name} may have landed in the container — refresh the directory to verify (success unconfirmed, not reported as failed)' },
   'pods:filesUploaded': { zh: '已上传 {name}', en: 'Uploaded {name}' },
   'pods:filesReadFailed': { zh: '读取文件失败', en: 'Failed to read file' },
   'pods:logsStreamEnded': { zh: '日志流已被服务端结束，跟随中断；点「跟随」续流', en: 'Log stream ended by server; follow stopped — click Follow to resume' },

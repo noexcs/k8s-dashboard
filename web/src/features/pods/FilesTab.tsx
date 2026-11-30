@@ -173,7 +173,11 @@ export function FilesTab({
       }
       setPreview({ name: e.name, binary, text: binary ? undefined : new TextDecoder().decode(bytes) })
     } catch (err) {
-      if (g === previewGen.current) toast.error(err instanceof Error ? err.message : String(err))
+      // F20-P3:与 download 同口径——切页/切容器触发的 AbortError 与卸载后
+      // 晚到失败不弹假错误 toast(旧式只滤代数,切页瞬间必闪红)
+      if (g !== previewGen.current) return
+      if (err instanceof DOMException && err.name === 'AbortError') return
+      toast.error(err instanceof Error ? err.message : String(err))
     } finally {
       if (g === previewGen.current) setBusy(false)
     }
@@ -238,13 +242,16 @@ export function FilesTab({
         if (exitRef.v) break // 提前失败（无 sh/无写权限）就别再灌数据
         await delay(50)
       }
-      // head 收满 N 字节自行退出；等待收尾
-      for (let w = 0; w < 100 && !exitRef.v; w++) await delay(200)
+      // head 收满 N 字节自行退出；等待收尾。F20-P3:20s 硬上限把慢盘迟到成功
+      // 报成「上传失败」(a7a49d1 截断谎报成功的镜像)——放宽到 120s,超时也
+      // 如实说「可能已落盘请核对」,不静默成功也不谎称失败
+      for (let w = 0; w < 600 && !exitRef.v; w++) await delay(200)
       handle.close()
       upExecRef.current = null
       const exit = exitRef.v
-      if (!exit || exit.code !== 0) {
-        throw new Error(exit?.reason || tf('pods:filesUploadFailed', { code: exit?.code ?? -1 }))
+      if (!exit) throw new Error(tf('pods:filesUploadTimeout', { name: file.name }))
+      if (exit.code !== 0) {
+        throw new Error(exit.reason || tf('pods:filesUploadFailed', { code: exit.code }))
       }
       toast.success(tf('pods:filesUploaded', { name: file.name }))
       // F5-P3:曾用上传开始时的代数刷新——期间用户切目录再切回(loadGen 已前进),

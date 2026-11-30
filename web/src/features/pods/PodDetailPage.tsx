@@ -497,6 +497,10 @@ export function PodDetailPage() {
 
         <TabsContent value="files" className="min-h-0 flex-1">
           <FilesTab
+            // F20-P2:与 LogsView/TerminalView 同款实例 key——container/目录只首挂载
+            // 取,⌘K 跨 Pod/切集群复用实例时列表停旧 Pod、操作打新 Pod+旧容器名
+            // (mv 覆盖静默落 B Pod);key 变化强制重挂载
+            key={`${cluster!}/${ns!}/${pod!}`}
             cluster={cluster!}
             ns={ns!}
             pod={pod!}

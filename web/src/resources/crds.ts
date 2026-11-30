@@ -88,7 +88,7 @@ function versionScore(v: string): number {
   return Number(m[1]) * 10_000 + stage * 100 + Number(m[3] ?? 0)
 }
 
-async function discoverCrds(cluster: string): Promise<ResourceDef<K8sObject>[]> {
+async function discoverCrds(cluster: string): Promise<{ defs: ResourceDef<K8sObject>[]; partial: boolean }> {
   const c = encodeURIComponent(cluster)
   const ext = await fetchJson<ApiGroupList>(`/clusters/${c}/apis`)
 
@@ -101,10 +101,16 @@ async function discoverCrds(cluster: string): Promise<ResourceDef<K8sObject>[]> 
     return gv ? [{ gv }] : []
   })
 
-  // 单 group 拉取失败（tailnet 抖动 / 502）不应拖垮整个发现
-  const lists = (
-    await Promise.allSettled(groupVersions.map(({ gv }) => fetchJson<ApiResourceList>(`/clusters/${c}/apis/${gv}`)))
-  ).flatMap(r => (r.status === 'fulfilled' ? [r.value] : []))
+  // F20-P2:单 group 拉取失败（tailnet 抖动 / 502）不拖垮整个发现,但也不许当
+  // 完整成功——旧式静默丢弃 rejected 组,残缺清单被登记 lastGood、侧栏把「某组
+  // CRD 读不到」渲染成「集群没有这组 CRD」,兜底网被污染;现记 partial 供消费方
+  // 如实标注,全组失败则 throw 走 lastGood 回退
+  const settled = await Promise.allSettled(groupVersions.map(({ gv }) => fetchJson<ApiResourceList>(`/clusters/${c}/apis/${gv}`)))
+  const lists = settled.flatMap(r => (r.status === 'fulfilled' ? [r.value] : []))
+  const failedGroups = settled.length - lists.length
+  if (settled.length > 0 && lists.length === 0) {
+    throw new Error(`CRD discovery failed for all ${failedGroups} API groups`)
+  }
 
   // 实测（k3s 1.36）：resources[] 只带 name/kind/namespaced，**不带** group/version，
   // 从清单自身的 groupVersion（"group/version"）推导
@@ -150,7 +156,7 @@ async function discoverCrds(cluster: string): Promise<ResourceDef<K8sObject>[]> 
       iconName: iconByKind.get(x.kind),
     }))
 
-  return defs
+  return { defs, partial: failedGroups > 0 }
 }
 
 /** 上次成功发现结果（按集群）：慢链路下本轮失败时回退，避免侧栏「自定义资源」组整体消失 */
@@ -160,22 +166,25 @@ const lastGoodDefs = new Map<string, ResourceDef<K8sObject>[]>()
  * 集群自定义资源（CRD 实例类型），按 kind 排序；无 CRD 时 defs 为空数组。
  * isFetched：发现请求首次落定（成功或失败）前为 false——深链页用它区分
  * 「还在发现中」与「确实没有这个 kind」，避免首帧误判卡死。
+ * partial（F20-P3）：本轮有 API 组读取失败或整体失败——「defs 空」此时 ≠
+ * 「没有 CRD」，侧栏组标签如实标注，不许把读不到转述成不存在。
  */
-export function useCrds(cluster: string | undefined): { defs: ResourceDef<K8sObject>[]; isFetched: boolean } {
-  const { data, isFetched } = useQuery({
+export function useCrds(cluster: string | undefined): { defs: ResourceDef<K8sObject>[]; isFetched: boolean; partial: boolean } {
+  const { data, isFetched, isError } = useQuery({
     queryKey: ['crds', cluster],
     // queryFn 保持纯函数：TanStack 在 retry 时会重放 queryFn，写 RESOURCE_MAP 的
     // 副作用会跟着重放；全局写入还会让跨集群同名 kind 后写覆盖内置/先前注册
     queryFn: async () => {
       try {
-        const defs = await discoverCrds(cluster!)
-        lastGoodDefs.set(cluster!, defs)
-        return defs
+        const r = await discoverCrds(cluster!)
+        // F20-P2:partial 轮次不登记 lastGood——残缺清单进兜底网等于污染下一轮回退
+        if (!r.partial) lastGoodDefs.set(cluster!, r.defs)
+        return r
       } catch (e) {
         // 本轮失败但有过往成功记录（tailnet 抖动 / 中继首请求超时）→ 吃旧结果，
         // 侧栏保留上次的 CRD 条目（图标注解等最多滞后一个刷新周期）
         const stale = lastGoodDefs.get(cluster!)
-        if (stale) return stale
+        if (stale) return { defs: stale, partial: true }
         throw e
       }
     },
@@ -193,11 +202,12 @@ export function useCrds(cluster: string | undefined): { defs: ResourceDef<K8sObj
   // 「data 到达的那次 render 能读到 map」，必须直接用下面的 defs（同 render 可用）。
   useEffect(() => {
     if (!data) return
-    for (const d of data) {
+    for (const d of data.defs) {
       if (RESOURCE_MAP[d.kind]) continue
       RESOURCE_MAP[d.kind] = d
     }
   }, [data])
 
-  return { defs: data ?? [], isFetched }
+  // isError 并入 partial：全组失败的兜底也走 error 态,「没有 CRD」与「读不到」不得混谈
+  return { defs: data?.defs ?? [], isFetched, partial: (data?.partial ?? false) || isError }
 }

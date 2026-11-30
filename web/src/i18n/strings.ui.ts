@@ -9,6 +9,7 @@ export const STRINGS_UI: Record<string, Entry> = {
   'ui:kbdNewline': { zh: '换行', en: 'for newline' },
   'ui:copyFailed': { zh: '复制失败', en: 'Copy failed' },
   'ui:customResources': { zh: '自定义资源', en: 'Custom Resources' },
+  'ui:crdsPartial': { zh: '自定义资源（部分组读取失败）', en: 'Custom resources (some groups failed)' },
   'ui:settings': { zh: '设置', en: 'Settings' },
   // nav-main
   'ui:overview': { zh: '总览', en: 'Overview' },

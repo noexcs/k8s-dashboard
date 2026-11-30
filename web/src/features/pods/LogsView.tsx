@@ -51,6 +51,13 @@ export function LogsView(props: {
     setFollowing(f => !f)
   }
 
+  // F20-P3:「流正常结束→following 翻 false」会触发本 effect 重跑——旧 5000 行被
+  // tail=500 快照整体替换、刚补账的末行作废;该路径既不清屏也不重连(流已结束),
+  // 用一次性旗标跳过这一次重挂;真·切参重挂照常清屏
+  const justEndedRef = useRef(false)
+  // F20-P3:刷新代际——跟随中点刷新旧实现调 toggleFollow() 静默关掉跟随;
+  // gen 重开同参数流,跟随态不变
+  const [refreshGen, setRefreshGen] = useState(0)
   // F7-P3:切容器/previous/时间戳等同样重开全新拉流——「流已结束」说明必须一并退场,
   // 否则新流已在跑顶部还挂着「跟随中断」(此前仅 toggleFollow 清,其余入口全漏)
   useEffect(() => {
@@ -58,6 +65,10 @@ export function LogsView(props: {
   }, [cluster, ns, pod, container, previous, timestamps])
 
   useEffect(() => {
+    if (justEndedRef.current) {
+      justEndedRef.current = false
+      return
+    }
     setError(null)
     setLines([])
     const ac = new AbortController()
@@ -67,13 +78,32 @@ export function LogsView(props: {
 
     const append = (text: string) => {
       bufRef.current += text
+      // F20-P3:纯 \r(进度条/覆写类输出)永不结算——bufRef 无界增长且 lastIndexOf
+      // 每次全串扫 O(n²);\r 也作行界结算,超 64KB 无行界则强制切断防无界
+      if (bufRef.current.length > 65_536) {
+        const cut = bufRef.current.lastIndexOf('\r')
+        if (cut >= 0) {
+          const chunk = bufRef.current.slice(0, cut + 1)
+          bufRef.current = bufRef.current.slice(cut + 1)
+          emitLines(chunk.split('\r'))
+          return
+        }
+        const hard = bufRef.current.slice(0, 32_768)
+        bufRef.current = bufRef.current.slice(32_768)
+        // 末尾补 '' 喂 emitLines 的 pop 契约(丢的是补位,不是数据行)
+        emitLines([hard + '…', ''])
+        return
+      }
       const nl = bufRef.current.lastIndexOf('\n')
       if (nl < 0) return
       const chunk = bufRef.current.slice(0, nl + 1)
       bufRef.current = bufRef.current.slice(nl + 1)
       // 只丢 chunk 尾部残段（下一条 delta 会补全），不 filter(Boolean)——日志里的
       // 真实空行必须保留（kubectl logs/Headlamp 口径，堆栈与 YAML 的排版依赖空行）
-      const parts = chunk.split('\n')
+      emitLines(chunk.split('\n'))
+    }
+    /** \n 与 \r 两路共用的落行出口(保空行、丢尾残段由调用方保证) */
+    const emitLines = (parts: string[]) => {
       parts.pop()
       if (parts.length === 0) return
       setLines(prev => {
@@ -98,6 +128,7 @@ export function LogsView(props: {
         // 如实收尾:末行残段落账(W6)、跟随转关(一次点击即可续流)、给出结束说明
         if (!ac.signal.aborted && following && !previous) {
           if (bufRef.current) append(bufRef.current + '\n')
+          justEndedRef.current = true
           setFollowing(false)
           setEnded(true)
         }
@@ -106,7 +137,7 @@ export function LogsView(props: {
       }
     })()
     return () => ac.abort()
-  }, [cluster, ns, pod, container, following, previous, timestamps])
+  }, [cluster, ns, pod, container, following, previous, timestamps, refreshGen])
 
   // 快捷键（仅本视图挂载期间；焦点在输入框内不拦 ⌘F）：⌘/Ctrl+F 过滤框，⌘/Ctrl+Enter 全屏，
   // ⌘/Ctrl ±/0 字号（参考 CLI 日志面板）
@@ -235,9 +266,12 @@ export function LogsView(props: {
           variant="ghost"
           size="icon"
           onClick={() => {
+            // F20-P3:旧实现 toggleFollow()——跟随中点刷新=静默暂停跟随,
+            // 用户预期「重拉且继续跟随」;改为 gen 重开,跟随态不动
             setLines([])
             setError(null)
-            toggleFollow()
+            setEnded(false)
+            setRefreshGen(g => g + 1)
           }}
         >
           <RefreshCw className="size-3.5" />
