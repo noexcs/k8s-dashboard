@@ -112,6 +112,10 @@ export function WorkloadLogsDialog({
           // chunk 边界残段跨块保留（LogsView 同款 buf 模式）：follow 流 TCP 在任意
           // 字节切开是常态，直接 pop 丢弃 = 每次切在行中丢半行 + 后半截错序到队首
           let carry = ''
+          // F7-P3:carry 落账行曾用 ts:''——mergeRows 升序归并把它顶到视图最前,
+          // 且缓冲满 3000 行截尾时即刻被削掉;改用该流最后一条带戳行的 ts,
+          // 末行落回本 Pod 末尾(取证场景真正在意的时间位)
+          let lastTs = ''
           void streamLogs(
             cluster,
             ns,
@@ -123,6 +127,7 @@ export function WorkloadLogsDialog({
               for (const raw of parts) {
                 // timestamps=true 行形如 `2026-...Z main: log line`：切 ts，其余归正文
                 const m = /^(\S+Z?)\s(.*)$/.exec(raw)
+                if (m?.[1]) lastTs = m[1]
                 buf.push({ ts: m?.[1] ?? '', pod: s.pod, line: m?.[2] ?? raw })
               }
             },
@@ -132,7 +137,7 @@ export function WorkloadLogsDialog({
               // F6-P3:流正常结束时的 carry 残段=容器退出前不带 \n 的最后一行,
               // kubectl 可见、这里曾永久丢弃——崩溃取证最在意的一行必须落账
               if (carry) {
-                buf.push({ ts: '', pod: s.pod, line: carry })
+                buf.push({ ts: lastTs, pod: s.pod, line: carry })
                 carry = ''
               }
             })

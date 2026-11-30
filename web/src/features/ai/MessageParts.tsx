@@ -221,14 +221,16 @@ export function CopyAnswer({ text }: { text: string }) {
       className="w-fit gap-1 px-1.5 text-muted-foreground"
       onClick={() => {
         clipboardWrite(text)
+          // F7-P3:两态互斥清场——曾共用 okT 且互不清除,1.2s 内二次点击结果不同时,
+          // 本分支会清掉对方的复位定时器,按钮永久卡在错误态(先成后败=谎报「已复制」)
           .then(() => {
+            setErr(false)
             setOk(true)
             clearTimeout(okT.current)
             okT.current = window.setTimeout(() => setOk(false), 1200)
           })
-          // F6-P3:曾 void 无 catch——http 内网 clipboard 不可用时点了没反应,
-          // 还留未捕获 rejection;失败必须可见(同仓 code-block/SecretValues 先例)
           .catch(() => {
+            setOk(false)
             setErr(true)
             clearTimeout(okT.current)
             okT.current = window.setTimeout(() => setErr(false), 1200)

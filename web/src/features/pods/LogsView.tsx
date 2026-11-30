@@ -50,6 +50,12 @@ export function LogsView(props: {
     setFollowing(f => !f)
   }
 
+  // F7-P3:切容器/previous/时间戳等同样重开全新拉流——「流已结束」说明必须一并退场,
+  // 否则新流已在跑顶部还挂着「跟随中断」(此前仅 toggleFollow 清,其余入口全漏)
+  useEffect(() => {
+    setEnded(false)
+  }, [cluster, ns, pod, container, previous, timestamps])
+
   useEffect(() => {
     setError(null)
     setLines([])

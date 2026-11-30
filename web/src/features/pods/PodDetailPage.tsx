@@ -473,6 +473,9 @@ export function PodDetailPage() {
 
         <TabsContent value="logs" className="min-h-0 flex-1">
           <LogsView
+            // F7-P3:Pod→Pod 同路由 pattern 复用实例——container 只在首挂载取
+            // containers[0],带着旧 Pod 的容器名直连新 Pod → apiserver 400 假故障红框
+            key={pod!}
             cluster={cluster!}
             ns={ns!}
             pod={pod!}
@@ -482,7 +485,7 @@ export function PodDetailPage() {
 
         <TabsContent value="terminal" className="min-h-0 flex-1">
           <TerminalView
-            key={debugName ?? 'main'}
+            key={`${pod!}-${debugName ?? 'main'}`}
             initial={debugName ?? undefined}
             cluster={cluster!}
             ns={ns!}
