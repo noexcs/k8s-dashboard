@@ -42,13 +42,10 @@ export const STRINGS_UI: Record<string, Entry> = {
   'ui:sampling': { zh: '采样中（15s 一次，至少 2 个点后出图）', en: 'Sampling (every 15s; chart appears after at least 2 points)' },
   'ui:mem': { zh: '内存', en: 'Memory' },
   // prompt-input
-  // M5 三档人话标签（persona：「只读/写确认/完全权限」是黑话）+ 每项标签下一句后果说明
-  'ui:permReadonly': { zh: '只查不改', en: 'Look only' },
-  'ui:permConfirm': { zh: '改动要问我', en: 'Ask before changes' },
-  'ui:permFull': { zh: '完全放手（危险）', en: 'Fully hands-off (dangerous)' },
-  'ui:permReadonlyDesc': { zh: 'AI 只能查询现状，任何改动会被直接拒绝', en: 'The AI can only look around; any change is refused outright' },
-  'ui:permConfirmDesc': { zh: '查询直接执行，任何改动先弹卡片由你拍板', en: 'Lookups run right away; every change shows a card for you to decide' },
-  'ui:permFullDesc': { zh: 'AI 不打招呼直接改集群，只在完全信任它时用', en: 'The AI changes the cluster without asking; use only when you fully trust it' },
+  // 三档标准术语（产品定位=运维人员，恢复常规用语；full 危险色与二次确认保留）
+  'ui:permReadonly': { zh: '只读', en: 'Read-only' },
+  'ui:permConfirm': { zh: '写确认', en: 'Confirm writes' },
+  'ui:permFull': { zh: '完全权限', en: 'Full access' },
   'ui:permissionAria': { zh: '权限：{v}', en: 'Permission: {v}' },
   'ui:modelAria': { zh: '模型：{v}', en: 'Model: {v}' },
   'ui:promptPlaceholder': { zh: '输入问题', en: 'Ask a question' },
