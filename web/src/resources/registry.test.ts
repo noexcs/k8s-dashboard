@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { kindIconFor, listRoute, detailRoute } from './registry'
+import { itemPath, kindIconFor, listPath, listRoute, detailRoute } from './registry'
 
 // 路由函数 = 全站导航的单一事实源（侧栏/关联/搜索/面包屑都拼它），拼错即 404 兜底页。
 describe('listRoute / detailRoute', () => {
@@ -54,5 +54,18 @@ describe('kindIconFor', () => {
     const a = kindIconFor({ kind: 'SomeCRDAlpha' })
     expect(a).toBe(kindIconFor({ kind: 'SomeCRDAlpha' }))
     expect(a).toBeDefined()
+  })
+})
+
+// 深链解码值段级编码(穿越防线)
+describe('itemPath/listPath 段级编码', () => {
+  const dep = { group: 'apps', version: 'v1', resource: 'deployments', scope: 'namespaced' } as const
+  it('合法 RFC1123 名编码为 no-op', () => {
+    expect(itemPath(dep, 'kube-system', 'web-app_v1')).toBe('/apis/apps/v1/namespaces/kube-system/deployments/web-app_v1')
+  })
+  it('穿越/分隔符值不得拼出独立点段(URL 归一只按完整段折叠)', () => {
+    const p = itemPath(dep, 'x/../../../kube-system', 's')
+    expect(p.split('/').filter(s => s === '.' || s === '..')).toHaveLength(0)
+    expect(listPath(dep, 'a/../b').split('/').filter(s => s === '.' || s === '..')).toHaveLength(0)
   })
 })

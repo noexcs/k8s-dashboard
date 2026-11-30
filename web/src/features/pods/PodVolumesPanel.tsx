@@ -75,6 +75,25 @@ function summarizeVolume(v: Rec): { type: string; summary: string; ref?: { kind:
   return { type: onlyKey ?? 'volume', summary: '-' }
 }
 
+/** 卷引用到的对象（含 projected 卷内的 secret/configMap 源）——存在性 join 的输入；
+ *  hostPath/emptyDir 等无对象引用，返回空数组 */
+function refsOfVolume(v: Rec): { kind: string; name: string }[] {
+  const out: { kind: string; name: string }[] = []
+  const claim = asStr(asRec(v.persistentVolumeClaim)?.claimName)
+  if (claim) out.push({ kind: 'PersistentVolumeClaim', name: claim })
+  const cm = asStr(asRec(v.configMap)?.name)
+  if (cm) out.push({ kind: 'ConfigMap', name: cm })
+  const sec = asStr(asRec(v.secret)?.secretName)
+  if (sec) out.push({ kind: 'Secret', name: sec })
+  for (const s of asArr(asRec(v.projected)?.sources)) {
+    const sSec = asStr(asRec(s.secret)?.name)
+    if (sSec) out.push({ kind: 'Secret', name: sSec })
+    const sCm = asStr(asRec(s.configMap)?.name)
+    if (sCm) out.push({ kind: 'ConfigMap', name: sCm })
+  }
+  return out
+}
+
 interface PvcInfo {
   phase?: string
   capacity?: string
@@ -140,6 +159,43 @@ export function PodVolumesPanel({ cluster, ns, pod }: { cluster: string; ns: str
     return map
   }, [pvcQuery.data])
 
+  // Secret/ConfigMap 存在性 join（中低#4）：PVC 有 join 而 secret/cm 没有——悬空引用
+  // 卷面板零警示，只剩事件里的 FailedMount 英文原文。PVC 同形态各一次 LIST（含
+  // projected 源）；LIST 成功后未命中 = 挂不上，行尾 caution；加载中/失败帧不判
+  // 「不存在」（数据未到不下结论，同 PVC 失败静默退化口径）
+  const secretNames = useMemo(
+    () => [...new Set(volumes.flatMap(refsOfVolume).filter(r => r.kind === 'Secret').map(r => r.name))],
+    [volumes],
+  )
+  const cmNames = useMemo(
+    () => [...new Set(volumes.flatMap(refsOfVolume).filter(r => r.kind === 'ConfigMap').map(r => r.name))],
+    [volumes],
+  )
+  const secretQuery = useQuery({
+    queryKey: ['pod-secret-exist', cluster, ns],
+    queryFn: () => list(cluster, `/api/v1/namespaces/${encodeURIComponent(ns)}/secrets`),
+    retry: false,
+    staleTime: 15_000,
+    enabled: secretNames.length > 0,
+  })
+  const cmQuery = useQuery({
+    queryKey: ['pod-cm-exist', cluster, ns],
+    queryFn: () => list(cluster, `/api/v1/namespaces/${encodeURIComponent(ns)}/configmaps`),
+    retry: false,
+    staleTime: 15_000,
+    enabled: cmNames.length > 0,
+  })
+  // LIST 响应按运行时收窄取 items（不凭空 cast 形状）；data 未到（加载/失败）→ null 不判
+  const namesOf = (data: unknown): Set<string> | null => {
+    if (!data || typeof data !== 'object' || !('items' in data)) return null
+    const list = Array.isArray(data.items) ? data.items : []
+    return new Set(
+      list.map(it => asStr(asRec(asRec(it)?.metadata)?.name)).filter((n): n is string => !!n),
+    )
+  }
+  const secretSet = useMemo(() => namesOf(secretQuery.data), [secretQuery.data])
+  const cmSet = useMemo(() => namesOf(cmQuery.data), [cmQuery.data])
+
   if (volumes.length === 0) {
     return (
       <Card>
@@ -173,6 +229,15 @@ export function PodVolumesPanel({ cluster, ns, pod }: { cluster: string; ns: str
               const to = s.ref ? linkFor(s.ref) : null
               const orphans = !mountedNames.has(name)
               const pvcInfo = s.ref?.kind === 'PersistentVolumeClaim' ? pvcMap[s.ref.name] : undefined
+              // 悬空引用（中低#4）：Secret/ConfigMap 在同 ns LIST 成功后未命中才判「不存在」
+              // （存在集 null = 数据未到不下结论）；按 kind/name 去重（projected 多源同引用）
+              const missing = [...new Map(
+                refsOfVolume(v)
+                  .filter(r =>
+                    (r.kind === 'Secret' && !!secretSet && !secretSet.has(r.name)) ||
+                    (r.kind === 'ConfigMap' && !!cmSet && !cmSet.has(r.name)))
+                  .map(r => [`${r.kind}/${r.name}`, r] as const),
+              ).values()]
               return (
                 <div key={name} className="flex items-center gap-2 rounded-md border px-3 py-1.5 text-[13px]">
                   <Badge variant="secondary" className="shrink-0 font-normal">
@@ -192,6 +257,15 @@ export function PodVolumesPanel({ cluster, ns, pod }: { cluster: string; ns: str
                       {t('pods:volOrphan')}
                     </span>
                   )}
+                  {missing.map(r => (
+                    <span
+                      key={`${r.kind}/${r.name}`}
+                      className="shrink-0 whitespace-nowrap text-caution"
+                      title={tf('pods:volRefMissingHint', { kind: r.kind, name: r.name })}
+                    >
+                      {tf('pods:volRefMissing', { kind: r.kind, name: r.name })}
+                    </span>
+                  ))}
                   {to && (
                     <Link to={to} className="inline-flex size-6 -me-1 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent/50 hover:text-foreground" title={t('pods:volOpenRef')}>
                       <ChevronRight className="size-3.5" />

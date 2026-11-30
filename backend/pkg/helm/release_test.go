@@ -66,10 +66,10 @@ func GetClient(t *testing.T, clusterName string) clientcmd.ClientConfig {
 	return clientcmd.NewInteractiveClientConfig(*config, clusterName, nil, nil, nil)
 }
 
-func getStatus(t *testing.T, ch cache.Cache[interface{}], action string, releaseName string) (string, *string) {
+func getStatus(t *testing.T, ch cache.Cache[interface{}], action string, namespace string, releaseName string) (string, *string) {
 	t.Helper()
 
-	statusVal, err := ch.Get(context.Background(), "helm_"+action+"_"+releaseName)
+	statusVal, err := ch.Get(context.Background(), "helm_"+action+"_"+namespace+"_"+releaseName)
 	require.NoError(t, err)
 
 	valueBytes, err := json.Marshal(statusVal)
@@ -99,7 +99,7 @@ func pingStatusTillSuccess(t *testing.T, action, releaseName string, cache cache
 
 		time.Sleep(5 * time.Second)
 
-		status, errStr := getStatus(t, cache, action, releaseName)
+		status, errStr := getStatus(t, cache, action, "default", releaseName)
 		if errStr != nil {
 			t.Fatalf("unexpected error: %s", *errStr)
 		}

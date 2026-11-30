@@ -86,7 +86,17 @@ export function InstallChartDialog({
   const [status, setStatus] = useState<HelmActionStatus | null>(null)
   // waitForAction 最长 5 分钟：关闭/跳转卸载后不得再 setState/toast
   const mounted = useRef(true)
-  useEffect(() => () => { mounted.current = false }, [])
+  // 卸载同时 abort 轮询本体——mounted 门只拦 setState，拦不住循环
+  const waitCtl = useRef<AbortController | null>(null)
+  useEffect(() => {
+    // 每次挂载复位：StrictMode 双挂载后不清则终身 false，轮询结果全被门吞
+    mounted.current = true
+    waitCtl.current = new AbortController()
+    return () => {
+      mounted.current = false
+      waitCtl.current?.abort()
+    }
+  }, [])
 
   // 升级需要 repo 坐标与可选版本：后端没有 release→repo 反查，用 chart 名过滤 listCharts 匹配。
   // 未加仓库/索引缺失时 listCharts 500 → 不裸抛，切手动输入坐标。
@@ -110,8 +120,12 @@ export function InstallChartDialog({
   const repoChoices = useMemo(() => [...new Set(upgradeRows.map(r => r.repository))], [upgradeRows])
   const versionChoices = useMemo(() => {
     if (it) return it.versions
-    return [...new Set(upgradeRows.map(r => r.version))].sort(compareVersionsDesc)
-  }, [it, upgradeRows])
+    // 升级档版本表曾是跨仓并集——双仓同名 chart 镜像下默认组合即跨仓错配
+    // (repo 指 A 仓、version 只存在于 B 仓)→ LocateChart 失败且对话框内无处对账。
+    // RepoChartsTab 安装档同款缺陷  已定性修(下拉限仓库本集),升级档漏修
+    const scoped = repo.trim() ? upgradeRows.filter(r => r.repository === repo.trim()) : upgradeRows
+    return [...new Set(scoped.map(r => r.version))].sort(compareVersionsDesc)
+  }, [it, upgradeRows, repo])
 
   // 升级：解析出唯一 repo 时直接选中；默认目标 = 最新可用版本
   useEffect(() => {
@@ -120,8 +134,14 @@ export function InstallChartDialog({
   useEffect(() => {
     if (ut && version === '' && versionChoices.length > 0) setVersion(versionChoices[0]!)
   }, [ut, version, versionChoices])
+  // 换 repo 后旧 version 可能已不在新仓库本集——留在框里就是注定的错配，
+  // 纠正为该仓库最新版（手动坐标模式 choices 为空，不触发纠正）
+  useEffect(() => {
+    if (!ut || it) return
+    if (version !== '' && versionChoices.length > 0 && !versionChoices.includes(version)) setVersion(versionChoices[0]!)
+  }, [ut, it, version, versionChoices])
 
-  const { data: nsData } = useQuery({
+  const { data: nsData, isError: nsListFailed } = useQuery({
     queryKey: ['namespaces', cluster],
     queryFn: () => list<K8sObject>(cluster, namespacesPath),
     staleTime: 60_000,
@@ -143,6 +163,8 @@ export function InstallChartDialog({
     setStatus(null)
     const release = it ? releaseName : (ut?.releaseName ?? '')
     const action = it ? 'install' : 'upgrade'
+    // 轮询状态用的 ns 必须与实际写入的一致（新建走自定义 ns 时不能查旧 ns）
+    const relNs = it ? (createNs ? newNs.trim() : ns) : (ut?.namespace ?? ns)
     try {
       if (it) {
         await installRelease(cluster, {
@@ -167,9 +189,9 @@ export function InstallChartDialog({
         if (!mounted.current) return
         toast.info(t('helm:upgradeSubmitted'))
       }
-      const s = await waitForAction(cluster, release, action, 5 * 60_000, next => {
+      const s = await waitForAction(cluster, release, action, relNs, 5 * 60_000, next => {
         if (mounted.current) setStatus(next)
-      })
+      }, waitCtl.current?.signal)
       if (!mounted.current) return
       if (s.status === 'success') {
         toast.success(
@@ -182,9 +204,10 @@ export function InstallChartDialog({
         return
       }
       toast.error(
+        // 模板是「{name} 安装/升级失败：{msg}」，曾漏传 name → 上屏裸 {name}
         it
-          ? tf('helm:installFailed', { msg: s.message ?? t('sys:unknownError') })
-          : tf('helm:upgradeFailed', { msg: s.message ?? t('sys:unknownError') }),
+          ? tf('helm:installFailed', { name: release, msg: s.message ?? t('sys:unknownError') })
+          : tf('helm:upgradeFailed', { name: release, msg: s.message ?? t('sys:unknownError') }),
       )
       setRunning(false)
     } catch (e) {
@@ -235,6 +258,11 @@ export function InstallChartDialog({
                     <SelectValue placeholder={t('helm:chooseNamespace')} />
                   </SelectTrigger>
                   <SelectContent>
+                    {/* ns 清单失败此前全吞——下拉静默空列表,用户以为集群没
+                        ns 或装不了;失败可见(NodeShell 同款) */}
+                    {nsListFailed && (
+                      <div className="px-2 py-1.5 text-xs text-caution">{t('shell:nsListFailed')}</div>
+                    )}
                     {namespaces.map(n => (
                       <SelectItem key={n} value={n}>
                         {n}

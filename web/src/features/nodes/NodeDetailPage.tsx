@@ -2,8 +2,8 @@
 // 概览（conditions/taints/addresses/capacity/节点信息）+ 节点上的 Pod（watch）+ YAML（只读）+
 // cordon/uncordon/drain + 删除。
 import { FileCodeIcon, Loader2, ShieldBan, ShieldCheck, Trash2, Zap } from 'lucide-react'
-import { useNavigate, useParams } from 'react-router-dom'
-import { useMemo, useState } from 'react'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { ApiError, deleteObject, evictPod, getAsYaml, list, patchObject, podsPath } from '@/api/client'
@@ -13,7 +13,7 @@ import { useNodeMetric } from '@/hooks/useMetrics'
 import { Q, usePromRange, usePrometheus } from '@/hooks/usePrometheus'
 import { SectionTitle } from '@/components/SectionTitle'
 import { PromTrend } from '@/components/PromTrend'
-import { usePermissions, type PermissionCheck } from '@/hooks/usePermissions'
+import { usePermissions, deniedReason, type PermissionCheck } from '@/hooks/usePermissions'
 import { useWatch } from '@/hooks/useWatch'
 import { cpuDisplay, fmtTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -23,8 +23,10 @@ import { NodeShell } from './NodeShell'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import { DetailSkeleton } from '@/features/resources/DetailSkeleton'
 
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -75,6 +77,10 @@ const PRESSURE_CONDITIONS: Record<string, true> = {
   PIDPressure: true,
 }
 
+/** 节点详情 tab 集:?tab= 深链合法值与 TabsTrigger 值同源单点 */
+type NodeTab = 'overview' | 'pods' | 'shell' | 'monitor' | 'yaml'
+const NODE_TABS: readonly NodeTab[] = ['overview', 'pods', 'shell', 'monitor', 'yaml']
+
 export function NodeDetailPage() {
   const t = useT()
   const { cluster, name } = useParams()
@@ -92,13 +98,18 @@ export function NodeDetailPage() {
   // metrics-server 实时用量（详情页资源表 Usage 列）；无 metrics-server → error，列显示 '-'
   const usage = useNodeMetric(clusterName, nodeName)
 
-  const [tab, setTab] = useState<'overview' | 'pods' | 'shell' | 'monitor' | 'yaml'>('overview')
+  // tab ↔ URL 双向（照抄 ResourceDetailPage 形态：?tab= 派生 + replace 写回，全库统一
+  // replace）：刷新/分享直达同款 tab；URL 无参或指向不存在的 tab 回落概览。
+  const [sp, setSp] = useSearchParams()
+  const tab: NodeTab = NODE_TABS.find(x => x === sp.get('tab')) ?? 'overview'
+  const setTab = (v: NodeTab) => setSp(s => { s.set('tab', v); return s }, { replace: true })
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [cordonBusy, setCordonBusy] = useState(false)
   const [drainOpen, setDrainOpen] = useState(false)
   /** 确认框打开时预列举的驱逐目标（执行前让用户看见会动哪些 Pod） */
   const [drainPreview, setDrainPreview] = useState<Pod[] | null>(null)
+  const [drainPreviewError, setDrainPreviewError] = useState(false)
   /** 裸 Pod（无控制器）驱逐显式确认——kubectl drain 该场景默认拒绝，--force 才动 */
   const [drainAckOrphan, setDrainAckOrphan] = useState(false)
 
@@ -122,9 +133,10 @@ export function NodeDetailPage() {
   const doDelete = async () => {
     setDeleting(true)
     try {
-      await deleteObject(clusterName, `${NODES_PATH}/${nodeName}`)
+      // 低#6：删 Node 是全 UI 最危险的单动作，审计 note 不能省——账上无名等于没做过
+      await deleteObject(clusterName, `${NODES_PATH}/${nodeName}`, `UI 删除 Node「${nodeName}」`)
       toast.success(tf('sys:nodeDeleted', { name: nodeName }))
-      navigate(`/c/${clusterName}/r/Node`)
+      navigate(`/c/${encodeURIComponent(clusterName)}/r/Node`)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err))
       setConfirmDelete(false)
@@ -155,10 +167,17 @@ export function NodeDetailPage() {
     try {
       await evictPod(clusterName, p.metadata.namespace ?? 'default', p.metadata.name, grace, `驱逐（排水节点 ${nodeName}）`)
     } catch (err) {
-      if (err instanceof ApiError && (err.status === 404 || err.status === 405))
+      if (err instanceof ApiError && (err.status === 404 || err.status === 405)) {
         // 回退直删同样要留痕：排水是最危险的人为批量动作，账上不能只剩 verb
-        await deleteObject(clusterName, `${podsPath(p.metadata.namespace ?? 'default')}/${p.metadata.name}`, `驱逐回退直删（排水节点 ${nodeName}，eviction 端点缺失）`)
-      else throw err
+        try {
+          await deleteObject(clusterName, `${podsPath(p.metadata.namespace ?? 'default')}/${p.metadata.name}`, `驱逐回退直删（排水节点 ${nodeName}，eviction 端点缺失）`)
+        } catch (err2) {
+          // 回退 DELETE 撞 404 = Pod 本就已移除（kubectl NotFound=成功口径）——
+          // 旧写法让「Pod 恰好消失」中断整批排水且不可重试
+          if (err2 instanceof ApiError && err2.status === 404) return
+          throw err2
+        }
+      } else throw err
     }
   }
   /** 驱逐目标过滤（预览与执行共用口径）：完成/失败 Pod、static pod 永不入选；
@@ -171,28 +190,50 @@ export function NodeDetailPage() {
     if (owners.length === 0 && !ackOrphan) return false
     return true
   }
-  /** 预览口径含裸 Pod（UI 标红让用户确认），执行口径按 ack 收 */
-  const listDrainTargets = async () => {
+  /** 预览口径含裸 Pod（UI 标红让用户确认），执行口径按 ack 收。
+   *  forceDs 显式入参（高#1）：闭包读 state 会让「批的名单」与「执行时刻的勾选」
+   *  分岔——执行必须以当时生效的口径重取，见 runDrain */
+  const listDrainTargets = async (forceDs: boolean) => {
     const res = await list<Pod>(clusterName, '/api/v1/pods', { fieldSelector: `spec.nodeName=${nodeName}` })
-    return res.items.filter(p => drainFilter(p, drainForceDs, true))
+    return res.items.filter(p => drainFilter(p, forceDs, true))
+  }
+  /** 预览请求序号：打开时与勾选切换各发一次 list，慢响应不得覆盖新口径的结果 */
+  const drainPreviewSeq = useRef(0)
+  /** 重取预览并先回到「未出名单=不可确认」锁态（高#1）：勾/取消 DaemonSet 改变
+   *  驱逐口径，旧名单即刻作废，钮在新名单回来前保持 disabled */
+  const refreshDrainPreview = (forceDs: boolean) => {
+    const seq = ++drainPreviewSeq.current
+    setDrainPreview(null)
+    setDrainPreviewError(false)
+    void listDrainTargets(forceDs)
+      .then(res => {
+        if (drainPreviewSeq.current === seq) setDrainPreview(res)
+      })
+      .catch(() => {
+        if (drainPreviewSeq.current === seq) setDrainPreviewError(true)
+      })
   }
   const openDrain = () => {
     setDrainOpen(true)
     setDrainAckOrphan(false)
-    setDrainPreview(null)
-    void listDrainTargets().then(setDrainPreview).catch(() => setDrainPreview(null))
+    setDrainForceDs(false)
+    refreshDrainPreview(false)
   }
   const drainOrphans = (drainPreview ?? []).filter(p => (p.metadata.ownerReferences ?? []).length === 0)
   const runDrain = async () => {
     setDrainBusy(true)
     setDrainDone(0)
     let failed = 0
+    // 失败口径按 cordon 是否已生效分岔——「节点被停调」是既成事实，瞒不得
+    let cordoned = false
     try {
       // 1. cordon（drain 前置：先阻止新调度，失败即中止）
       await patchObject(clusterName, `${NODES_PATH}/${nodeName}`, { spec: { unschedulable: true } })
+      cordoned = true
       // 2. 节点上的 Pod（一次性 list，不用缓存 watch 视图；无控制器裸 Pod
       // 仅在确认框显式 ack 后才执行——对齐 kubectl drain 默认拒绝语义）
-      const all = await listDrainTargets()
+      // 执行口径 = 确认时刻的勾选（预览随勾选重取过，这里再按同口径重取一次兜底）
+      const all = await listDrainTargets(drainForceDs)
       const targets = all.filter(p => (p.metadata.ownerReferences ?? []).length > 0 || drainAckOrphan)
       setDrainTargets(targets)
       // 3. 逐个驱逐（Eviction 尊重 PDB），进度回显
@@ -210,7 +251,11 @@ export function NodeDetailPage() {
       else toast.success(tf('sys:drainDone', { name: nodeName, n: targets.length }))
     } catch (err) {
       setDrainOpen(false)
-      toast.error(err instanceof Error ? err.message : String(err))
+      const msg = err instanceof Error ? err.message : String(err)
+      // ：cordon 落地后中断（如驱逐前重取 targets 失败）→ 明告节点保持停调并指解除
+      // 路径；页头「解除封锁」钮随 watch 帧即刻可点（保持可操作）。cordon 本身失败则节点
+      // 未动，报原错即可，不吓唬人
+      toast.error(cordoned ? tf('sys:drainCordonedFail', { msg }) : msg)
     } finally {
       setDrainBusy(false)
     }
@@ -226,10 +271,15 @@ export function NodeDetailPage() {
   if (!node) {
     if (watch.lastSync) {
       return (
-        <NotFoundState title={t('sys:nodeNotFound')} desc={tf('sys:nodeNotFoundDesc', { name: nodeName })} to={`/c/${clusterName}/r/Node`} />
+        <NotFoundState title={t('sys:nodeNotFound')} desc={tf('sys:nodeNotFoundDesc', { name: nodeName })} to={`/c/${encodeURIComponent(clusterName)}/r/Node`} />
       )
     }
-    return <div className="p-4 text-sm text-muted-foreground">{t('sys:loading')}</div>
+    // #15 与通用详情页同构骨架（页头+状态卡+规格卡占位），不再是单行文案
+    return (
+      <div className="p-4">
+        <DetailSkeleton />
+      </div>
+    )
   }
 
   const ready = node.status?.conditions?.find(c => c.type === 'Ready')
@@ -243,7 +293,8 @@ export function NodeDetailPage() {
     <div className="flex h-full flex-col">
       <div className="mb-3 flex items-center gap-3">
         <span className={cn('size-2 shrink-0 rounded-full', ready?.status === 'True' ? 'bg-positive' : 'bg-destructive')} />
-        <h1 className="min-w-0 truncate font-mono text-sm font-medium" title={nodeName}>
+        {/* #7 标题 16px：与 ResourceDetailPage 头栏 h1 同基准（text-[16px] leading-none font-medium） */}
+        <h1 className="min-w-0 truncate font-mono text-[16px] leading-none font-medium" title={nodeName}>
           {nodeName}
         </h1>
         <CodeBlockCopyButton value={nodeName} className="shrink-0" aria-label={t('sys:copyNodeName')} />
@@ -265,24 +316,32 @@ export function NodeDetailPage() {
         </span>
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {node.spec?.unschedulable ? (
-            <GatedButton allowed={canUpdate} variant="outline" busy={cordonBusy} onClick={() => void setSchedulable(true)}>
-              <ShieldCheck className="size-3.5" />
-              {t('sys:uncordon')}
-            </GatedButton>
+            <ActionTip allowed={canUpdate} tip={t('sys:uncordonTip')}>
+              <GatedButton allowed={canUpdate} reason={deniedReason(checks[1])} variant="outline" busy={cordonBusy} onClick={() => void setSchedulable(true)}>
+                <ShieldCheck className="size-3.5" />
+                {t('sys:uncordon')}
+              </GatedButton>
+            </ActionTip>
           ) : (
-            <GatedButton allowed={canUpdate} variant="outline" busy={cordonBusy} onClick={() => void setSchedulable(false)}>
-              <ShieldBan className="size-3.5" />
-              {t('sys:cordon')}
-            </GatedButton>
+            <ActionTip allowed={canUpdate} tip={t('sys:cordonTip')}>
+              <GatedButton allowed={canUpdate} reason={deniedReason(checks[1])} variant="outline" busy={cordonBusy} onClick={() => void setSchedulable(false)}>
+                <ShieldBan className="size-3.5" />
+                {t('sys:cordon')}
+              </GatedButton>
+            </ActionTip>
           )}
-          <GatedButton allowed={canUpdate && canDeletePods} variant="outline" onClick={openDrain}>
-            <Zap className="size-3.5" />
-            {t('sys:drain')}
-          </GatedButton>
-          <GatedButton allowed={canDelete} variant="ghost" destructive onClick={() => setConfirmDelete(true)}>
-            <Trash2 className="size-3.5" />
-            {t('sys:delete')}
-          </GatedButton>
+          <ActionTip allowed={canUpdate && canDeletePods} tip={t('sys:drainTip')}>
+            <GatedButton allowed={canUpdate && canDeletePods} reason={deniedReason(checks[1], checks[2])} variant="outline" onClick={openDrain}>
+              <Zap className="size-3.5" />
+              {t('sys:drain')}
+            </GatedButton>
+          </ActionTip>
+          <ActionTip allowed={canDelete} tip={t('sys:deleteNodeTip')}>
+            <GatedButton allowed={canDelete} reason={deniedReason(checks[0])} variant="ghost" destructive onClick={() => setConfirmDelete(true)}>
+              <Trash2 className="size-3.5" />
+              {t('sys:delete')}
+            </GatedButton>
+          </ActionTip>
         </div>
       </div>
 
@@ -367,13 +426,13 @@ export function NodeDetailPage() {
                       <th className="py-1 text-right font-medium">{t('sys:nodeCapacity')}</th>
                       <th className="py-1 text-right font-medium">{t('sys:nodeAllocatable')}</th>
                       <th className="py-1 text-right font-medium" title={usage.isError ? t('sys:metricsUnavailable') : undefined}>
-                        {t('sys:colUsage')}
+                        {t('res:colUsage')}
                       </th>
                     </tr>
                   </thead>
                   <tbody className="font-mono text-xs">
-                    <ResourceRow label="CPU" cap={node.status?.capacity?.cpu} alloc={node.status?.allocatable?.cpu} cpu usage={usage.data?.usage?.cpu} />
-                    <ResourceRow label={t('sys:mem')} cap={node.status?.capacity?.memory} alloc={node.status?.allocatable?.memory} usage={usage.data?.usage?.memory} />
+                    <ResourceRow label="CPU" cap={node.status?.capacity?.cpu} alloc={node.status?.allocatable?.cpu} cpu usage={usage.data?.usage?.cpu} reason={usage.isError ? t('sys:metricsUnavailable') : undefined} />
+                    <ResourceRow label={t('sys:mem')} cap={node.status?.capacity?.memory} alloc={node.status?.allocatable?.memory} usage={usage.data?.usage?.memory} reason={usage.isError ? t('sys:metricsUnavailable') : undefined} />
                     <ResourceRow label={t('sys:ephemeralStorage')} cap={node.status?.capacity?.['ephemeral-storage']} alloc={node.status?.allocatable?.['ephemeral-storage']} />
                     <ResourceRow label="Pods" cap={node.status?.capacity?.pods} alloc={node.status?.allocatable?.pods} />
                   </tbody>
@@ -424,7 +483,9 @@ export function NodeDetailPage() {
 
         {/* shell 不套 overflow-auto：终端要占满剩余高度（与 PodDetailPage 终端 tab 一致） */}
         <TabsContent value="shell" className="mt-3 min-h-0 flex-1">
-          <NodeShell cluster={clusterName} nodeName={nodeName} allowed={canCreateShell} />
+          {/* 同节点名跨集群复用实例时 picked 的旧随机 helper 名压过 B 的
+              findQuery,B 真 helper 被遮蔽——key 绑死集群|节点 */}
+          <NodeShell key={`${clusterName}/${nodeName}`} cluster={clusterName} nodeName={nodeName} allowed={canCreateShell} reason={deniedReason(checks[3])} />
         </TabsContent>
 
         <TabsContent value="monitor" className="mt-3 min-h-0 flex-1 overflow-auto">
@@ -442,13 +503,37 @@ export function NodeDetailPage() {
             <AlertDialogTitle>{tf('sys:drainTitle', { name: nodeName })}</AlertDialogTitle>
             <AlertDialogDescription>{t('sys:drainDesc')}</AlertDialogDescription>
           </AlertDialogHeader>
-          <label className="flex cursor-pointer items-center gap-2 text-[13px]">
-            <input type="checkbox" className="size-3.5" checked={drainForceDs} onChange={e => setDrainForceDs(e.target.checked)} />
+          {/* 勾选切换即换驱逐口径 → 作废旧名单重取（高#1）：不回锁的勾选等于用
+              N 名单批准 N+DS 全集，旁路了「先看见动哪些 Pod 才可确认」 */}
+          <label className={cn('flex items-center gap-2 text-[13px]', !drainBusy && 'cursor-pointer')}>
+            <input
+              type="checkbox"
+              className="size-3.5"
+              disabled={drainBusy}
+              checked={drainForceDs}
+              onChange={e => {
+                const v = e.target.checked
+                setDrainForceDs(v)
+                refreshDrainPreview(v)
+              }}
+            />
             {t('sys:drainIncludeDs')}
           </label>
           {/* 执行前列出驱逐目标（RestartDialog 同口径）：看不见动哪些 Pod 的破坏性操作不应可确认 */}
-          {!drainBusy && drainPreview === null && (
+          {!drainBusy && drainPreview === null && !drainPreviewError && (
             <div className="text-xs text-muted-foreground">{t('sys:drainListing')}</div>
+          )}
+          {!drainBusy && drainPreviewError && (
+            <div className="flex items-center justify-between gap-2 rounded-md border border-caution/40 bg-caution/10 px-2 py-1.5 text-xs text-caution">
+              <span>{t('sys:drainPreviewFailed')}</span>
+              <Button
+                variant="outline"
+                size="xs"
+                onClick={() => refreshDrainPreview(drainForceDs)}
+              >
+                {t('sys:drainPreviewRetry')}
+              </Button>
+            </div>
           )}
           {!drainBusy && drainPreview !== null && (
             <div className="max-h-40 space-y-1 overflow-y-auto rounded-md border bg-muted/30 p-2 text-xs">
@@ -496,7 +581,7 @@ export function NodeDetailPage() {
             <AlertDialogCancel disabled={drainBusy}>{t('sys:cancel')}</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
-              disabled={drainBusy || (drainOrphans.length > 0 && !drainAckOrphan)}
+              disabled={drainBusy || drainPreview === null || drainPreviewError || (drainOrphans.length > 0 && !drainAckOrphan)}
               onClick={e => {
                 e.preventDefault()
                 void runDrain()
@@ -540,7 +625,7 @@ export function NodeDetailPage() {
 /** 监控 tab：Prometheus 区间趋势（CPU%/内存%/网络收发）。未配置/不可达 → 引导空态。 */
 function NodeMonitor({ cluster, nodeName }: { cluster: string; nodeName: string }) {
   const t = useT()
-  const { cfg, reachable } = usePrometheus(cluster)
+  const { cfg, reachable, checking } = usePrometheus(cluster)
   const RANGE = 3600
   const cpu = usePromRange(cluster, reachable ? cfg : null, reachable ? Q.nodeCpuPct(nodeName) : null, RANGE)
   const mem = usePromRange(cluster, reachable ? cfg : null, reachable ? Q.nodeMemPct(nodeName) : null, RANGE)
@@ -554,15 +639,21 @@ function NodeMonitor({ cluster, nodeName }: { cluster: string; nodeName: string 
           <EmptyDescription>{t('sys:promConfigHint')}</EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
-          <Link to={`/c/${cluster}/settings`} className="text-[13px] text-primary underline">
+          <Link to={`/c/${encodeURIComponent(cluster ?? '')}/settings`} className="text-[13px] text-primary underline">
             {t('sys:promGoSettings')}
           </Link>
         </EmptyContent>
       </Empty>
     )
   }
+  // 探测在途不得喊「不可达」——checking 分支先行(PromSettingsCard:174 同口径),
+  // 首访/缓存过期秒级窗口内整 tab 谎报病因
+  if (checking) return <div className="px-2 py-6 text-center text-[13px] text-muted-foreground">{t('sys:promChecking')}</div>
   if (!reachable) return <div className="px-2 py-6 text-center text-[13px] text-muted-foreground">{t('sys:promUnreachable')}</div>
   const netFmt = (v: number) => `${(v / 1048576).toFixed(1)} MB/s`
+  // 单侧查询失败点名哪侧（旧判据 rx&&tx 让坏一侧静默——图上少条线没人说）；
+  // 双侧全坏交给 PromTrend 整卡错误态，此处不重复喊
+  const netSideFailed = rx.isError !== tx.isError ? (rx.isError ? t('sys:promRx') : t('sys:promTx')) : null
   return (
     <div className="space-y-3">
       <Card>
@@ -580,10 +671,15 @@ function NodeMonitor({ cluster, nodeName }: { cluster: string; nodeName: string 
       <Card>
         <CardContent className="pt-3">
           <SectionTitle>{t('sys:promNet')}</SectionTitle>
+          {/* 坏的一侧不进图例 + 卡上点明缺哪侧；好的那一侧照常画，
+              两侧全坏才整卡错误态（error=&&），单侧失败不再静默 */}
+          {netSideFailed && (
+            <div className="mb-1 text-xs text-caution">{tf('sys:promSideFailed', { side: netSideFailed })}</div>
+          )}
           <PromTrend
             series={[
-              ...(rx.data ?? []).map(s => ({ ...s, name: `RX ${t('sys:promRx')}` })),
-              ...(tx.data ?? []).map(s => ({ ...s, name: `TX ${t('sys:promTx')}` })),
+              ...(rx.isError ? [] : (rx.data ?? []).map(s => ({ ...s, name: `RX ${t('sys:promRx')}` }))),
+              ...(tx.isError ? [] : (tx.data ?? []).map(s => ({ ...s, name: `TX ${t('sys:promTx')}` }))),
             ]}
             unit=""
             valueFmt={netFmt}
@@ -595,27 +691,76 @@ function NodeMonitor({ cluster, nodeName }: { cluster: string; nodeName: string 
   )
 }
 
-/** 节点上的 Pod：watch 全部命名空间，fieldSelector spec.nodeName */
+/** 节点上的 Pod：watch 全部命名空间，fieldSelector spec.nodeName。
+ *  useWatch 无手动重取 API（403 后彻底停止重连）→「重试」=整块重挂、从零重发 list */
 function NodePods({ cluster, nodeName }: { cluster: string; nodeName: string }) {
+  const [attempt, setAttempt] = useState(0)
+  return <NodePodsView key={attempt} cluster={cluster} nodeName={nodeName} onRetry={() => setAttempt(a => a + 1)} />
+}
+
+function NodePodsView({ cluster, nodeName, onRetry }: { cluster: string; nodeName: string; onRetry: () => void }) {
   const t = useT()
   const navigate = useNavigate()
   // 全部命名空间：/api/v1/pods + fieldSelector spec.nodeName
-  const { items, reconnecting } = useWatch<Pod>({
+  const { items, lastSync, reconnecting, error, forbidden } = useWatch<Pod>({
     cluster,
     path: '/api/v1/pods',
     params: { fieldSelector: `spec.nodeName=${nodeName}` },
   })
 
-  if (reconnecting) return <div className="p-4 text-[13px] text-muted-foreground">{t('sys:reconnecting')}</div>
-  if (items.length === 0)
+  // 分支矩阵（r7 M-2，接住 r6 M4 留的两处破口，与 ResourceListPage 判据对齐）：
+  // - items>0 永不整块替换：watch 断开重连、事后报错（含 403 永停）只出顶部 strip——
+  //   整表换成「重连中」灰块是闪表，留着裸表是假新鲜；数据在手就必须看得见。
+  // - 整块错误/重连态仅 items==0（数据从未到手，无表可留）；403 后 hook 停止重连
+  //   （error 常驻、reconnecting 假），items==0 时落全块错误而非演「该节点没有 Pod」空态。
+  // - 首帧未回不演空态：数据未到 ≠「没有 Pod」（honesty 纪律，同列表页 lastSync 判据）。
+  const hasRows = items.length > 0
+  // items>0 的事态变化 strip：报错点名原因（同 565 形态的常驻提示位），403 附「已停止更新」
+  // 句——表还在动是假象，最后一帧之后集群已不再说话
+  const strip =
+    hasRows && error != null ? (
+      <div role="alert" className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
+        <span className="min-w-0 break-words">{tf('sys:loadFailed', { msg: error })}</span>
+        {reconnecting && <span className="text-muted-foreground">{t('sys:reconnecting')}</span>}
+        {forbidden && <span className="text-muted-foreground">{t('sys:watchStopped')}</span>}
+        <Button variant="ghost" size="xs" className="ml-auto shrink-0 text-xs" onClick={onRetry}>
+          {t('sys:retry')}
+        </Button>
+      </div>
+    ) : hasRows && reconnecting ? (
+      <span className="mb-1 inline-flex items-center gap-1.5 whitespace-nowrap text-xs text-caution">
+        <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-caution" />
+        {t('sys:reconnecting')}
+      </span>
+    ) : null
+
+  if (!hasRows) {
+    if (error != null)
+      return (
+        <div role="alert" className="flex items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-[13px] text-destructive">
+          <span className="min-w-0 break-words">
+            {tf('sys:loadFailed', { msg: error })}
+            {reconnecting && <span className="ml-1.5 text-muted-foreground">{t('sys:reconnecting')}</span>}
+            {forbidden && <span className="mt-0.5 block text-xs text-muted-foreground">{t('res:noPermissionDesc')}</span>}
+          </span>
+          <Button variant="outline" size="xs" className="shrink-0" onClick={onRetry}>
+            {t('sys:retry')}
+          </Button>
+        </div>
+      )
+    if (reconnecting) return <div className="p-4 text-[13px] text-muted-foreground">{t('sys:reconnecting')}</div>
+    if (lastSync == null) return <div className="p-4 text-[13px] text-muted-foreground">{t('sys:loading')}</div>
     return (
       <div className="flex h-full min-h-32 items-center justify-center text-[13px] text-muted-foreground">
         {t('sys:noPodsOnNode')}
       </div>
     )
+  }
 
   return (
-    <div className="overflow-hidden rounded-lg border bg-card">
+    <>
+      {strip}
+      <div className="overflow-hidden rounded-lg border bg-card">
       <div className="grid h-8 items-center gap-2 border-b bg-muted/40 px-3 text-[13px] font-medium text-muted-foreground"
         style={{ gridTemplateColumns: 'minmax(0,2fr) 100px 90px 70px' }}>
         <span>{t('sys:colName')}</span>
@@ -628,7 +773,7 @@ function NodePods({ cluster, nodeName }: { cluster: string; nodeName: string }) 
         return (
           <button
             key={p.metadata.uid}
-            onClick={() => navigate(`/c/${cluster}/ns/${p.metadata.namespace ?? 'default'}/pods/${p.metadata.name}`)}
+            onClick={() => navigate(`/c/${encodeURIComponent(cluster ?? '')}/ns/${encodeURIComponent(p.metadata.namespace ?? 'default')}/pods/${encodeURIComponent(p.metadata.name)}`)}
             className="grid h-8 w-full items-center gap-2 border-b border-border/50 px-3 text-left text-[13px] transition-colors hover:bg-accent/40 last:border-b-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
             style={{ gridTemplateColumns: 'minmax(0,2fr) 100px 90px 70px' }}
           >
@@ -655,7 +800,8 @@ function NodePods({ cluster, nodeName }: { cluster: string; nodeName: string }) 
           </button>
         )
       })}
-    </div>
+      </div>
+    </>
   )
 }
 
@@ -695,7 +841,7 @@ function Info({ k, v, mono }: { k: string; v?: string; mono?: boolean }) {
   )
 }
 
-function ResourceRow({ label, cap, alloc, cpu, usage }: { label: string; cap?: string; alloc?: string; cpu?: boolean; usage?: string }) {
+function ResourceRow({ label, cap, alloc, cpu, usage, reason }: { label: string; cap?: string; alloc?: string; cpu?: boolean; usage?: string; reason?: string }) {
   const fmt = (v?: string) => (v == null ? '-' : cpu ? cpuDisplay(v) : v)
   return (
     <tr className="border-t border-border/50">
@@ -703,9 +849,29 @@ function ResourceRow({ label, cap, alloc, cpu, usage }: { label: string; cap?: s
       <td className="py-1.5 text-right">{fmt(cap)}</td>
       <td className="py-1.5 text-right">{fmt(alloc)}</td>
       <td className="py-1.5 text-right">
-        <UsageCell usage={usage} capacity={cap} cpu={cpu} />
+        <UsageCell usage={usage} capacity={cap} cpu={cpu} reason={reason} />
       </td>
     </tr>
+  )
+}
+
+/**
+ * 头排动作钮的后果 tooltip（M3：封锁/排空/删除误触成本高，钮上零解释）：一句话人话
+ * 说清后果与场景。无权限态不包——GatedButton 自带「为何置灰」tooltip，两 tooltip 会互撞；
+ * 放行态 span 承接 hover（GatedButton 同法，Radix Trigger 需要可挂 ref 的 DOM 节点，
+ * GatedButton 不透传 ref）。
+ */
+function ActionTip({ tip, allowed, children }: { tip: string; allowed: boolean; children: ReactNode }) {
+  if (!allowed) return <>{children}</>
+  return (
+    <TooltipProvider delayDuration={300}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span className="inline-flex">{children}</span>
+        </TooltipTrigger>
+        <TooltipContent className="max-w-72 leading-relaxed">{tip}</TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
   )
 }
 

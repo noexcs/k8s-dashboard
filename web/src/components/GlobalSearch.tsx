@@ -32,7 +32,9 @@ import {
 import { Kbd, KbdGroup } from '@/components/ui/kbd'
 import { Spinner } from '@/components/ui/spinner'
 
-/** 固定 12 种常用 kind（全量 kind 太多，无法全搜） */
+/** 固定 16 种常用 kind（全量 kind 太多，无法全搜）。RBAC 四 kind 必须在册（RBAC 报告 JTBD-2）：
+ *  「谁绑了 cluster-admin」的第一站是 ⌘K，前缀词表（KIND_ALIASES 的 rb/crb/cr 等）认识而搜索集
+ *  不含，只会回「已搜索 0 种资源」空话；数据本就一次 LIST，成本仅列表 */
 const SEARCH_KINDS = [
   'Pod',
   'Deployment',
@@ -46,6 +48,10 @@ const SEARCH_KINDS = [
   'Node',
   'Namespace',
   'Event',
+  'Role',
+  'RoleBinding',
+  'ClusterRole',
+  'ClusterRoleBinding',
 ] as const
 
 const PER_KIND_CAP = 30
@@ -55,7 +61,11 @@ function parseQuery(raw: string): { kind: string | null; term: string } {
   const s = raw.trim()
   const m = /^(\S+)\s(.*)$/.exec(s)
   if (m) {
-    const kind = KIND_ALIASES[m[1].toLowerCase()]
+    // KIND_ALIASES 是纯字面量表——输入 'constructor'/'toString' 等前缀命中
+    // Object.prototype 成员(truthy)→「命中别名」判据失真,搜索对全部 kind 过滤成空,
+    // 把「查不了」演成「没有」(同  查表纪律)
+    const aliasKey = m[1].toLowerCase()
+    const kind = Object.hasOwn(KIND_ALIASES, aliasKey) ? KIND_ALIASES[aliasKey] : undefined
     if (kind) return { kind, term: m[2].trim() }
   }
   return { kind: null, term: s }
@@ -73,6 +83,8 @@ interface KindResult {
   def: AnyResourceDef
   items: K8sObject[]
   ok: boolean
+  /** 该 kind 返回条数触到 limit=500：结果有盲区，「未找到」不许说满 */
+  truncated?: boolean
 }
 
 interface Hit {
@@ -125,14 +137,18 @@ export function GlobalSearch() {
   const labelSel = minLen ? labelSelectorOf(parseQuery(q).term) : null
   const { data, isLoading } = useQuery({
     queryKey: ['global-search', cluster, labelSel],
-    queryFn: async (): Promise<KindResult[]> => {
+    // 接注入 signal 并透传给 list——此前 12 kind × 500 的扇出对
+    // labelSel 每个按键全量重发且一个不取消,HTTP/1.1 同源 6 连接被积压吃满,
+    // 界面假死数秒(连本搜索自己的新请求都排在自己旧请求后面)
+    queryFn: async ({ signal }): Promise<KindResult[]> => {
       const settled = await Promise.allSettled(
-        defs.map(def => list<K8sObject>(cluster!, listPath(def), { limit: '500', ...(labelSel ? { labelSelector: labelSel } : {}) })),
+        defs.map(def => list<K8sObject>(cluster!, listPath(def), { limit: '500', ...(labelSel ? { labelSelector: labelSel } : {}) }, signal)),
       )
       return settled.map((r, i) => ({
         def: defs[i],
         items: r.status === 'fulfilled' ? r.value.items : [],
         ok: r.status === 'fulfilled',
+        truncated: r.status === 'fulfilled' && r.value.items.length >= 500,
       }))
     },
     // 懒触发：12 kind × 500 对象的首开成本只付给真的要搜的用户（大集群弹窗空转数秒）
@@ -148,7 +164,9 @@ export function GlobalSearch() {
     for (const m of favs) {
       const [kind, ns, ...rest] = m.split('/')
       const name = rest.join('/')
-      const def = RESOURCE_MAP[kind]
+      // kind 来自 localStorage 原文,裸查命中原型成员(truthy)→渲染
+      // kindLabel=undefined 可点行→detailRoute 拼 /r/undefined 垃圾路由(同族第四次,范式同 site-header)
+      const def = Object.hasOwn(RESOURCE_MAP, kind) ? RESOURCE_MAP[kind] : undefined
       if (def) out.push({ key: m, kind, kindLabel: def.label, name, ns, def })
     }
     return out.sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name))
@@ -304,7 +322,9 @@ export function GlobalSearch() {
                   <EmptyTitle className="text-[13px]">
                     {tf('core:notFound', { q: q.trim() })}
                   </EmptyTitle>
-                  <EmptyDescription className="text-xs">{t('core:notFoundHint')}</EmptyDescription>
+                  <EmptyDescription className="text-xs">
+                    {(data ?? []).some(k => k.truncated) ? t('core:notFoundCapped') : t('core:notFoundHint')}
+                  </EmptyDescription>
                 </EmptyHeader>
               </Empty>
             ) : (

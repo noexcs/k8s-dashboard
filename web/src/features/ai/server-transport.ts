@@ -54,7 +54,7 @@ export function createServerTransport(options: ServerTransportOptions) {
       const page = options.page()
       // 原生审批续流：**全部** assistant 消息里已裁决（approval-responded）的工具
       // part 一律组装（与 hasUnsentApprovalResponse 谓词同口径；只扫 lastAssistant
-      // 会在用户补发新消息后漏掉旧卡 → 服务端闸门挂死，R2 P2-1）
+      // 会在用户补发新消息后漏掉旧卡 → 服务端闸门挂死，P2-1）
       const approvals = messages.flatMap(m =>
         m.role === 'assistant'
           ? m.parts.flatMap(p => {

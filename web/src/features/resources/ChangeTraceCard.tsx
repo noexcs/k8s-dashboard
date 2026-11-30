@@ -3,9 +3,10 @@
 // 用户视角的写留痕在「变更审计」页，两者互补：这里连 controller 的隐式重写都能看到。
 import { useQuery } from '@tanstack/react-query'
 import { Clock } from 'lucide-react'
-import { useT } from '@/i18n'
+import { tf, useT } from '@/i18n'
 import { get } from '@/api/client'
 import type { K8sObject } from '@/api/types'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { shortTime } from '@/lib/format'
 
@@ -38,7 +39,26 @@ export function ChangeTraceCard({ cluster, path }: { cluster: string; path: stri
     retry: 0,
   })
   const fields = (q.data?.metadata as { managedFields?: ManagedField[] } | undefined)?.managedFields ?? []
-  if (q.isError || fields.length === 0) return null
+  // high#2：报错与真·空分开说话——GET 失败时整卡消失，用户无从知道「这里本来有东西、
+  // 只是没加载出来」（全仓最后一处错态静默卡）；确证空（拿到位、就是没有 managedFields）
+  // 维持整卡隐藏：无迹可溯不是异常，不该占版面
+  if (q.isError)
+    return (
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="flex items-center gap-2 text-sm font-medium">
+            <Clock className="size-3.5 text-muted-foreground" />
+            {t('res:traceTitle')}
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <Alert variant="destructive" className="py-1.5 text-[13px]">
+            <AlertDescription>{tf('res:loadFailed', { msg: q.error instanceof Error ? q.error.message : String(q.error) })}</AlertDescription>
+          </Alert>
+        </CardContent>
+      </Card>
+    )
+  if (fields.length === 0) return null
 
   // 按 manager+operation 归并：同 manager 的多次 apply 只留最新时间与次数（原始逐条是字段级噪音）
   const merged = new Map<string, { manager: string; op: string; sub?: string; time?: string; n: number }>()

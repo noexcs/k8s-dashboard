@@ -152,5 +152,9 @@ const GENERAL_CHIPS = ['aictx:chipGeneralHealth', 'aictx:chipGeneralCrashloop', 
 /** 空会话引导 chips 的 i18n key：有上下文按 kind 取专属问题（未收录 kind 走兜底，含 {kind} 占位），无上下文给集群级通用 */
 export function contextGuideChipKeys(ctx: ResourceContext | null): string[] {
   if (!ctx) return GENERAL_CHIPS
-  return GUIDE_CHIPS[ctx.kind] ?? DEFAULT_CHIPS
+  // kind 直接来自 URL 段(/r/constructor/ns/x/name 命中真实四段路由),
+  // GUIDE_CHIPS['constructor'] 命中原型 truthy 成员、`?? DEFAULT_CHIPS` 失效返回
+  // 函数,AiChat 引导 chips .map render 期 TypeError;FAB 宿主无边界=整树白屏。
+  // hasOwn 与 format.ts /eventL10n同纪律
+  return Object.hasOwn(GUIDE_CHIPS, ctx.kind) ? GUIDE_CHIPS[ctx.kind]! : DEFAULT_CHIPS
 }

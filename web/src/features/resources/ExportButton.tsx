@@ -4,6 +4,7 @@
 import { FileCode, Table2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { stringify as yamlStringify } from 'yaml'
+import { downloadBlob } from '@/lib/download'
 import { tf, useT } from '@/i18n'
 import type { K8sObject } from '@/api/types'
 import { colsFor, type AnyResourceDef, type Col } from '@/resources/registry'
@@ -18,10 +19,14 @@ function stamp(): string {
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`
 }
 
-/** CSV 单元格：对象/数组 JSON 化（避免 [object Object]），含分隔符/引号/换行的加引号且引号双写（RFC 4180） */
+/** CSV 单元格：对象/数组 JSON 化（避免 [object Object]），含分隔符/引号/换行的加引号且引号双写（RFC 4180）。
+ * 以 =+-@/Tab/CR 开头先缀 '——CRD printer columns 等列的值是 CR status
+ * 任意字符串,能写 CR 的主体可植入 =HYPERLINK/=cmd|... 公式,值班用 Excel 打开
+ * 导出件即执行/DDE 外带（OWASP CSV injection）;' 使 Excel 按文本读 */
 function csvCell(v: unknown): string {
   if (v == null) return ''
-  const s = typeof v === 'object' ? JSON.stringify(v) : String(v)
+  let s = typeof v === 'object' ? JSON.stringify(v) : String(v)
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
 }
 
@@ -46,13 +51,7 @@ function exportCols(def: AnyResourceDef): Col<K8sObject>[] {
 }
 
 function download(filename: string, text: string, mime: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: mime }))
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  a.click()
-  // click 后立即 revoke 在部分浏览器会掐断下载，延迟一拍让浏览器取件
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
+  downloadBlob(filename, new Blob([text], { type: mime })) // 延迟 revoke 口径已抽入 lib/download.ts
 }
 
 export function ExportButton({
@@ -68,15 +67,18 @@ export function ExportButton({
   def: AnyResourceDef
   cluster: string
   ns?: string
-  /** 勾选行：非空时只导选中（未选中 = 导全量，与批量删除按钮的选中语义互不冲突） */
-  selected: K8sObject[]
+  /** 勾选行：非空时只导选中（未选中 = 导全量，与批量删除按钮的选中语义互不冲突）。
+   *  传函数 = 点击时刻现取（高#1：与表格 filteredSelected 快照同源，被列筛选隐藏的
+   *  勾选行不混入导出集） */
+  selected: K8sObject[] | (() => K8sObject[])
 }) {
   const t = useT()
   // 点击时刻重新取快照：列筛选是表格内部 state、不触发页面重渲染，渲染期闭包会拿过期数据；
   // 局部绑定同时让 length>0 把 ref 的 `T[] | null` 收窄成数组
   const snap = (): K8sObject[] => {
     const all = typeof items === 'function' ? items() : items
-    return selected.length > 0 ? selected : all
+    const sel = typeof selected === 'function' ? selected() : selected
+    return sel.length > 0 ? sel : all
   }
   // 渲染快照：仅用于禁用态与 title 计数
   const rows = snap()

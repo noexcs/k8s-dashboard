@@ -4,23 +4,35 @@
  * append-only JSONL（与 audit 同型）；同 key 后写覆盖先写，state:'none' 为解除标记。
  * 没有这一层，「恢复」名单跑完下一轮巡检就永久消失，交接班只能靠记忆。
  */
-import { appendFileSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, statSync } from 'node:fs'
+import { writeAtomic } from './atomic.js'
 import { join } from 'node:path'
 import { config } from './config.js'
 
 const FILE = join(config.dataDir, 'dispositions.jsonl')
 const MAX_BYTES = 512 * 1024
 
-/** @param {Record<string, unknown>} entry */
+/**
+ * 追加一条处置。返回是否真正落盘——曾吞尽一切异常恒成功，
+ * dataDir 只读/满盘时 UI 照弹「已忽略」、审计照记，处置决定实际没发生。
+ * @param {Record<string, unknown>} entry
+ * @returns {boolean}
+ */
 export function record(entry) {
   try {
     if (existsSync(FILE) && statSync(FILE).size > MAX_BYTES) {
-      const tail = readFileSync(FILE, 'utf8').slice(-MAX_BYTES / 2)
-      writeFileSync(FILE, tail.slice(tail.indexOf('\n') + 1))
+      // 按字节裁（CJK 一行 ≈3 字节，utf8 slice 按字符数不缩容——账本会漂到 2 倍上限）
+      const buf = readFileSync(FILE)
+      let tail = buf.subarray(Math.max(0, buf.length - Math.floor(MAX_BYTES / 2)))
+      const nl = tail.indexOf(0x0a)
+      if (nl >= 0) tail = tail.subarray(nl + 1)
+      writeAtomic(FILE, tail)
     }
     appendFileSync(FILE, JSON.stringify({ ts: new Date().toISOString(), ...entry }) + '\n')
+    return true
   } catch {
-    // 处置记录是旁路：失败不反噬巡检/处置操作本身
+    // 失败不再反噬调用栈，但必须让 HTTP 层有机会如实报错（旁路语义留给返回值表达）
+    return false
   }
 }
 

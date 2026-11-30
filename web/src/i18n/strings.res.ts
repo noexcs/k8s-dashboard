@@ -40,9 +40,12 @@ export const STRINGS_RES: Record<string, Entry> = {
   'res:colCpu': { zh: 'CPU', en: 'CPU' },
   'res:colCpuUsage': { zh: 'CPU 用量', en: 'CPU usage' },
   'res:colMemUsage': { zh: '内存用量', en: 'MEM usage' },
-  'res:colCpuShort': { zh: 'CPU', en: 'CPU' },
-  'res:colMemShort': { zh: '内存', en: 'MEM' },
-  'res:colUsage': { zh: '用量', en: 'Usage' },
+  'res:colUsage': { zh: '实时用量', en: 'Usage' },
+  // 组合用量列表头说明（悬停一句，弹窗不遮行由原生 title 保证）
+  'res:usageTip': { zh: 'CPU·内存实时用量（metrics-server）；点表头按内存排序', en: 'Live CPU / memory usage (metrics-server); click the header to sort by memory' },
+  // 新手#4：就绪比例（如 0/3 红）悬停交代口径，红色数字不再靠猜
+  'res:readyRatioTip': { zh: '就绪 {a} / 期望 {d} 个副本（全就绪才是绿；0 个就绪为红）', en: '{a} of {d} desired replicas ready (green only when all ready; red when none)' },
+  'res:doneRatioTip': { zh: '已完成 {a} / 共需 {d} 个任务', en: '{a} of {d} required tasks completed' },
   'res:colMemory': { zh: '内存', en: 'Memory' },
   'res:colKeys': { zh: 'KEYS', en: 'KEYS' },
   'res:colMinMax': { zh: 'MIN/MAX', en: 'MIN/MAX' },
@@ -56,6 +59,9 @@ export const STRINGS_RES: Record<string, Entry> = {
 
   // —— 列单元格值（registry render 回调内 t()）——
   'res:valSuspended': { zh: '暂停', en: 'Suspended' },
+  // 状态词悬停解释（CronJob 调度暂停口径；Deployment rollout 暂停另见 pausedValTip）
+  'res:valSuspendedTip': { zh: '已暂停调度：后续不再按计划起新 Job；已运行的 Job 不受影响', en: 'Scheduling suspended: no new Jobs will be created on schedule; running Jobs are unaffected' },
+  'res:pausedValTip': { zh: '已暂停更新：改镜像/配置也不会自动发布新版本，直到有人恢复发布；现有 Pod 照常运行', en: 'Updates paused: image/config changes will not publish a new version automatically until someone resumes; existing pods keep running' },
   'res:valActive': { zh: '启用', en: 'Active' },
   'res:valYes': { zh: '是', en: 'Yes' },
 
@@ -101,10 +107,28 @@ export const STRINGS_RES: Record<string, Entry> = {
   'res:discard': { zh: '放弃', en: 'Discard' },
   'res:editYaml': { zh: '编辑 YAML', en: 'Edit YAML' },
   'res:clone': { zh: '克隆', en: 'Clone' },
-  'res:pause': { zh: '暂停', en: 'Pause' },
-  'res:resume': { zh: '恢复', en: 'Resume' },
+  // 克隆态的创建弹窗标题：明示源对象，与纯新建/Apply 区分
+  'res:cloneTitle': { zh: '克隆自 {ref}', en: 'Clone from {ref}' },
+  // 第 2 轮 medium#4：resume 侧修过的语义地雷在 pause 侧补平——单字「暂停」实义是暂停
+  // 滚动更新（资源本身照跑），label 点名对象，与「继续滚动」对仗
+  'res:pause': { zh: '暂停滚动', en: 'Pause rollout' },
+  // M1 语义地雷：单字「恢复」被新手读成「恢复旧版本」（persona 实锤误触）。
+  // 改名点名动作对象（滚动发布），并把「回旧版」的正确去向写进确认弹窗
+  'res:resumeRollout': { zh: '继续滚动', en: 'Resume rollout' },
   'res:pauseDone': { zh: 'rollout 已暂停（后续变更不再滚动发布）', en: 'Rollout paused (further changes will not roll out)' },
-  'res:resumeDone': { zh: 'rollout 已恢复', en: 'Rollout resumed' },
+  'res:resumeDone': { zh: '已继续滚动发布（暂停期间的变更正在滚动）', en: 'Rollout resumed (changes made while paused are rolling out)' },
+  'res:resumeRolloutTitle': { zh: '继续滚动发布？', en: 'Resume this rollout?' },
+  'res:resumeRolloutDesc': {
+    zh: '将解除暂停并立即滚动发布待生效的模板变更。此操作不会恢复任何旧版本——回到旧版本请用「历史」tab 的回滚。',
+    en: 'Unpauses the rollout and immediately applies pending template changes. This does not restore any older version — to go back, use Rollback on the Revisions tab.',
+  },
+  // 第 2 轮 medium#5：暂停与继续滚动同族对称——过去直通 PATCH，后果（新变更不再下发）
+  // 只在成功 toast 里才读到；确认框把后果句前置到点击前
+  'res:pauseRolloutTitle': { zh: '暂停滚动发布？', en: 'Pause this rollout?' },
+  'res:pauseRolloutDesc': {
+    zh: '暂停后新的模板变更将停留在 spec、不会下发到 Pod，现有 Pod 保持现状。此操作不会终止或回滚任何版本——随时可「继续滚动」恢复发布。',
+    en: 'While paused, new template changes stay in the spec and are not rolled out; existing pods are untouched. This does not stop or roll back anything — you can resume the rollout at any time.',
+  },
   'res:setImage': { zh: '改镜像', en: 'Set image' },
   'res:setImageTitle': { zh: '修改容器镜像', en: 'Set container image' },
   'res:setImageDesc': { zh: '仅提交修改过的镜像（strategic merge），触发滚动更新；暂停状态下提交不会滚动', en: 'Only changed images are submitted (strategic merge), triggering a rolling update; paused deployments will not roll out' },
@@ -115,6 +139,10 @@ export const STRINGS_RES: Record<string, Entry> = {
   'res:exposeDesc': { zh: '按 Pod 模板端口与标签创建同名 ClusterIP Service（等价 kubectl expose）', en: 'Creates a same-named ClusterIP Service from the pod template ports and labels (kubectl expose equivalent)' },
   'res:exposeSelector': { zh: 'selector', en: 'selector' },
   'res:exposePort': { zh: 'Service 端口', en: 'Port' },
+  'res:exposeNoPorts': {
+    zh: '该负载的容器没有声明端口，无法自动推断：请手动填写 Service 端口与容器实际监听端口，留空无法保存',
+    en: 'The containers do not declare any port, so it cannot be inferred: fill in the Service port and the port the container actually listens on; empty values cannot be saved',
+  },
   'res:exposeTargetMark': { zh: '→ 目标端口', en: '→ target' },
   'res:exposeTypeNote': { zh: '类型 ClusterIP；创建后可在 Service 详情页改 YAML 调整', en: 'Type ClusterIP; adjust via the Service YAML after creation' },
   'res:exposeDone': { zh: 'Service {name} 已创建', en: 'Service {name} created' },
@@ -122,6 +150,10 @@ export const STRINGS_RES: Record<string, Entry> = {
   'res:diffNone': { zh: '与服务端内容一致，无改动', en: 'No changes against the server copy' },
   'res:tabRevisions': { zh: '历史', en: 'History' },
   'res:noRevisions': { zh: '暂无 ControllerRevision（尚未发生过滚动更新)', en: 'No ControllerRevisions yet (no rollout has happened)' },
+  // M2 断感修复：单 revision（只有当前版）时列表无任何可点项，此前不着一字；
+  // 同一句话也是详情「更多→回滚到上一版」置灰项的 title
+  'res:noRollbackYet': { zh: '还没有历史版本：改过镜像/配置后这里会出现可回滚的版本', en: 'No older revisions yet: after you change the image or config, rollback-able versions appear here' },
+  'res:rollbackPrev': { zh: '回滚到上一版', en: 'Roll back to previous version' },
   'res:traceTitle': { zh: '变更追溯', en: 'Change trace' },
   'res:traceSub': { zh: 'apiserver 记录的字段管理器写入（客户端身份，非集群用户）', en: 'field-manager writes recorded by apiserver (client identity, not cluster users)' },
   'res:askAi': { zh: '问 AI', en: 'Ask AI' },
@@ -169,6 +201,7 @@ export const STRINGS_RES: Record<string, Entry> = {
   'res:svcType': { zh: '类型', en: 'Type' },
   'res:secPodSpec': { zh: 'Pod 规格', en: 'Pod spec' },
   'res:secSvcSpec': { zh: 'Service 规格', en: 'Service spec' },
+  'res:secIngressSpec': { zh: 'Ingress 规格', en: 'Ingress spec' },
   'res:secSpecFields': { zh: '规格字段', en: 'Spec fields' },
   'res:secContainers': { zh: '容器配置', en: 'Container config' },
   'res:secVolumes': { zh: '卷', en: 'Volumes' },
@@ -176,6 +209,8 @@ export const STRINGS_RES: Record<string, Entry> = {
   'res:secWorkload': { zh: '发布与选择器', en: 'Rollout & selector' },
   'res:cmpBtn': { zh: '对比', en: 'Compare' },
   'res:cmpPick': { zh: '选择两个修订版本对比 Pod 模板差异', en: 'Pick two revisions to diff their Pod templates' },
+  // 新手增量 A：首个「对比」选中只有按钮自身变色，新手读成没点上；一次性点名下一步
+  'res:cmpPickNext': { zh: '再选一个版本即可对比模板差异', en: 'Pick one more revision to compare templates' },
   'res:cmpTitle': { zh: '模板差异 rev{a} → rev{b}', en: 'Template diff rev{a} → rev{b}' },
   'res:cmpSame': { zh: '模板无差异', en: 'Templates identical' },
   'res:pendingReplaceTitle': { zh: '{n} 个 Pod 仍在旧版本（目标 {rev}）', en: '{n} pod(s) still on the old revision (target {rev})' },
@@ -201,7 +236,16 @@ export const STRINGS_RES: Record<string, Entry> = {
   'res:jobSuspendDone': { zh: '已挂起 Job', en: 'Job suspended' },
   'res:jobResumeDone': { zh: '已恢复 Job', en: 'Job resumed' },
   'res:rollbackTitle': { zh: '回滚到 revision {rev}', en: 'Roll back to revision {rev}' },
-  'res:rollbackDesc': { zh: '将 {name} 的 Pod 模板替换为该 revision 的版本（生成新 revision，等价 kubectl rollout undo），并触发滚动更新。', en: 'Replaces the pod template of {name} with this revision (creates a new revision, like kubectl rollout undo) and triggers a rolling update.' },
+  // 新手增量 B：「等价 kubectl rollout undo」从主文案退副行——新手把它读成安全承诺
+  // 而非技术注脚；主文案只回答「点完会发生什么」（新的一句：产生新版、历史不改写）
+  'res:rollbackDesc': {
+    zh: '将 {name} 的 Pod 模板替换为该 revision 的旧配置，并触发滚动更新。这不会产生「撤销」——会生成一个新的修订版本，内容沿用这份旧配置，历史不被改写。',
+    en: 'Replaces the pod template of {name} with this revision and triggers a rolling update. Nothing is undone — a new revision carrying this old config is created; history stays intact.',
+  },
+  'res:rollbackCliEquiv': { zh: '等价于 kubectl rollout undo', en: 'Equivalent to kubectl rollout undo' },
+  // 第 2 轮 medium#6：回滚钮不再「无权限即隐藏」——灰置 + 点名缺哪条权限（全站口径）；
+  // 坏快照（无模板）走同一灰置通道，reason 说清是数据缺了而非没权限
+  'res:rollbackNoTpl': { zh: '该修订没有模板快照，无法回滚', en: 'This revision has no pod-template snapshot; rollback unavailable' },
   'res:rollbackDone': { zh: '已回滚到 revision {rev}', en: 'Rolled back to revision {rev}' },
   'res:delete': { zh: '删除', en: 'Delete' },
   'res:deleted': { zh: '已删除 {kind}/{name}', en: 'Deleted {kind}/{name}' },
@@ -211,6 +255,9 @@ export const STRINGS_RES: Record<string, Entry> = {
   'res:bulkRestart': { zh: '重启 {n} 项', en: 'Restart {n}' },
   'res:bulkRestartTitle': { zh: '批量重启 {kind}（{n} 项）', en: 'Bulk restart {kind} ({n})' },
   'res:bulkRestartDesc': { zh: '将逐个删除选中 {n} 个工作负载的全部 Pod（{names}），由控制器重建。不改动 spec。', en: 'Deletes all pods of the {n} selected workloads ({names}); controllers recreate them. Specs are untouched.' },
+  // 中#2：rollout kind（Deployment/STS/DS）批量重启实际只 PATCH restartedAt——确认
+  // 文案按真实动作写（单页 restartRolloutDesc 同款口径），不再谎称「删除全部 Pod」
+  'res:bulkRestartRolloutDesc': { zh: '将触发滚动重启：控制器按滚动策略逐个替换选中 {n} 个工作负载的 Pod（{names}；restartedAt 注解，同 kubectl rollout restart）。不改动 spec。', en: 'Triggers a rollout restart: the controller replaces the pods of the {n} selected workloads ({names}) one by one per the rollout strategy (restartedAt annotation, same as kubectl rollout restart). Specs are untouched.' },
   'res:bulkRestartProgress': { zh: '已重启 {done}/{total} 个工作负载', en: 'Restarted {done}/{total} workload(s)' },
   'res:bulkRestarting': { zh: '重启中…', en: 'Restarting…' },
   'res:bulkRestartDone': { zh: '已重启 {n} 个工作负载', en: 'Restarted {n} workload(s)' },
@@ -221,10 +268,19 @@ export const STRINGS_RES: Record<string, Entry> = {
   'res:bulkDeleting': { zh: '删除中…', en: 'Deleting…' },
   'res:bulkDeleteDone': { zh: '已删除 {n} 项', en: 'Deleted {n} items' },
   'res:bulkDeletePartial': { zh: '{done} 项已删除，{failed} 项失败', en: '{done} deleted, {failed} failed' },
+  // Pods 批量删特有：带控制器属主的 Pod 删了会按模板重建，确认框不预告就会「删了又冒出来」
+  'res:bulkDeletePodsOwnerNote': {
+    zh: '带控制器的 Pod 删除后会按模板重建（清理的是这些旧实例本身）。',
+    en: 'Pods with controllers are recreated from the template afterwards (the old instances are what gets cleaned up).',
+  },
+  // Pods 表头 Failed 计数徽章：常驻计数 + 一键把状态筛选收到 Failed（?status= 双向同步既有）
+  // 新手#4：红标必带解释——Failed 计数片不只讲点击行为，先答「Failed 是什么」：
+  // 多为任务终态的历史存档，不占集群资源（新手实拍：Failed 42 被当成 42 起事故）
+  'res:failedChipTip': { zh: '{n} 个 Failed Pod：多为出错/被终止任务留下的历史存档，不占用集群资源；点击只看 Failed，再点取消筛选', en: '{n} Failed pod(s): mostly archives left by failed/terminated work — they hold no cluster resources; click to show only Failed, click again to clear the filter' },
   'res:apply': { zh: '应用', en: 'Apply' },
   'res:create': { zh: '创建', en: 'Create' },
   'res:createTitle': { zh: 'YAML 创建 / Apply', en: 'Create / Apply YAML' },
-  'res:createDesc': { zh: '粘贴一个或多个 YAML 文档（--- 分隔，空文档跳过）；已存在的资源就地更新（kubectl apply 语义）；命名空间缺省时使用当前列表页命名空间', en: 'Paste one or more YAML documents (--- separated, empty docs skipped); existing resources are updated in place (kubectl apply semantics); namespace defaults to the current list page' },
+  'res:createDesc': { zh: '粘贴一个或多个 YAML 文档（--- 分隔，空文档跳过）；已存在的资源整体覆盖（PUT：文档未写的字段回服务端默认值，非 kubectl apply 的字段合并）；命名空间缺省时使用当前列表页命名空间', en: 'Paste one or more YAML documents (--- separated, empty docs skipped); existing resources are fully replaced (PUT: fields absent from the document fall back to server defaults, not kubectl apply field merging); namespace defaults to the current list page' },
   'res:createBlank': { zh: '空白', en: 'Blank' },
   'res:createSubmit': { zh: '创建', en: 'Create' },
   'res:creating': { zh: '创建中…', en: 'Creating…' },
@@ -240,6 +296,33 @@ export const STRINGS_RES: Record<string, Entry> = {
   'res:relatedOwners': { zh: '所有者（ownerReferences 链）', en: 'Owners (ownerReferences chain)' },
   'res:relatedPods': { zh: 'selector 匹配的 Pod（{sel}）', en: 'Pods matching selector ({sel})' },
   'res:relatedNoPods': { zh: 'selector 未匹配到 Pod', en: 'No pods match the selector' },
+  'res:relatedRefs': { zh: '引用(spec 声明的关联对象)', en: 'References (declared in spec)' },
+  'res:relatedSameService': { zh: '同名 Service', en: 'Same-name Service' },
+
+  // —— 消费者索引（CM/Secret/SA 详情「引用工作负载」卡 + 关联 tab 同数据源） ——
+  'res:consumersTitle': { zh: '引用工作负载', en: 'Referenced by' },
+  'res:consumersCount': { zh: '被 {n} 个工作负载引用', en: 'Referenced by {n} workloads' },
+  'res:consumersPods': { zh: '{n} 个 Pod', en: '{n} Pods' },
+  'res:consumersNone': { zh: '无工作负载引用', en: 'Not referenced by any workload' },
+  'res:consumersMorePods': { zh: '另有 {n} 个 Pod 未列出', en: '{n} more Pods hidden' },
+  'res:methodVolume': { zh: '卷', en: 'volume' },
+
+  // —— 行级「操作」基元（RowOps，全站列表共用；文案随基元从 pods 字典迁入）——
+  'res:colOps': { zh: '操作', en: 'Actions' },
+  'res:rowOpsMenu': { zh: '{name} 的行操作', en: 'Row actions for {name}' },
+  'res:menuDetail': { zh: '查看详情', en: 'View details' },
+
+  // —— 网络 P0：Service 后端端点卡 / Endpoints 详情 subsets ——
+  'res:endpointsTitle': { zh: '后端端点', en: 'Backend endpoints' },
+  'res:endpointsSubsetsTitle': { zh: '端点地址（subsets）', en: 'Endpoint addresses (subsets)' },
+  'res:endpointsReadyCount': { zh: '就绪 {r} / 共 {t}', en: 'Ready {r} / {t}' },
+  'res:endpointsPorts': { zh: '端口', en: 'Ports' },
+  'res:endpointsEmpty': { zh: '无地址条目', en: 'No addresses' },
+  'res:endpointsNotReady': { zh: '未就绪', en: 'Not ready' },
+  'res:endpointsNoReady': { zh: '无就绪后端', en: 'No ready backends' },
+  'res:endpointsMissingDesc': { zh: '集群中不存在同名的 Endpoints 对象，该 Service 没有可转发的后端。', en: 'No Endpoints object with this name exists in the cluster; the Service has no backends to forward to.' },
+  'res:endpointsZeroDesc': { zh: '同名 Endpoints 存在，但没有地址处于就绪状态。', en: 'The matching Endpoints object exists, but no address is ready.' },
+  'res:endpointsViewDetail': { zh: '查看同名 Endpoints 详情', en: 'View matching Endpoints detail' },
   'res:portsTitle': { zh: '端口（API 代理直访）', en: 'Ports (API proxy)' },
   'res:portsHint': { zh: '经集群 API 的 proxy 子资源访问，仅 HTTP 有意义；无需本机 port-forward', en: 'Opens via the API proxy subresource; HTTP-only, no local port-forward needed.' },
   'res:tabEvents': { zh: '事件', en: 'Events' },
@@ -249,6 +332,13 @@ export const STRINGS_RES: Record<string, Entry> = {
   'res:reload': { zh: '重新加载', en: 'Reload' },
   'res:deleteTitle': { zh: '删除 {name}', en: 'Delete {name}' },
   'res:deleteDesc': { zh: '将永久删除 {kind}「{name}」，此操作不可恢复。确认删除？', en: 'Permanently delete {kind} "{name}"? This action cannot be undone.' },
+  // 删除确认的后果行（P1#4）：引用数（CM/Secret）与绑定 PV 回收策略（PVC），通用文案之外的事实补充
+  'res:deleteRefCount': { zh: '当前被 {n} 个工作负载引用', en: 'It is currently referenced by {n} workloads' },
+  'res:deletePvcBound': { zh: '绑定 PV {pv}，回收策略 {policy}——{effect}', en: 'Bound PV {pv}, reclaim policy {policy}: {effect}' },
+  'res:deletePvcBoundShort': { zh: '绑定 PV {pv}，回收策略 {policy}', en: 'Bound PV {pv}, reclaim policy {policy}' },
+  'res:reclaimDeleteEffect': { zh: 'PV 与数据将一并删除', en: 'the PV and its data will be deleted too' },
+  'res:reclaimRetainEffect': { zh: 'PV 将保留，数据不丢', en: 'the PV will be kept, data survives' },
+  'res:pvLoading': { zh: '绑定 PV 信息读取中…', en: 'Loading bound PV info…' },
   'res:yamlMissingKind': { zh: 'YAML 缺少 kind 字段', en: 'YAML is missing the kind field' },
   'res:yamlApplied': { zh: 'YAML 已应用', en: 'YAML applied' },
   'res:yamlParseFailed': { zh: 'YAML 解析失败', en: 'Failed to parse YAML' },
@@ -276,6 +366,12 @@ export const STRINGS_RES: Record<string, Entry> = {
   'res:scaleSuccess2': { zh: '{kind} {name} 副本数 {from} → {to}', en: '{kind} {name} replicas {from} → {to}' },
   'res:restartTitle': { zh: '重启工作负载', en: 'Restart workload' },
   'res:restartRolloutDesc': { zh: '将触发滚动重启：控制器按滚动策略逐个替换现有 {n} 个 Pod（restartedAt 注解，同 kubectl rollout restart）。', en: 'Triggers a rollout restart: the controller replaces the current {n} pods one by one (restartedAt annotation, same as kubectl rollout restart).' },
+  'res:restartRolloutDescUnknown': { zh: '将触发滚动重启：控制器按滚动策略逐个替换现有 Pod（restartedAt 注解，同 kubectl rollout restart）。当前 Pod 列表读取失败，数量暂不可知，不影响重启本身。', en: 'Triggers a rollout restart: the controller replaces the current pods one by one (restartedAt annotation, same as kubectl rollout restart). The pod list failed to load, so the count is unknown — this does not affect the restart itself.' },
+  'res:aggStreamEnded': { zh: '日志流已结束（Pod 删除/重启或代理掐断），重连恢复跟随', en: 'Log streams ended (pod removed/restarted or proxy closed); reconnect to resume' },
+  'res:aggReconnect': { zh: '重连', en: 'Reconnect' },
+  'res:kindUnresolvedPartial': { zh: 'CRD 发现不完整（部分 API 组读取失败），{kind} 暂时解析不到，请稍后重试', en: 'CRD discovery is incomplete (some API groups failed), {kind} cannot be resolved right now — retry later' },
+  'res:kindUnresolvedTitle': { zh: '暂时解析不到该资源类型', en: 'Resource kind unresolved for now' },
+  'res:applyPartialFail': { zh: '之前 {c} 个已创建、{m} 个已整体覆盖，之后失败：{msg}（整批并未回滚，重试将遇到 409/覆盖）', en: '{c} created and {m} overwritten before the failure: {msg} (the batch is not rolled back; retrying hits 409/overwrite)' },
   'res:restartRolloutBtn': { zh: '滚动重启', en: 'Rollout restart' },
   'res:restartRolloutDone': { zh: '已触发滚动重启', en: 'Rollout restart triggered' },
   'res:hpaScaleWarn': { zh: '该负载由 HPA「{hpa}」托管（{min}–{max}）：直接改副本会被控制器按区间调回，应改该 HPA 的 min/max。', en: 'HPA "{hpa}" owns this workload ({min}-{max}): replica edits get reconciled away; change the HPA min/max instead.' },
@@ -290,4 +386,18 @@ export const STRINGS_RES: Record<string, Entry> = {
   'res:noPodsToDelete': { zh: '没有匹配的 Pod 可删除', en: 'No matching Pods to delete' },
   'res:restartPartial': { zh: '已删除 {done}/{total} 个 Pod；{failed}', en: 'Deleted {done}/{total} Pods; {failed}' },
   'res:restartDone': { zh: '已删除 {n} 个 Pod，控制器将重建', en: 'Deleted {n} Pods; the controller will recreate them' },
+
+  // —— CronJobs：立即触发确认 + 概览执行历史卡（P0）——
+  'res:cronTriggerTitle': { zh: '立即触发一次？', en: 'Trigger one run now?' },
+  'res:cronTriggerDesc': {
+    zh: '将立即在集群创建一次性 Job「{job}」并按 jobTemplate 开始运行（等价 kubectl create job --from）。确认触发？',
+    en: 'This immediately creates a one-off Job "{job}" in the cluster and starts running it per the jobTemplate (equivalent to kubectl create job --from). Trigger now?',
+  },
+  'res:cronTriggerGo': { zh: '创建 Job', en: 'Create Job' },
+  'res:cronRunsTitle': { zh: '执行历史', en: 'Run history' },
+  'res:cronActiveRuns': { zh: '正在运行', en: 'Active runs' },
+  'res:cronNoRuns': {
+    zh: '暂无执行记录（该 CronJob 尚未被调度或手动触发）',
+    en: 'No runs yet (this CronJob has not been scheduled or triggered manually)',
+  },
 }

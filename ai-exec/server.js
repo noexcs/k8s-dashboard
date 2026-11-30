@@ -28,17 +28,17 @@ import http from 'node:http'
 import { SessionManager } from '@earendil-works/pi-coding-agent'
 import { UIMessageStreamAdapter } from './lib/adapter.js'
 import { config } from './lib/config.js'
-import { listModels, modelRuntime, refreshLlmRuntime, resolveModel } from './lib/model.js'
-import { SessionRegistry, readMeta } from './lib/sessions.js'
+import { listModels, modelRuntime, providerSpecs, refreshLlmRuntime, resolveModel, runtimeBaseUrl } from './lib/model.js'
+import { SessionRegistry, readMeta, boundCluster } from './lib/sessions.js'
 import { toUIMessages } from './lib/ui-message.js'
-import { PERMISSION_MODES, decideApproval, pendingToolCallIds, pendingItems, allowToolForSession, autoAllowedTools, clearAutoAllowForSession } from './lib/permissions.js'
+import { PERMISSION_MODES, decideApproval, pendingToolCallIds, pendingItems, allowToolForSession, autoAllowedTools, clearAutoAllowForSession, noteApprovalOwner, approvalOwnerOf } from './lib/permissions.js'
 import { record as auditRecord, list as auditList } from './lib/audit.js'
 import { notify, lastNotify } from './lib/notify.js'
-import { effective, readOverrides, writeOverrides } from './lib/overrides.js'
+import { activeLlm, ALLOW, effective, normalizeModelEntry, PROVIDER_APIS, readOverrides, writeOverrides } from './lib/overrides.js'
 import { save as handoverSave, get as handoverGet, listRecent as handoverListRecent, listAll as handoverListAll, markAcked as handoverMarkAcked } from './lib/handover.js'
 import { listDaily } from './lib/daily.js'
 import { record as dispRecord, listLatest as dispList } from './lib/disposition.js'
-import { inspectCluster, listReports } from './lib/inspect.js'
+import { inspectCluster, listReports, CRIT_SECTIONS } from './lib/inspect.js'
 
 const registry = new SessionRegistry()
 
@@ -98,12 +98,16 @@ async function readJsonBody(req) {
 /** 面向 UI 的错误文案（SSE error part 用） */
 /** @param {unknown} e @returns {string} */
 function friendlyError(e) {
-  if (!String(effective('llmGatewayBase'))) return 'AI 未配置：请在「设置 → AI 服务」填写模型网关，或注入环境变量 LLM_GATEWAY_BASE'
+  // route 级 HttpError 最先透传原文——交接 409/参数 400/404 是 LLM 无关
+  // 功能,旧判序在网关未配窗口把「该班已由 bob 接下」改写为「AI 未配置」,
+  // 首配期恰是排障高峰,谎报病因误导方向
   if (e instanceof HttpError) return e.message
+  const llm = activeLlm()
+  if (!llm.baseUrl) return 'AI 未配置：请在「设置 → AI 服务」添加模型 Provider，或注入环境变量 LLM_GATEWAY_BASE'
   const msg = e instanceof Error ? e.message : String(e)
-  if (/api key|authentication|auth/i.test(msg)) return `LLM 凭据未配置或失效：${msg}`
+  if (/api key|authentication|auth/i.test(msg)) return `LLM 凭据未配置或失效（${llm.label}）：${msg}`
   if (/fetch failed|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|timeout/i.test(msg)) {
-    return `LLM 网关（${effective('llmGatewayBase')}）暂不可达，请检查网络后重试。`
+    return `LLM 网关（${llm.label} ${llm.baseUrl}）暂不可达，请检查网络后重试。`
   }
   return `AI 请求失败：${msg}`
 }
@@ -148,6 +152,11 @@ async function handleChat(req, res) {
         .map((a) => ({ toolCallId: a.toolCallId, approved: a.approved, ...(typeof a.note === 'string' ? { note: a.note } : {}) }))
     : []
   const messageId = typeof body.messageId === 'string' && body.messageId ? body.messageId : null
+  // 本条 assistant 消息的真实 id=start 帧 messageId(ai@7.0.181 实测客户端
+  // 消息 id 随 start 帧)。新 prompt 请求不带 messageId,此前 begin 现铸 randomUUID、
+  // 归属账本记 null 早退——首张审批卡永不进账本,跨消息闸对最常见卡类 fail-open。
+  // 预铸一次,begin/发卡记账/续流目标三处共用同一值
+  const turnMessageId = messageId ?? randomUUID()
 
   if (!cluster) throw new HttpError(400, '缺少 cluster')
   if (approvals.length > 0) {
@@ -171,13 +180,28 @@ async function handleChat(req, res) {
   let rec
   // 审批续流不是新 prompt：不得改写会话绑定集群/模型——acquire 会无条件改绑
   // clusterRef 并 writeMeta（sessions.js），R1 版把检查放在 acquire 之后读到的是
-  // 本次请求携带的 cluster，403 恒不可达（R2 P0-2）。必须在 acquire 前读 bound，
+  // 本次请求携带的 cluster，403 恒不可达（P0-2）。必须在 acquire 前读 bound，
   // 并用 bound 覆盖续流的 acquire 入参（合法用户挂起期间切 UI 集群再批准，同样
   // 静默写错集群——不止攻击者）。
   const isApprovalContinuation = approvals.length > 0
-  const bound = sessionId ? readMeta(sessionId) : null
+  // 盘 bound=undefined 先回落 registry 内存权威绑定（瞬时读故障≠元数据损坏，
+  // 常驻会话不再被谎报损坏 403 且永无自愈机会）；内存也没有才 fail-closed
+  const bound = sessionId ? boundCluster(sessionId, registry) : null
+  // undefined=meta 存在但读不到/坏档（半截 JSON 等）。旧判据 `bound && bound !== cluster`
+  // 把坏档当「无绑定」整条短路——带 sessionId 换集群静默改绑，挂起审批卡批的是旧集群
+  // 语境、写打新集群、审计记新集群，原卡还从此 403 无法裁决。闸 fail-closed：
+  // 确认不了绑定就不许复用会话（新会话无 meta=null 不受影响）
+  if (bound === undefined) {
+    throw new HttpError(403, '会话绑定状态不可读（侧车元数据损坏），已拒绝复用该会话，请新起对话')
+  }
   if (isApprovalContinuation && bound && cluster && bound !== cluster) {
     throw new HttpError(403, '审批续流的集群与会话创建集群不一致，已拒绝')
+  }
+  // 普通流同款对称门（低#4，与上方审批流判据一致）：会话已绑集群 ≠ 请求集群直接 403。
+  // 否则直连请求（非 UI）拿既有 sessionId 换 cluster 就能经 acquire 静默改绑会话集群，
+  // 后续工具全部打到新集群。同样必须在 acquire 前判——acquire 改绑后检查恒不可达（P0-2）。
+  if (!isApprovalContinuation && bound && cluster && bound !== cluster) {
+    throw new HttpError(403, '请求集群与会话创建集群不一致，已拒绝')
   }
   try {
     rec = await registry.acquire(
@@ -195,9 +219,26 @@ async function handleChat(req, res) {
   // 会话级同类自动放行一并作废（批准卡第三键的文案承诺）
   if (permission && !isApprovalContinuation) {
     if (rec.permRef.mode !== permission) clearAutoAllowForSession(rec.id)
-    rec.permRef.mode = /** @type {'readonly' | 'confirm' | 'full'} */ (permission)
+    // 放松档位不得在 run 进行/挂卡期间生效：permRef 是会话级共享对象，
+    // 批准卡挂着时从输入框发新消息带 full → 当前 run 解冻后所有后续写工具读到 full
+    // 直接放行，逐条批准被跳。收紧（readonly）随时生效；放松推迟到本 run 结束后下一条请求。
+    const cur = rec.permRef.mode
+    const isRelax = permission === 'full' || (permission === 'confirm' && cur === 'readonly')
+    if (!(rec.session.isStreaming && isRelax)) {
+      rec.permRef.mode = /** @type {'readonly' | 'confirm' | 'full'} */ (permission)
+    }
   }
 
+  // 冷加载（_build 最慢数百 ms）期间客户端已走：'close' 不重放，writeHead 之后
+  // 才注册的监听器对早到的断连永不触发——不起 run，否则无消费者跑完整轮、写工具照执行
+  if (res.destroyed) {
+    // acquire 已经完成才发现在途期客户已走——零消息会话顺手回收,
+    // 否则盘上幽灵行（records+metaDir）永不消失;有消息（续流/恢复）不动
+    try {
+      if ((rec.session.messages?.length ?? 0) === 0) registry.drop(rec.id)
+    } catch { /* 回收失败只留幽灵行,不炸请求 */ }
+    return
+  }
   // SSE 响应头（Go 反代侧逐帧 flush，这里 Node 端 res.write 即发出）
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
@@ -208,6 +249,10 @@ async function handleChat(req, res) {
   res.write(': connected\n\n')
 
   const write = /** @param {Record<string, unknown>} chunk */ (chunk) => {
+    // 发卡即记归属（toolCallId→本请求的 assistant messageId）——审批续流
+    // 回写 tool-output-denied 前据此判陈卡是否属于目标消息，别消息的卡不回写
+    //（SDK getToolInvocation 对陌生 id 直接 throw，会把同批活卡一起掐死）
+    if (chunk.type === 'tool-approval-request') noteApprovalOwner(String(chunk.approvalId ?? chunk.toolCallId ?? ''), turnMessageId)
     res.write(`data: ${JSON.stringify(chunk)}\n\n`)
   }
 
@@ -223,7 +268,7 @@ async function handleChat(req, res) {
   // 审批续流（AI SDK 原生审批 = 请求级续流）：不是新 prompt，resolve 挂起的确认门，
   // 订阅同一 run 的后续事件续流（见 handleApprovalContinuation）
   if (isApprovalContinuation) {
-    return await handleApprovalContinuation(res, write, finishResponse, rec, approvals, messageId)
+    return await handleApprovalContinuation(res, write, finishResponse, rec, approvals, messageId, turnMessageId)
   }
 
   // pi 统一处理并发语义（spec：同 session 并发 prompt 排队 followUp）：
@@ -245,6 +290,12 @@ async function handleChat(req, res) {
     // 正在收尾的流会把同时投递给其它订阅者的 user message_end 从别人那里"偷走"，
     // 导致排队请求的 adapter 永远收不到激活事件。
     queueMicrotask(unsubscribe)
+    // 排队方从未激活而流被 agent_settled 收尾（归属方 abort 连累）：消息既没落盘
+    // 也留在 pi 队列，会在未来任意 run 末尾复活执行（断连路径的补集）
+    if (myPromptQueued && rec.session.pendingMessageCount === 1) {
+      try { rec.session.clearQueue() } catch { /* 队列状态竞态 */ }
+    }
+    myPromptQueued = false
     if (rec.owner === reqId) rec.owner = null
     if (rec.sseRef.write === write) {
       rec.sseRef.write = null
@@ -253,7 +304,7 @@ async function handleChat(req, res) {
     finishResponse()
   }
 
-  adapter.begin(randomUUID())
+  adapter.begin(turnMessageId) // 与归属账本同一 id(旧 randomUUID 令首卡记账与真实消息 id 永不相交)
   // 注意：订阅要活到 adapter 收尾（onFinished）——排队请求（queued）的 prompt() 在入队后立即返回，
   // 本条消息的投递（user message_end）与后续 run 事件都在那之后才到，提前退订会永远收不到。
   const unsubscribe = rec.session.subscribe((ev) => adapter.onEvent(ev))
@@ -262,39 +313,78 @@ async function handleChat(req, res) {
   res.on('close', () => {
     if (ended) return
     unsubscribe()
-    if (rec.owner === reqId && rec.session.isStreaming) {
-      void rec.session.abort().catch(() => {})
+    // 排队未激活的请求断连＝撤回：pi 的 abort 不清队列（其交互模式自己调
+    // clearQueue），断连者排着的消息会在之后的 run 末尾被投递执行——来路不明的写操作
+    // +webhook 告警，且投递瞬间按「被排队消息接管」掐掉当时在播的流。
+    // pendingMessageCount===1 时队列里唯一一条必是本人这条（多条时不清，别删别人的）。
+    if (myPromptQueued && rec.session.pendingMessageCount === 1) {
+      try { rec.session.clearQueue() } catch { /* 队列状态竞态：清不掉不炸断连清理 */ }
+    }
+    if (rec.owner === reqId) {
+      // 归属方断连：同步清 owner/sseRef——onActivate 守卫判据要求陈旧 owner 不留（否则挡后续合法接管），
+      // 不能等 onFinished 异步收尾；abort 让 run 走 _finish 路径而非僵尸续跑
+      rec.owner = null
+      if (rec.sseRef.write === write) {
+        rec.sseRef.write = null
+        rec.sseRef.onPause = null
+      }
+      if (rec.session.isStreaming) void rec.session.abort().catch(() => {})
     }
   })
 
   let phase = null
   let promptError = null
-  rec.owner = reqId
+  // 本请求的 prompt 是否还排在 pi 队列里未激活（断连撤回判据用，）
+  let myPromptQueued = false
+  // run 归属交接（两条激活路径共用）：'started' 经 activate()、排队 run 经 observer 门自激活。
+  // 本请求成为 run 归属方：工具执行中的权限通知（写确认帧）走本流；
+  // 确认门挂起时经 onPause 提前收尾本流（run 保持 parked，等审批续流）。
+  // 此前 owner 在 prompt() 前预写、queued 分支又抹成 null——把前一 run（A）的归属清掉，
+  // A 断连不再中止僵尸 run；排队 run 激活后也无人设 sseRef，批准卡丢帧 10 分钟自动拒。
+  // 守卫（Q2）：observer 门按文本相等匹配，同一 run 在飞时两条完全相同文本的消息入队
+  // （双击/重放，pi 队列零去重），后到者的门会在同批广播里匹配成功——不得抢走已接管 run
+  // 的归属（否则审批帧错挂后到者、后到者断连 abort 会杀前一 run 在播的流）。
+  // 合法 handoff 中前一归属方收尾在同一广播迭代内先执行（其订阅在先），接管时 owner 已 null，
+  // 故「owner 非 null 且非自己」才拒；陈旧 owner 的唯一源（owner 断连）由 close 同步清补齐。
+  adapter.onActivate = () => {
+    // 激活即本条消息已投递（observer 门只认自己的 user message_end）——撤回窗口结束。
+    // 必须早于归属拒绝 return:同文本双请求中被拒的一度消息照常被前一 run
+    // 消化,标志停 true 会在其断连时冒充 pendingMessageCount===1 误 clearQueue 删别人
+    myPromptQueued = false
+    // (latent):死流守卫——res 已 end 还绑 sseRef.write，此后审批帧全部
+    // 写向死流（write 抛 ERR_STREAM_WRITE_AFTER_END）且永不清理。
+    // 断连实测形态是 destroyed=true 而 writableEnded=false(Node 语义),
+    // 且向 destroyed res 写返回 false 不抛——只判 writableEnded 则守卫整类不命中:
+    // _prepareRun(含 compaction 摘要,秒级)窗口内断连→close 撤回判据双假→
+    // onActivate 绑死流→本轮卡任何标签页都不出现,10 分钟后账面「无人裁决」
+    if (res.writableEnded || res.destroyed) return
+    if (rec.owner !== null && rec.owner !== reqId) return
+    rec.owner = reqId
+    rec.sseRef.write = write
+    rec.sseRef.onPause = () => adapter.finishEarly()
+  }
   try {
     await rec.session.prompt(promptText, {
       expandPromptTemplates: false,
       streamingBehavior: 'followUp',
       preflightResult: (p) => {
         phase = p
-        if (p === 'started') {
-          adapter.activate()
-          // 本请求成为 run 归属方：工具执行中的权限通知（写确认帧）走本流；
-          // 确认门挂起时经 onPause 提前收尾本流（run 保持 parked，等审批续流）
-          rec.sseRef.write = write
-          rec.sseRef.onPause = () => adapter.finishEarly()
-        } else if (p === 'queued') {
-          rec.owner = null
-        }
+        if (p === 'queued') myPromptQueued = true
+        if (p === 'started') adapter.activate()
       },
     })
   } catch (e) {
     promptError = e
   }
 
-  if (phase === 'queued' || phase === null) {
+  // prompt() 在 preflight 前 reject（phase 仍 null）时必须落下面的 fail 分支，否则 SSE 永挂无错误帧
+  if ((phase === 'queued' || phase === null) && !promptError) {
     // queued：流继续，adapter 在本条消息投递后转发、agent_settled 收尾（onFinished 关流）。
     // null：agent_settled 广播窗口内被 pi 延迟执行（_deferredSettledActions），
     //       run 稍后照常开始，observer 门会在 user 消息投递时激活。
+    // null 同 queued 皆可撤回——断连时 close 若判 owner!==reqId 且标志 false,
+    // 延迟 run 会对着死流跑完整轮;置 true 后断连走 clearQueue 撤回（count===1 护栏不变）
+    if (phase === null) myPromptQueued = true
     return
   }
 
@@ -317,18 +407,49 @@ async function handleChat(req, res) {
  * 并发语义 = observer：本请求退订/断开不中止 run（结果已落 session JSONL 可恢复）。
  */
 /**
+ * 陈卡归属判定——只给归属本请求目标消息的卡回写终态帧。
+ * 归属未知（账本溢出/服务重启）或目标消息未知（messageId 缺省）按同消息放行：
+ * 主路径「点自己消息里的卡」必须保通（修复语义）。
+ * 账本值为集合——发卡流 id 与刷新还原行 id(uimsg-N)都是合法归属,任一命中即同消息。
+ * @param {string} toolCallId @param {string | null} messageId
+ */
+function sameTurnApproval(toolCallId, messageId) {
+  if (messageId == null) return true
+  const owners = approvalOwnerOf(toolCallId)
+  return owners === undefined || owners.has(messageId)
+}
+
+/**
  * @param {import('node:http').ServerResponse} res
  * @param {(chunk: Record<string, unknown>) => void} write
  * @param {() => void} finishResponse
  * @param {import('./lib/sessions.js').SessionRecord} rec
  * @param {Array<{ toolCallId: string; approved: boolean; note?: string }>} approvals
- * @param {string | null} messageId 前端 assistant 消息 id（续流合并目标；缺省新造）
+ * @param {string | null} messageId 请求原值的 assistant 消息 id——**归属判定专用**：
+ *   null=「目标消息未知→放行」契约( 设计)。83fb842 曾把预铸 id 传进来,
+ *   「缺省」被静默翻成「判跨消息」——settleQueue 冲队列的续流不带 messageId(ai@7.0.181
+ *   实测),门永不开还谎报「此前已裁决」,卡冻结直到 TTL(HEAD↔83fb842^ 对照实跑)
+ * @param {string} turnMessageId 本流 start 帧 id——合并目标/记账用(与客户端消息 id 同值)
  * @returns {Promise<void>}
  */
-async function handleApprovalContinuation(res, write, finishResponse, rec, approvals, messageId) {
+async function handleApprovalContinuation(res, write, finishResponse, rec, approvals, messageId, turnMessageId) {
   const existing = /** @type {Record<string, { toolName: string }>} */ ({})
   const suppressed = new Set()
+  // 跨消息卡单独记账——归属闸此前只拦帧回写不拦裁决,伪造/错位批次
+  // (E2E 实证 message id 不在该卡归属集合的续流)能把**别条消息**挂起的写门
+  // 就地放行:后端 PATCH 真实发生、tool-approval-response 漏进错误消息、
+  // 真结果帧又被 suppress 吞光。suppressed 不可复用(它还含同消息拒绝卡)
+  const crossTurn = new Set()
   for (const a of approvals) {
+    // 跨消息陈卡一律不登记——登记(_toolParts)会让 _closeOpenTools 收尾给它
+    // 补 tool-output-error,原样绕过下方 sameTurnApproval 闸,SDK getToolInvocation
+    // 照样 throw、整条续流挂(实跑帧序 start→tool-output-error→error→finish)。
+    // 登记为 suppress:既不发 output,收尾也不补 error
+    if (!sameTurnApproval(a.toolCallId, messageId)) {
+      crossTurn.add(a.toolCallId)
+      suppressed.add(a.toolCallId)
+      continue
+    }
     // 客户端 part 在前一条流里已流过 input 序列：续流只补 output，不重发 input
     existing[a.toolCallId] = { toolName: '' }
     if (!a.approved) suppressed.add(a.toolCallId) // 被拒绝：part 停 output-denied，isError 结果只给模型
@@ -340,14 +461,20 @@ async function handleApprovalContinuation(res, write, finishResponse, rec, appro
     existingTools: existing,
     suppressOutputs: suppressed,
   })
-  adapter.begin(messageId ?? randomUUID())
+  adapter.begin(turnMessageId) // 合并目标=start 帧 id;归属判定用 messageId(请求原值)
 
   // 订阅必须先于放行门：门 resolve 后工具立即执行，tool_execution_end 不能丢
   const unsubscribe = rec.session.subscribe((ev) => adapter.onEvent(ev))
   // 本续流成为"活跃流"：同一 run 里下一个写工具门（sequential，至多再挂一个）
-  // 的 approval-request 帧写本流，onPause 提前收尾本流等下一次审批
-  rec.sseRef.write = write
-  rec.sseRef.onPause = () => adapter.finishEarly()
+  // 的 approval-request 帧写本流，onPause 提前收尾本流等下一次审批。
+  // 只在通道空闲时接管（与 handleChat 的 onActivate 守卫同判据）：多标签页各还原
+  // 同一张批准卡时，在已裁决页重按旧卡会开一条续流——无条件抢占会把审批通道从真正盯流
+  // 的页面劫走（后续 approval 帧写进旧卡页并 onPause 收尾，真流等不到卡 10 分钟自动拒）。
+  // 通道被占则本续流只转发既有 run 事件，不夺审批位。
+  if (!rec.sseRef.write) {
+    rec.sseRef.write = write
+    rec.sseRef.onPause = () => adapter.finishEarly()
+  }
   adapter.onFinished = () => {
     // 与 handleChat 同：当前事件分发结束后再退订（pi _emit 的遍历 splice 问题）
     queueMicrotask(unsubscribe)
@@ -360,15 +487,50 @@ async function handleApprovalContinuation(res, write, finishResponse, rec, appro
 
   if (!rec.session.isStreaming) {
     // run 已不存在（超时回收/已中止）：没有可续流的事件源
+    // 兄弟分支同害——超时自动拒后点击/「停止」后点旧卡/双点后到者全落
+    // 此处(卡面自书 10min 自动拒=产品自设动线),只 fail 不回帧则 part 永冻
+    // approval-responded、transport 从全部消息重组 approvals,此后新消息按陈旧
+    // 续流路由、用户文本整体丢弃,刷新前不可用(真 server+桩网关实跑帧序
+    // start→error→finish 无终态帧)。c9835c9 只修了 parked 分支,早退前先补帧
+    // 跨消息的陈卡跳过——它的 part 不在本请求目标消息里，回帧必 throw
+    for (const a of approvals) {
+      if (!sameTurnApproval(a.toolCallId, messageId)) continue
+      write({ type: 'tool-output-denied', toolCallId: a.toolCallId })
+      adapter.markToolSettled(a.toolCallId) // 收尾不覆写刻意终态
+    }
     adapter.fail('会话已停止，无法继续执行')
     return
   }
 
+  let anyDecided = false
   for (const a of approvals) {
-    // 先放行门（false = 门已裁决/已失效/归属不符：忽略，run 已自行推进）
+    // 跨消息卡连门都不开——它归属别条消息,本续流无权替那边裁决
+    // (放行=真实写执行+状态帧全线错位);留给归属页或 GET 重置
+    if (crossTurn.has(a.toolCallId)) continue
+    // 先放行门（false = 门已裁决/已超时/归属不符：忽略，run 已自行推进）——
+    // 审计与回帧都必须以放行结果为准：旧卡重复点「拒绝」或自动拒后再按，
+    // decideApproval 已返回 false 却先写了 deny 账，账面出现没发生过的「人拒绝了」
+    // toolName 反查必须在裁决前：decideApproval 内 settle 已 pending.delete，
+    // 裁决后再 find 恒 undefined，deny 账的「对象」列永远退化成 toolCallId 前 8 位
+    const metaItem = pendingItems().find((it) => it.toolCallId === a.toolCallId)
+    const decided = decideApproval(a.toolCallId, a.approved, rec.id, typeof a.note === 'string' ? a.note.slice(0, 200) : undefined)
+    if (!decided) {
+      // 不可裁决的陈旧卡在循环内逐条补终态帧——终态帧只挂 !anyDecided 时,
+      // 混合批 [陈旧卡,新卡] 里新卡裁决成 anyDecided=true,冻结卡永远无帧、
+      // 每条新请求继续混批,瘫痪固化(实跑: bogus 卡全程无 denied)。
+      // 代价同 他页已批准执行的卡本页显示「已拒绝」,比冻结瘫痪诚实。
+      // 仅限归属本请求目标消息的卡——别条消息的陈卡回写 tool-output-denied
+      // 会让 SDK getToolInvocation throw,连同一批里真该裁决的活卡一起掐死;
+      // 跨消息陈卡留给 GET /sessions/:id 重置(本页冻结到刷新,小于全聊天死亡)
+      if (sameTurnApproval(a.toolCallId, messageId)) {
+        write({ type: 'tool-output-denied', toolCallId: a.toolCallId })
+        adapter.markToolSettled(a.toolCallId) // 收尾不覆写刻意终态
+      }
+      continue
+    }
+    anyDecided = true
     if (!a.approved) {
       // 否决 AI 建议=值班决策：进审计（含理由），与「忽略一条巡检」同等待遇
-      const metaItem = pendingItems().find((it) => it.toolCallId === a.toolCallId)
       auditRecord({
         source: 'ai',
         actor: rec.id,
@@ -378,12 +540,21 @@ async function handleApprovalContinuation(res, write, finishResponse, rec, appro
         ...(typeof a.note === 'string' && a.note ? { summary: a.note.slice(0, 200) } : {}),
       })
     }
-    decideApproval(a.toolCallId, a.approved, rec.id, typeof a.note === 'string' ? a.note.slice(0, 200) : undefined)
     // 裁决同步帧：客户端本地已置 approval-responded，此帧对齐状态（幂等）
     write({ type: 'tool-approval-response', approvalId: a.toolCallId, approved: a.approved })
     if (!a.approved) {
       write({ type: 'tool-output-denied', toolCallId: a.toolCallId })
+      adapter.markToolSettled(a.toolCallId) // 收尾不覆写刻意终态
     }
+  }
+  // 一条都没放行＝整张卡是陈旧的（重复提交/超时后点击）：如实收尾。
+  // 继续挂着会以 observer 身份转发当前任意在飞 run——前端把另一轮的回答并进旧气泡，
+  // 空闲时会话还平白多一个占审批位的死订阅。
+  if (!anyDecided) {
+    //  的终态帧补写已下沉到裁决循环与 !isStreaming 早退（/P3:
+    // 兄弟分支与混合批两处覆盖缺口）,此处只管如实收尾
+    adapter.fail('审批已失效或此前已裁决，本续流没有可接管的事件')
+    return
   }
 
   // 客户端在续流中途断开：observer 语义，不中止 run
@@ -400,23 +571,39 @@ async function handleSessions(url, res) {
   let rows = infos.map((info) => ({
     id: info.id,
     title: titleFromFirstMessage(info.firstMessage),
-    cluster: readMeta(info.id),
+    cluster: readMeta(info.id) ?? null,
     updatedAt: info.modified.toISOString(),
   }))
   if (clusterFilter) rows = rows.filter((r) => r.cluster === clusterFilter)
   sendJson(res, 200, rows)
 }
 
-/** title：首条用户消息首个真实提问行（跳过 context.ts 注入的页面上下文前缀），截断 40 字符 */
+/** title：首条用户消息首个真实提问行。发送链路会拼多类注入行——服务端页面行 [当前页面]、
+ *  资源上下文行、客户端 [当前时间] 时间锚（round-4 M2 实测标题=这行）、简单模式尾行
+ *  [回答要求]、附件行——全部剥除后取第一行自然语言，截断 30 字符。
+ *  ⚠ 前缀集与前端 web/src/features/ai/AiChat.tsx splitInjected + send() 拼装的注入行
+ *  标记同步（strings.aictx.ts injectLine / strings.ai.ts simpleSuffix、attachment* 模板
+ *  的前缀），改拼装格式两处都要改。 */
 /** @param {string} firstMessage @returns {string} */
 function titleFromFirstMessage(firstMessage) {
+  const INJECTED_PREFIXES = [
+    '[当前页面]',
+    '[当前时间]',
+    '[回答要求]',
+    '[Answer style]',
+    '参考上下文',
+    'Reference context',
+    '附件：',
+    '附件:',
+    'Attachment:',
+  ]
   const line =
     (firstMessage || '')
       .split('\n')
       .map((l) => l.trim())
-      .find((l) => l && !l.startsWith('[当前页面]') && !l.startsWith('参考上下文') && !l.startsWith('Reference context')) ?? ''
+      .find((l) => l && !INJECTED_PREFIXES.some((p) => l.startsWith(p))) ?? ''
   const text = line || '（无消息）'
-  return text.length > 40 ? `${text.slice(0, 40)}…` : text
+  return text.length > 30 ? `${text.slice(0, 30)}…` : text
 }
 
 /** GET /sessions/:id → UIMessage[] */
@@ -440,7 +627,20 @@ async function handleSessionMessages(sessionId, res) {
   // 免询白名单随历史同路回灌（header 不改消息数组的响应形状）：刷新/深链进裁决现场后
   // 「AI 正拿着免死金牌静默写」必须还能在 UI 上看见
   res.setHeader('x-auto-allow', encodeURIComponent((rec ? autoAllowedTools(sessionId) : []).join(',')))
-  sendJson(res, 200, toUIMessages(messages, rec ? pendingToolCallIds(sessionId) : new Set(), staleUnresolved))
+  // 刷新后客户端以重编行 id(uimsg-N)续流,而账本记的是发卡流 id——
+  // 挂起卡还原给谁看,谁就有权裁决:把本次还原行的挂起卡归属**追加**进账本
+  // (旧标签页的流 id 同时保留,多页并存不误 suppress;真跨消息陈卡不受影响)
+  const rows = toUIMessages(messages, rec ? pendingToolCallIds(sessionId) : new Set(), staleUnresolved)
+  if (rec) {
+    const pend = pendingToolCallIds(sessionId)
+    for (const row of rows) {
+      if (row.role !== 'assistant') continue
+      for (const p of row.parts ?? []) {
+        if (p.toolCallId && pend.has(p.toolCallId)) noteApprovalOwner(p.toolCallId, row.id)
+      }
+    }
+  }
+  sendJson(res, 200, rows)
 }
 
 /**
@@ -460,11 +660,21 @@ async function handleAutoAllow(req, res) {
   // 「批准且本会话免询」= 一次性授予后续同类写的权限，必须进账：
   // 否则白名单工具的写以 confirm 档面貌混在逐条批准的条目里，事后无从区分人批过 vs AI 自动写到底
   try {
-    const cluster = typeof body.cluster === 'string' ? body.cluster : ''
+    // UI 上报字段同 handleAudit 纪律截 500——原样入账让 1MB body
+    // 直接进 audit.jsonl,两条即把更早的写操作账挤出 2MB 轮换窗口
+    const cluster = typeof body.cluster === 'string' ? body.cluster.slice(0, 500) : ''
     auditRecord({ source: 'ui', actor: sessionId, cluster, verb: 'auto_allow', target: toolName, summary: '本会话免询授权（此后同名工具直接执行）' })
   } catch { /* 审计失败不拦授权 */ }
   sendJson(res, 200, { ok: true, autoAllowed: autoAllowedTools(sessionId) })
 }
+
+/**
+ * 服务端自产审计 verb：这些凭证行只能由本进程写入，
+ * POST /audit 一律拒收。新增服务端自产 verb 时必须同步登记。
+ * handover/handover_ack=交接凭证，config=设置变更，auto_allow=免询授权，
+ * deny/expired=审批裁决，acked/ignored/unack=异常处置。
+ */
+const SERVER_ONLY_VERBS = new Set(['handover', 'handover_ack', 'config', 'auto_allow', 'deny', 'expired', 'acked', 'ignored', 'unack'])
 
 /**
  * POST /audit：UI 写操作上报（client.ts put/post/patch/delete 成功后 fire-and-forget）。
@@ -479,6 +689,12 @@ async function handleAudit(req, res) {
     if (typeof body[k] === 'string') entry[k] = body[k].slice(0, 500)
   }
   if (!entry.verb) throw new HttpError(400, 'verb 必填')
+  // UI 上报通道拉黑服务端自产 verb——handover_ack 是接班凭证的回填来源
+  // (本文件启动回填按 verb+target 查账),任何客户端 POST 同名 verb 即可伪造
+  // 「已被 X 接班」:UI 层确认按钮消失,重启回填后真接班 409 永久锁死、无自愈。
+  // UI 真实 verb 集=put/create/delete/patch/scale/evict/helm-*/autoAllow 展示名,
+  // 与下表无交集;工具留痕走 source:'ai' 直写不经本通道,同样不受影响。
+  if (SERVER_ONLY_VERBS.has(entry.verb)) throw new HttpError(400, `verb=${entry.verb} 由服务端专用通道写入，UI 不得上报`)
   auditRecord({ source: 'ui', ...entry })
   sendJson(res, 200, { ok: true })
 }
@@ -491,6 +707,11 @@ const inspectInflight = new Map()
 const recentClusters = new Map()
 /** @param {string} cluster */
 function touchRecentCluster(cluster) {
+  // ?cluster= 是任意查询串,乱码名进 LRU 会把真集群挤出后台扫描。
+  // 白名单曾按 DNS label 收,严过 kubecontext 实际字符集（AKS 默认 context
+  // 名是含 / 的整条 RESOURCE ID、自建常见 user@prod）——改为「线上安全字符」下限:
+  // 非空、≤256、无控制字符/空白/%（拼 URL 与 LRU 键均安全）
+  if (typeof cluster !== 'string' || cluster.length === 0 || cluster.length > 256 || /[\x00-\x20\x7f%]/.test(cluster)) return
   recentClusters.set(cluster, Date.now())
   if (recentClusters.size > 8) {
     const oldest = [...recentClusters.entries()].sort((a, b) => a[1] - b[1])[0]
@@ -499,16 +720,25 @@ function touchRecentCluster(cluster) {
 }
 // 重启/换 key 重建后 recentClusters 不再清零：盘上报告出现过的集群回填扫描名单（LRU 8 封顶，最近报告优先）
 try {
-  for (const r of listReports()) {
-    if (r?.cluster) touchRecentCluster(r.cluster)
-  }
+  // 不信任盘上行序——REPORT_CAP 轮换按集群分组重写(inspect.js perCluster),
+  // 文件并非全局时间序,旧「[...listReports()].reverse()」会让"首次报告最晚"的
+  // 集群占住 LRU 头部,报告最活跃的集群反而第一个被挤掉(重启后停摆扫描不再叫人)。
+  // 直按 generatedAt 升序 touch:最旧先 touch=最先淘汰,最新报告集群活到最后。
+  const backfill = listReports()
+    .filter((r) => r?.cluster && typeof r.generatedAt === 'string')
+    .sort((a, b) => String(a.generatedAt).localeCompare(String(b.generatedAt)))
+  for (const r of backfill) touchRecentCluster(r.cluster)
 } catch { /* 盘读失败不拖启动 */ }
+// 巡检调度器 nextAt 的模块级只读出口（watchdog 块内赋值；曾挂 globalThis.__k8sScanSched——
+// globalThis 无索引签名 tsc TS7017 三错，且跨块桥本无必要，直连类型化变量即可）
+/** @type {() => {min:number,nextAt:number}|null} */
+let getScanSched = () => null
 // 旧交接档回填：ackedTs 上线前接过的班，从审计账找回凭证——否则深链页/Popover/409 闸门三处口径打架
 try {
   for (const h of handoverListAll()) {
     if (h.ackedTs || !h.ackUnknown) continue
     const hit = auditList(1000, { verb: 'handover_ack', target: h.id })[0]
-    if (hit) handoverMarkAcked(h.id, typeof hit.actor === 'string' ? hit.actor : '')
+    if (hit) handoverMarkAcked(h.id, typeof hit.actor === 'string' ? hit.actor : '', typeof hit.ts === 'string' ? hit.ts : undefined)
   }
 } catch { /* 回填失败不拖启动 */ }
 {
@@ -520,19 +750,31 @@ try {
   const scanAll = () => {
       for (const c of recentClusters.keys()) {
       if (inspectInflight.has(c)) continue
-      const run = inspectCluster(c, AbortSignal.timeout(90_000))
-        .then(({ diff }) => {
+      // 通知副作用必须另挂一条链：曾把 .then(取 diff 通知).catch(()=>{}) 直接存进
+      // inspectInflight——链尾值被吞成 undefined，用户手动巡检撞上在途后台扫描时
+      // sendJson(res,200,undefined) 抛 ERR_INVALID_ARG_TYPE，必 502 且真实失败原因一起被抹平
+      const base = inspectCluster(c, AbortSignal.timeout(90_000))
+      base.then(
+        ({ diff, report }) => {
           // 后台扫描发现节点/负载级新异常必须能叫回离屏的值班（webhook 未配则 no-op）
-          // 叫人判据按段枚举（CrashLoop 在 abnormal-pods、批量失败在 failed-jobs——前缀猜会漏叫人）
-          const CRIT_SECTIONS = ['node-issues/', 'unready-workloads/', 'abnormal-pods/', 'failed-jobs/']
-          const crit = (diff?.added ?? []).filter(k => CRIT_SECTIONS.some(p => String(k).startsWith(p)))
+          // 叫人判据按段枚举（段名唯一真源=lib/inspect.js CRIT_SECTIONS，drift.test.js 闸失配）
+          const crit = (diff?.added ?? []).filter(k => CRIT_SECTIONS.some(p => String(k).startsWith(`${p}/`)))
           if (crit.length > 0) {
+            // 落盘失败随告警点名——只读盘时 /reports 与面板分叉,值班按链接
+            // 核对旧轮会得出「现场没这些异常」的错误结论
+            const pe = /** @type {{ persistError?: string }} */ (report)?.persistError
+            const peNote = pe ? `（注意：报告落盘失败，链接页可能仍是旧轮——${String(pe).slice(0, 80)}）` : ''
             // 深链直达首键行（?focus 机制早已存在，此前却只链到报告页让人眼对行）
-            notify(`[K8S] ${c} 巡检新增 ${crit.length} 项严重异常：${crit.slice(0, 3).map(String).join('；')}${crit.length > 3 ? ' …' : ''}`, effective('panelBaseUrl') ? `${effective('panelBaseUrl')}/c/${encodeURIComponent(c)}/inspect?view=latest&focus=${encodeURIComponent(String(crit[0]))}` : undefined)
+            notify(`[K8S] ${c} 巡检新增 ${crit.length} 项严重异常：${crit.slice(0, 3).map(String).join('；')}${crit.length > 3 ? ' …' : ''}${peNote}`, effective('panelBaseUrl') ? `${effective('panelBaseUrl')}/c/${encodeURIComponent(c)}/inspect?view=latest&focus=${encodeURIComponent(String(crit[0]))}` : undefined)
           }
-        })
-        .catch(() => {})
-        .finally(() => inspectInflight.delete(c))
+        },
+        () => { /* 后台轮失败静默，与旧 .catch(()=>{}) 同口径；不得再挂回共享链 */ },
+      )
+      const run = base.finally(() => inspectInflight.delete(c))
+      // finally 派生链是独立 Promise：base 拒绝时 run 同样拒绝，容器 node:22 默认
+      // unhandled-rejections=throw，后台轮失败会整进程崩溃（拆链引入的回归）。
+      // 挂空 catch 只为封顶拒绝；await 方仍从 base 语义拿到拒绝（run 值不变）。
+      run.catch(() => {})
       inspectInflight.set(c, run)
     }
   }
@@ -554,7 +796,7 @@ try {
       setTimeout(scanAll, 5_000).unref()
     }
   }
-  globalThis.__k8sScanSched = () => scanSched
+  getScanSched = () => scanSched
 }
 
 /**
@@ -566,13 +808,11 @@ try {
 async function handleInspect(req, url, res) {
   const cluster = url.searchParams.get('cluster') ?? 'default'
   touchRecentCluster(cluster)
-  // 90s 超时驱动中止。刻意不接 req.signal：run 是 per-cluster 共享的，
-  // 发起方 reload/关页若连坐 abort，会让并发等待者集体收到 AbortError
-  const ac = new AbortController()
-  const timer = setTimeout(() => ac.abort(), 90_000)
+  // 共享 run 的超时用独立信号：曾挂在发起方请求级 ac 上——注释说不让 reload
+  // 连坐，却堵不住同一个 ac 的 90s 定时器：扫描已跑 80s 时他人加入，10s 后全体 502
   try {
     if (!inspectInflight.has(cluster)) {
-      const run = inspectCluster(cluster, ac.signal).finally(() => inspectInflight.delete(cluster))
+      const run = inspectCluster(cluster, AbortSignal.timeout(90_000)).finally(() => inspectInflight.delete(cluster))
       run.catch(() => {})
       inspectInflight.set(cluster, run)
     }
@@ -580,8 +820,6 @@ async function handleInspect(req, url, res) {
     sendJson(res, 200, out)
   } catch (e) {
     sendJson(res, 502, { error: e instanceof Error ? e.message : String(e) })
-  } finally {
-    clearTimeout(timer)
   }
 }
 
@@ -592,6 +830,11 @@ async function handleAbort(sessionId, res) {
   const rec = registry.peek(sessionId)
   if (rec && rec.session.isStreaming) {
     await rec.session.abort()
+    // 点「停止」＝撤回排队中的下一条：abort 不清队列，停止后排着的旧消息
+    // 会在下个 run 末尾复活执行
+    if (rec.session.pendingMessageCount > 0) {
+      try { rec.session.clearQueue() } catch { /* 同上 */ }
+    }
     sendJson(res, 200, { aborted: true })
   } else {
     sendJson(res, 200, { aborted: false })
@@ -608,7 +851,8 @@ async function handleModels(res) {
  * 不该被要求去命令行看日志 */
 /** @param {import('node:http').ServerResponse} res @returns {Promise<void>} */
 async function handleStatus(res) {
-  const base = { gateway: String(effective('llmGatewayBase')), llmKeySet: !!effective('llmApiKey'), notifyConfigured: !!effective('notifyWebhookUrl'), inspectIntervalMin: Number(effective('inspectIntervalMin')), notifyLast: lastNotify() }
+  const llm = activeLlm()
+  const base = { gateway: llm.baseUrl, gatewayLabel: llm.label, llmKeySet: !!llm.apiKey, notifyConfigured: !!effective('notifyWebhookUrl'), inspectIntervalMin: Number(effective('inspectIntervalMin')), notifyLast: lastNotify() }
   try {
     const models = await listModels()
     sendJson(res, 200, { ok: true, ...base, modelCount: models.length, models: models.slice(0, 20) })
@@ -646,7 +890,7 @@ async function handleHandoverSave(req, res) {
   const cluster = typeof body.cluster === 'string' ? body.cluster.slice(0, 100) : ''
   if (md.length < 20) throw new HttpError(400, 'md 过短')
   const { id } = handoverSave({ cluster, md, ...(typeof body.window === 'string' ? { window: body.window.slice(0, 60) } : {}), ...(typeof body.actor === 'string' && body.actor ? { actor: body.actor.slice(0, 60) } : {}) })
-  auditRecord({ source: 'ui', ...(typeof body.actor === 'string' && body.actor ? { actor: body.actor.slice(0, 60) } : {}), cluster, verb: 'handover', target: id, summary: typeof body.window === 'string' ? body.window : undefined })
+  auditRecord({ source: 'ui', ...(typeof body.actor === 'string' && body.actor ? { actor: body.actor.slice(0, 60) } : {}), cluster, verb: 'handover', target: id, summary: typeof body.window === 'string' ? body.window.slice(0, 500) : undefined })
   // 交班的最后一公里：被叫醒 vs 人肉转发链接。通知基建已就位，交接是第四触发点
   notify(`[K8S] ${typeof body.actor === 'string' && body.actor ? body.actor : '有人'} 已交班 ${cluster}${typeof body.window === 'string' ? `（${body.window}）` : ''}`, effective('panelBaseUrl') ? `${effective('panelBaseUrl')}/c/${encodeURIComponent(cluster)}/handover/${id}` : undefined)
   sendJson(res, 200, { ok: true, id })
@@ -730,6 +974,7 @@ async function route(req, res) {
   if (req.method === 'GET' && p === '/config') {
     // 生效值 + 来源标记：UI 要能区分「env 底座」与「UI 覆盖」，别让人改了 UI 被 env 盖回来还不知道
     const ov = readOverrides()
+    const llm = activeLlm()
     // env 底座值一并返回：「UI 覆盖」章旁要能看清回到了哪里，否则唯一退路又是命令行
     sendJson(res, 200, {
       inspectIntervalMin: { value: Number(effective('inspectIntervalMin')), overridden: 'inspectIntervalMin' in ov, env: Number(config.inspectIntervalMin) },
@@ -739,7 +984,70 @@ async function route(req, res) {
       llmModel: { value: String(effective('llmModel')), overridden: 'llmModel' in ov, env: String(config.llmModel) },
       // 密钥明文永不下发浏览器：只回「是否已配置」与来源
       llmApiKey: { overridden: 'llmApiKey' in ov, configured: !!effective('llmApiKey'), envConfigured: !!config.llmApiKey },
+      // 多 Provider 视图：密钥只回 hasKey（编辑表单留空=__KEEP__）；active=生效项
+      llmProviders: {
+        items: (Array.isArray(ov.llmProviders) ? ov.llmProviders : []).map((/** @type {any} */ x) => ({
+          id: String(x.id), name: String(x.name), baseUrl: String(x.baseUrl),
+          api: PROVIDER_APIS.has(String(x.api)) ? String(x.api) : 'openai-completions',
+          models: (Array.isArray(x.models) ? x.models : []).map(normalizeModelEntry).filter((/** @type {any} */ m) => m.id), hasKey: !!String(x.apiKey ?? ''),
+        })),
+        activeId: llm.providerId ?? '',
+        activeLabel: llm.label,
+        envConfigured: !!config.llmGatewayBase,
+        envBaseUrl: String(config.llmGatewayBase),
+      },
     })
+    return
+  }
+  if (req.method === 'POST' && p === '/config/test-llm') {
+    // 连接测试：按 API 格式打各家模型目录端点。表单态带明文 key；
+    // 已存 provider 传 {id} + apiKey=__KEEP__ 用盘上密钥测。
+    // 模型条目尽量带上下文上限：OpenAI 标准 /models 不带此字段，但 vLLM 等实现普遍带
+    // 私有扩展（max_model_len / context_length / max_position_embeddings），尽力解析，拿不到回落默认
+    const body = await readJsonBody(req)
+    const ov = readOverrides()
+    const list = Array.isArray(ov.llmProviders) ? ov.llmProviders : []
+    const stored = list.find((/** @type {any} */ x) => x && x.id === body.id)
+    const baseUrl = String(body.baseUrl ?? stored?.baseUrl ?? '').trim().replace(/\/+$/, '')
+    if (!/^https?:\/\//.test(baseUrl)) return sendJson(res, 400, { ok: false, error: '网关须为 http(s) 地址' })
+    const api = PROVIDER_APIS.has(String(body.api)) ? String(body.api) : 'openai-completions'
+    const apiKey = body.apiKey === '__KEEP__' ? String(stored?.apiKey ?? '') : String(body.apiKey ?? '')
+    const root = runtimeBaseUrl(baseUrl)
+    const target = api === 'google-generative-ai' ? `${root}/models${apiKey ? `?key=${encodeURIComponent(apiKey)}` : ''}` : `${root}/models`
+    /** @type {Record<string, string>} */
+    const headers =
+      api === 'anthropic-messages' ? { 'x-api-key': apiKey, 'anthropic-version': '2023-05-31' } :
+      api === 'google-generative-ai' ? {} :
+      apiKey ? { authorization: `Bearer ${apiKey}` } : {}
+    const ctl = new AbortController()
+    const timer = setTimeout(() => ctl.abort(), 8000)
+    try {
+      const r = await fetch(target, { headers, signal: ctl.signal })
+      if (!r.ok) return sendJson(res, 200, { ok: false, error: `HTTP ${r.status}（${new URL(target).host}）` })
+      const j = await r.json().catch(() => ({}))
+      /** @param {any[]} vs */
+      const firstNum = (...vs) => {
+        for (const v of vs) { const n = Number(v); if (Number.isFinite(n) && n >= 1024) return Math.floor(n) }
+        return undefined
+      }
+      /** @type {any[]} */
+      const rawModels = api === 'google-generative-ai'
+        ? (Array.isArray(j?.models) ? j.models : []).map((/** @type {any} */ m) => ({ id: String(m?.name ?? '').split('/').pop(), contextWindow: firstNum(m?.inputTokenLimit) }))
+        : (Array.isArray(j?.data) ? j.data : []).map((/** @type {any} */ m) => ({
+            id: String(m?.id ?? ''),
+            contextWindow: firstNum(m?.max_model_len, m?.context_length, m?.context_window, m?.max_position_embeddings, m?.max_input_tokens),
+          }))
+      const models = rawModels
+        .filter((/** @type {any} */ m) => m.id)
+        .slice(0, 50)
+        .map((/** @type {any} */ m) => ({ id: String(m.id), ...(m.contextWindow ? { contextWindow: m.contextWindow } : {}) }))
+      sendJson(res, 200, { ok: true, models, via: target.includes('host.docker.internal') ? 'host.docker.internal' : 'direct' })
+    } catch (e) {
+      const msg = e instanceof Error && e.name === 'AbortError' ? '8s 超时' : e instanceof Error ? e.message.slice(0, 120) : String(e)
+      sendJson(res, 200, { ok: false, error: `${msg}（${new URL(target).host}）` })
+    } finally {
+      clearTimeout(timer)
+    }
     return
   }
   if (req.method === 'PUT' && p === '/config') {
@@ -749,20 +1057,35 @@ async function route(req, res) {
     // 旧值在写前取：配置改动是全产品此前唯一绕账的变更通道，「谁改了节奏/通知指到哪」必须答得出
     const before = { ...readOverrides() }
     const r = writeOverrides(patch)
+    let runtimeRebuildError
     if (r.ok) {
       const after = readOverrides()
       const fmt = (/** @type {string} */ k, /** @type {any} */ v) => {
         if (v === undefined) return 'env'
         if (k === 'llmApiKey') return v ? '已设置' : '(空)'
+        if (k === 'llmProviders') {
+          // 列表整体记一行摘要：名称+网关 host（key 永不上账）
+          if (!Array.isArray(v)) return '(非法)'
+          if (!v.length) return '(空=回 env)'
+          return v.map((/** @type {any} */ x) => {
+            let host = String(x?.baseUrl ?? '')
+            try { host = new URL(String(x?.baseUrl)).host } catch { /* 保留原串截断 */ }
+            return `${x?.name}@${String(host).slice(0, 40)}`
+          }).join(', ')
+        }
         if (k === 'notifyWebhookUrl' || k === 'panelBaseUrl') {
           // webhook URL 含 token：账上只记 host，不留全文
           try { return v ? new URL(String(v)).host : '(空)' } catch { return '(非法)' }
         }
-        return String(v)
+        // 自由串一律截 500（auto_allow/handover 同纪律）——llmGatewayBase
+        // 等无上限键 2 条 PUT 即清空 2MB 轮换窗口内全部写账
+        return String(v).slice(0, 500)
       }
       for (const k of Object.keys(patch)) {
-        if (!['inspectIntervalMin', 'notifyWebhookUrl', 'panelBaseUrl', 'llmGatewayBase', 'llmApiKey', 'llmModel'].includes(k)) continue
-        if (String(before[k] ?? '') === String(after[k] ?? '')) continue
+        // 键清单从 overrides.ALLOW 派生：双手抄时新增可改键忘同步此表 = 改动静默绕账
+        if (!ALLOW.has(k)) continue
+        // 列表每次全量 PUT：序列化比较，没实际变化不记账（防「打开-保存」刷审计）
+        if (JSON.stringify(before[k] ?? null) === JSON.stringify(after[k] ?? null)) continue
         auditRecord({
           source: 'ui',
           ...(typeof actor === 'string' && actor ? { actor: actor.slice(0, 60) } : {}),
@@ -772,19 +1095,18 @@ async function route(req, res) {
           summary: `${k}: ${fmt(k, before[k])} → ${k in after ? fmt(k, after[k]) : '还原 env'}`,
         })
       }
-      if (['llmGatewayBase', 'llmApiKey', 'llmModel'].some(k => k in patch)) {
-        // 热重建模型目录+运行时；失败不吞 200（配置已落盘，下次请求自然报错可见）
-        await refreshLlmRuntime().catch(() => {})
+      if (['llmGatewayBase', 'llmApiKey', 'llmModel', 'llmProviders', 'llmActiveProvider'].some(k => k in patch)) {
+        // 热重建模型目录+运行时；失败不再吞 200——配置已落盘没错，但运行时
+        // 没换成功必须让设置页看见（旧 .catch(()=>{}) 是全仓唯一感知点，被吞后
+        // PUT 回 200 而 AI 面继续用旧/坏运行时，用户无从知道要再存一次）
+        try {
+          await refreshLlmRuntime()
+        } catch (e) {
+          runtimeRebuildError = e instanceof Error ? e.message : String(e)
+        }
       }
     }
-    sendJson(res, r.ok ? 200 : 400, r)
-    return
-  }
-  if (req.method === 'GET' && p === '/capacity') {
-    const { clusterCapacity } = await import('./lib/capacity.js')
-    const c = await clusterCapacity(url.searchParams.get('cluster') || 'default')
-    // 失败就是 5xx：包成 200 会让前端 retry:0 + staleTime 组合把失败演成一整班不刷新的「–」
-    sendJson(res, c ? 200 : 502, c ?? { error: 'capacity unavailable（后端集群不可达或无权限）' })
+    sendJson(res, r.ok ? 200 : 400, runtimeRebuildError ? { ...r, runtimeRebuildError } : r)
     return
   }
   if (req.method === 'POST' && p === '/audit') return await handleAudit(req, res)
@@ -792,6 +1114,9 @@ async function route(req, res) {
   if (req.method === 'GET' && p === '/pending') {
     const cluster = url.searchParams.get('cluster')
     const items = pendingItems().filter((it) => !cluster || it.cluster === cluster)
+    // 字段全量下发—— 判「前端无消费方」只查了 Fab,漏了 AiChat 乐观摘除
+    // （toolCallId 谓词）与 InspectPage 交班 MD（sessionId 深链）;两字段本就随
+    // /ai/sessions* 可见,非新增暴露面
     return sendJson(res, 200, { items })
   }
   if (req.method === 'GET' && p === '/disposition') {
@@ -804,7 +1129,11 @@ async function route(req, res) {
     if (typeof body.key !== 'string' || !body.key) throw new HttpError(400, 'key 必填')
     const cluster = typeof body.cluster === 'string' ? body.cluster : 'default'
     const note = typeof body.note === 'string' ? body.note.slice(0, 200) : undefined
-    dispRecord({ cluster, key: body.key.slice(0, 300), state, note })
+    // 落盘失败如实 500——恒 200 时 UI 弹「已忽略」但重启后处置复活，
+    // 且下面的审计行会替一次没发生的处置背书
+    if (!dispRecord({ cluster, key: body.key.slice(0, 300), state, note })) {
+      throw new HttpError(500, '处置记录落盘失败（dataDir 只读/磁盘满），处置未生效')
+    }
     // 值班决策也是变更：意图层时间线必须查得到「谁把这条异常判成忽略」
     // kind/ns/name 从处置键解析：审计行可跳详情（与 AI disposition_set 路径同构）
     const [, aNs, aKind, ...aRest] = String(body.key).split('/')
@@ -829,21 +1158,23 @@ async function route(req, res) {
     const cluster = url.searchParams.get('cluster') ?? 'default'
     // 首页/巡检页常开 = 集群自动纳管后台扫描（此前只有手动点过「开始巡检」的集群才被扫，冷启动自锁）
     touchRecentCluster(cluster)
-    return sendJson(res, 200, { items: listReports(cluster), inspectIntervalMin: Number(effective('inspectIntervalMin')), nextScanAt: globalThis.__k8sScanSched ? globalThis.__k8sScanSched()?.nextAt ?? null : null })
+    return sendJson(res, 200, { items: listReports(cluster), inspectIntervalMin: Number(effective('inspectIntervalMin')), nextScanAt: getScanSched()?.nextAt ?? null })
   }
 
   sendJson(res, 404, { error: `未知端点：${req.method} ${p}` })
 }
 
 async function main() {
-  if (!effective('llmApiKey')) {
+  const llm = activeLlm()
+  if (!llm.apiKey) {
     log('警告：LLM 密钥未设置（env LLM_API_KEY 或「设置 → AI 服务」），网关要求鉴权时 /chat 将不可用')
   }
   await modelRuntime() // 生成 models.json 并初始化运行时（配置错误快速失败）
   server.listen(config.port, config.host, () => {
     log(
       `listening on http://${config.host}:${config.port}` +
-        ` | data=${config.dataDir} | llm=${effective('llmGatewayBase') || '(未配置)'} (${effective('llmModel')})` +
+        ` | data=${config.dataDir} | llm=${llm.baseUrl ? `${llm.label} ${llm.baseUrl}` : '(未配置)'} (${effective('llmModel')})` +
+        ` | providers=${providerSpecs().length}` +
         ` | backend=${config.backendBase}`,
     )
   })

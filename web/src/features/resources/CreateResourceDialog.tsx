@@ -2,9 +2,10 @@
 // 通用列表页「+ 创建」入口，等价 kubectl apply -f：多文档逐个处理，空/null 文档跳过，
 // 每个文档单独上报，已存在的就地更新（参考 CLI Apply）。
 // kind→路径解析复用注册表 + CRD 发现（两者都查不到 → 明确报错，不猜复数名）。
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { parseAllDocuments, stringify } from 'yaml'
 import { useNavigate } from 'react-router-dom'
+import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { Check, ChevronDown, Layers, X } from 'lucide-react'
 import { ApiError, get, postObject, putObject } from '@/api/client'
@@ -84,14 +85,46 @@ function parseDocs(text: string): YamlDoc[] {
 }
 
 /**
+ * Job 控制面注入的归属标签（kubectl create job --from 语义）：克隆时全部剥除——
+ * 残留 controller-uid/job-name 会让新 Job 的 selector 撞上现存 Job（Apply 必 422），
+ * 即便侥幸建出，新 Pod 也会带着源 Job 的标签被计入源 Job 的成败计数。
+ */
+const JOB_SYSTEM_LABELS = ['controller-uid', 'job-name', 'batch.kubernetes.io/controller-uid', 'batch.kubernetes.io/job-name']
+
+/**
  * 克隆源对象 → 可提交的 YAML（参考 CLI Clone）：剥除服务端生成字段
  * （uid/rv/creationTimestamp/managedFields/status/ownerReferences/生成类 label 与注解），
  * 名称加 -copy 后缀提示用户改名。
+ * kind 特异消毒：Job 额外剥 controller-uid/job-name 标签与 selector（见 JOB_SYSTEM_LABELS；
+ * spec.completions/parallelism 是用户意图字段，原样保留）；其余 kind 行为不变。
  */
 export function stripForClone(obj: Record<string, unknown>, newName?: string): string {
   const o: Record<string, unknown> = { ...obj }
   delete o.status
-  const spec = o.spec as { template?: { metadata?: { annotations?: Record<string, unknown> } } } | undefined
+  // 曾对 o.spec(与 obj 同一对象)原地 delete 注解——穿改调用方持有的
+  // react-query 缓存本体,且 cloneYaml 在详情页渲染期 eager 执行,打开详情即
+  // 污染缓存。spec/template/metadata/annotations 链逐级浅拷再删,
+  // 与下方 Job 分支「绝不改调用方源对象」同款纪律
+  type SpecShape = {
+    template?: { metadata?: { annotations?: Record<string, unknown>; labels?: Record<string, unknown> } }
+    selector?: { matchLabels?: Record<string, unknown> }
+  }
+  const srcSpec = o.spec as SpecShape | undefined
+  let spec = srcSpec
+  if (srcSpec) {
+    spec = { ...srcSpec }
+    o.spec = spec
+    const srcT = srcSpec.template
+    if (srcT) {
+      const t = { ...srcT }
+      spec.template = t
+      if (srcT.metadata) {
+        const md = { ...srcT.metadata }
+        t.metadata = md
+        if (srcT.metadata.annotations) md.annotations = { ...srcT.metadata.annotations }
+      }
+    }
+  }
   delete spec?.template?.metadata?.annotations?.['kubectl.kubernetes.io/last-applied-configuration']
   const m = { ...(o.metadata as Record<string, unknown>) }
   for (const k of ['uid', 'resourceVersion', 'creationTimestamp', 'deletionTimestamp', 'deletionGracePeriodSeconds', 'managedFields', 'ownerReferences', 'generateName', 'generation']) delete m[k]
@@ -106,8 +139,31 @@ export function stripForClone(obj: Record<string, unknown>, newName?: string): s
     const lb = { ...(m.labels as Record<string, unknown>) }
     delete lb['controller-revision-hash']
     delete lb['pod-template-hash']
+    if (o.kind === 'Job') for (const k of JOB_SYSTEM_LABELS) delete lb[k]
     if (Object.keys(lb).length) m.labels = lb
     else delete m.labels
+  }
+  if (o.kind === 'Job') {
+    // selector 由 Job 控制器按新 uid 重新生成：剥掉系统键后为空则整段删除（留空
+    // matchLabels 语义是「匹配所有 Pod」，比没有更危险）；template 标签同理——
+    // 残留源键会让新 Pod 被源 Job 计数。spec 层先浅拷，绝不改调用方持有的源对象。
+    const sp = spec ? { ...spec } : undefined
+    if (sp) {
+      const sel = sp.selector?.matchLabels
+      if (sel) {
+        const kept = Object.fromEntries(Object.entries(sel).filter(([k]) => !JOB_SYSTEM_LABELS.includes(k)))
+        if (Object.keys(kept).length) sp.selector = { ...sp.selector, matchLabels: kept }
+        else delete sp.selector
+      }
+      const tmeta = sp.template?.metadata
+      const tl = tmeta?.labels
+      if (tmeta && tl && Object.keys(tl).some(k => JOB_SYSTEM_LABELS.includes(k))) {
+        const keptLabels = Object.fromEntries(Object.entries(tl).filter(([k]) => !JOB_SYSTEM_LABELS.includes(k)))
+        const { labels: _strip, ...metaRest } = tmeta
+        sp.template = { ...sp.template, metadata: Object.keys(keptLabels).length ? { ...metaRest, labels: keptLabels } : metaRest }
+      }
+      o.spec = sp
+    }
   }
   m.name = newName ?? `${String(m.name ?? 'resource')}-copy`
   o.metadata = m
@@ -138,6 +194,7 @@ export function CreateResourceDialog({
   ns,
   allDefs,
   initialText,
+  cloneSource,
 }: {
   open: boolean
   onOpenChange: (v: boolean) => void
@@ -148,10 +205,19 @@ export function CreateResourceDialog({
   allDefs: Record<string, AnyResourceDef>
   /** 预填 YAML（克隆入口用；打开时覆盖编辑器内容） */
   initialText?: string
+  /** 克隆源对象（有 = 克隆语境，标题改「克隆自 kind/名」；不传 = 纯新建/Apply 标题不变） */
+  cloneSource?: { kind: string; name: string } | null
 }) {
   const t = useT()
   const navigate = useNavigate()
-  const [text, setText] = useState(initialText ?? BUILTIN_TEMPLATES.ConfigMap)
+  const queryClient = useQueryClient()
+  // 克隆态标题：预填源同名呈现在标题上，用户不用滚进 YAML 找 -copy 后缀
+  const dialogTitle = cloneSource
+    ? tf('res:cloneTitle', { ref: `${cloneSource.kind}/${cloneSource.name}` })
+    : t('res:createTitle')
+  // 曾对无模板 kind(CRD 全部/EndpointSlice)回落 ConfigMap 预填——
+  // 编辑器谎称 kind: ConfigMap,「存为模板」也归错类;空编辑器才是诚实态
+  const [text, setText] = useState(initialText ?? '')
   const [busy, setBusy] = useState(false)
   // 自定义模板（localStorage）：打开时重读，跨标签页/多次打开保持一致
   const [userTmpl, setUserTmpl] = useState<UserTemplates>({})
@@ -160,8 +226,15 @@ export function CreateResourceDialog({
   // 删除确认（AlertDialog 目标）
   const [pendingDelete, setPendingDelete] = useState<{ kind: string; name: string } | null>(null)
   // 克隆：每次打开都用最新源对象 YAML 覆盖（同页克隆不同资源时 text 不残留）
+  // 曾在 initialText 任意变化时灌回——克隆态弹窗被无关 re-render 重挂时,
+  // 用户已改的名字/镜像被原始 YAML 吞掉（watch 更新→宿主重渲染→initialText 新引用）。
+  // 只在 open false→true 沿灌一次
+  const prevOpenRef = useRef(false)
   useEffect(() => {
-    if (open && initialText) setText(initialText)
+    const rising = open && !prevOpenRef.current
+    prevOpenRef.current = open
+    // 打开即对齐传入值:undefined(无模板 kind)也要清空——留着是上个 kind 的草稿
+    if (rising) setText(initialText ?? '')
   }, [open, initialText])
   useEffect(() => {
     if (!open) return
@@ -207,13 +280,14 @@ export function CreateResourceDialog({
 
   const submit = async () => {
     setBusy(true)
+    // 声明在 try 外：catch 分支要报已建/已覆盖条数（作用域必须覆盖，-C 同 createdN）
+    let createdN = 0
+    let updatedN = 0
     try {
       const docs = parseDocs(text)
       let firstHref: string | null = null
-      let createdN = 0
-      let updatedN = 0
       for (const doc of docs) {
-        const def = allDefs[doc.kind]
+        const def = Object.hasOwn(allDefs, doc.kind) ? allDefs[doc.kind] : undefined
         if (!def) throw new Error(tf('res:createUnknownKind', { kind: doc.kind }))
         const useNs = def.scope === 'cluster' ? 'cluster' : (doc.namespace ?? ns ?? 'default')
         // ns 未显式给出且列表页在某 ns 下 → 建到该 ns
@@ -224,19 +298,30 @@ export function CreateResourceDialog({
           createdN += 1
           firstHref ??= detailRoute(def, cluster, useNs, created.metadata.name)
         } catch (e) {
-          // 已存在 → apply 语义：取服务端最新 resourceVersion 覆盖本地值后 PUT
+          // 已存在 → 就地 PUT：取服务端最新 resourceVersion 过乐观锁。注意这是整体替换
+          // （非 SSA 字段合并），文案与审计名如实（曾标 kubectl apply 语义，
+          // 文档没写的字段如 replicas 会被静默打回默认值）
           if (!(e instanceof ApiError) || e.status !== 409) throw e
           const cur = await get<K8sObject>(cluster, itemHref)
-          await putObject(cluster, itemHref, { ...doc.body, metadata: { ...doc.body.metadata, resourceVersion: cur.metadata.resourceVersion } }, '已存在→Apply 覆盖（YAML/编辑器）')
+          await putObject(cluster, itemHref, { ...doc.body, metadata: { ...doc.body.metadata, resourceVersion: cur.metadata.resourceVersion } }, '已存在→整体覆盖 PUT（YAML/编辑器）')
           updatedN += 1
           firstHref ??= detailRoute(def, cluster, useNs, cur.metadata.name)
         }
       }
       toast.success(tf(updatedN ? 'res:applySuccess' : 'res:createSuccess', { n: createdN, m: updatedN }))
+      // 409→PUT 覆盖成功也是数据变更——同文件 POST 成功后进 detail 有失效
+      // 链路(YamlTab useQuery 挂载重取),但覆盖后 navigate 到**详情**时 YAML tab
+      // 的 ['yaml',cluster,href] 缓存仍是覆盖前旧档,用户点开 YAML 看到旧 spec
+      if (firstHref) queryClient.invalidateQueries({ queryKey: ['yaml', cluster] })
       onOpenChange(false)
       if (firstHref) navigate(firstHref)
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e))
+      const msg = e instanceof Error ? e.message : String(e)
+      // 中途失败不许谎报「整批未建」：前面成功的文档已落地,只报最后一条错误
+      // 会让用户以为零副作用而直接重跑→409;如实报已建条数（drainPartial 同款口径）。
+      // -C:updated 半边同罪——409→PUT 整体覆盖也是已落地副作用(replicas 等字段
+      // 可能已被打回),旧式只数 createdN,「全更新后失败」被报成零副作用
+      toast.error(createdN + updatedN > 0 ? tf('res:applyPartialFail', { c: createdN, m: updatedN, msg }) : msg)
     } finally {
       setBusy(false)
     }
@@ -249,7 +334,7 @@ export function CreateResourceDialog({
           sm:max-w-4xl 不可省：基类 sm:max-w-lg 只在 sm 断点生效，会压过无前缀 max-w-4xl */}
       <DialogContent className="flex max-h-[85vh] w-[92vw] max-w-4xl flex-col gap-0 sm:max-w-4xl">
         <DialogHeader>
-          <DialogTitle>{t('res:createTitle')}</DialogTitle>
+          <DialogTitle>{dialogTitle}</DialogTitle>
           <DialogDescription>{t('res:createDesc')}</DialogDescription>
         </DialogHeader>
         <div className="flex min-h-0 flex-1 flex-col">
@@ -344,7 +429,7 @@ export function CreateResourceDialog({
           {/* 编辑器 auto-grow：内容短则弹窗收缩，到 85vh 封顶才轮到 wrapper 滚动；
               min-h-48 给空白态保底高度，避免一两条内容撑成细长条 */}
           <div className="min-h-0 flex-1 overflow-auto pb-2">
-            <YamlEditor className="min-h-48" value={text} onChange={setText} title={t('res:createTitle')} filename="create.yaml" />
+            <YamlEditor className="min-h-48" value={text} onChange={setText} title={dialogTitle} filename="create.yaml" hideTitle />
           </div>
         </div>
         <DialogFooter>
@@ -368,7 +453,7 @@ export function CreateResourceDialog({
             autoFocus
             value={saveFor?.name ?? ''}
             onChange={e => setSaveFor(s => (s ? { ...s, name: e.target.value } : s))}
-            onKeyDown={e => e.key === 'Enter' && confirmSave()}
+            onKeyDown={e => e.key === 'Enter' && !e.nativeEvent.isComposing && confirmSave()}
             placeholder={t('tmpl:saveName')}
           />
           <DialogFooter>

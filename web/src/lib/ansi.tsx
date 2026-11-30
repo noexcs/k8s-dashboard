@@ -6,6 +6,10 @@
 import type { ReactNode } from 'react'
 
 const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][0-9A-B]|\x1b[=>7Mc]/g
+// 解析循环改 sticky——旧写法每个 ESC 都 line.slice(i) 复制剩余串,
+// 单条 ESC 密集日志行(进度条类 10⁴+ 转义)O(n²) 字节复制冻结主线程数十秒
+const ANSI_RE_Y = new RegExp(ANSI_RE.source, 'y')
+const SGR_RE_Y = /\[[0-9;]*m/y
 
 export function hasAnsi(s: string): boolean {
   return s.includes('\x1b') || s.includes('\r') || s.includes('\x08')
@@ -14,7 +18,9 @@ export function hasAnsi(s: string): boolean {
 /** 剥除 ANSI/控制字符：过滤匹配、下载 .log、复制都用纯文本 */
 export function stripAnsi(s: string): string {
   if (!hasAnsi(s)) return s
-  return s.replace(ANSI_RE, '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '')
+  // \x0d 必须剥：hasAnsi 判 \r 为 ANSI、头注声明剔除，屏显阶段有独立 \r
+  // 处理，但下载 .log/复制文本曾残留进度条覆写符
+  return s.replace(ANSI_RE, '').replace(/[\x00-\x08\x0b-\x1f]/g, '')
 }
 
 // SGR → Tailwind 类；色板对齐终端默认色，light/dark 双档各自可读。
@@ -63,7 +69,9 @@ const sext = (v: number) => Math.min(5, Math.max(0, Math.round(v * 5)))
 /** 256 色索引 → 最接近的 16 色 Tailwind 类（0-15 直映射、16-231 立方体、232-255 灰阶） */
 function approx256(n: number, fg: boolean): string {
   if (n < 8) return (fg ? FG[30 + n] : BG[40 + n])!
-  if (n < 16) return (fg ? FG[90 + n - 8] : BG[100 + n - 8])!
+  // BG 表只有 40..47（39 定义），亮背景 100-107 必须折回 40+n-8——曾写 100+n-8
+  // 索引 100..107 恒 undefined，非空断言掩盖，整类亮背景静默丢失
+  if (n < 16) return (fg ? FG[90 + n - 8] : BG[40 + n - 8])!
   if (n >= 232) {
     const t = (n - 232) / 23
     return t < 0.5 ? (fg ? FG[30]! : BG[40]!) : t < 0.85 ? (fg ? FG[37]! : BG[47]!) : (fg ? FG[97]! : BG[47]!)
@@ -149,7 +157,8 @@ export function ansiToNode(line: string): ReactNode {
     const ch = line[i]
     if (ch === '\x1b') {
       if (line[i + 1] === '[') {
-        const m = /^\[[0-9;]*m/.exec(line.slice(i + 1))
+        SGR_RE_Y.lastIndex = i + 1
+        const m = SGR_RE_Y.exec(line)
         if (m) {
           push()
           const arg = m[0].slice(1, -1)
@@ -158,9 +167,9 @@ export function ansiToNode(line: string): ReactNode {
           continue
         }
       }
-      const rest = ANSI_RE.exec(line.slice(i))
-      ANSI_RE.lastIndex = 0
-      if (rest && rest.index === 0) {
+      ANSI_RE_Y.lastIndex = i
+      const rest = ANSI_RE_Y.exec(line)
+      if (rest) {
         i += rest[0].length
         continue
       }

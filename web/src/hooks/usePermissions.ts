@@ -6,6 +6,7 @@
 //   → fail open（乐观放行），服务端 403 兜底
 import { useEffect, useState } from 'react'
 import { ApiError, canI } from '@/api/client'
+import { tf } from '@/i18n'
 
 export interface PermissionCheck {
   verb: string
@@ -14,6 +15,24 @@ export interface PermissionCheck {
   resource: string
   /** 带命名空间检查：namespaced 资源传真实 ns，cluster-scoped 省略 */
   namespace?: string
+}
+
+/**
+ * 禁用态 tooltip 的点名文案（RBAC P2-2）：直接消费 SSAR 自检参数（verb+资源），
+ * 零新请求、零新事实来源。多个 check 合成一条门（如 update∥patch 任一放行）时并成
+ * 「a/b」同资源合写。只点名到 verb+资源级——面板拿不到「缺哪条规则」的真相，不编。
+ */
+export function deniedReason(...checks: Array<PermissionCheck | undefined>): string {
+  const byResource = new Map<string, string[]>()
+  for (const c of checks) {
+    if (!c) continue
+    const verbs = byResource.get(c.resource) ?? []
+    if (!verbs.includes(c.verb)) verbs.push(c.verb)
+    byResource.set(c.resource, verbs)
+  }
+  return [...byResource]
+    .map(([resource, verbs]) => tf('rbac:noVerbOnResource', { verb: verbs.join('/'), resource }))
+    .join(' · ')
 }
 
 const TTL_MS = 60_000

@@ -29,6 +29,7 @@ export function ExposeButton({
   ns,
   name,
   allowed,
+  reason,
   menuMode = false,
   onRequest,
 }: {
@@ -38,6 +39,8 @@ export function ExposeButton({
   name: string
   /** create services 权限（父组件统一 RBAC 门控后传入） */
   allowed: boolean
+  /** 禁用原因点名文案（父组件 deniedReason 派生） */
+  reason?: string
   /** 渲染为「更多」菜单项（ghost），替代头部 outline 按钮 */
   menuMode?: boolean
   /** 菜单场景下由宿主持有对话框（见 SetImageButton.onRequest 同注释） */
@@ -54,12 +57,13 @@ export function ExposeButton({
       {menuMode ? (
         <ActionMenuItem
           allowed={allowed}
+          reason={reason}
           onSelect={onRequest ?? (() => setExposeOpen(true))}
           icon={<Upload className="size-3.5" />}
           label={t('res:expose')}
         />
       ) : (
-        <GatedButton allowed={allowed} variant="outline" onClick={() => setExposeOpen(true)}>
+        <GatedButton allowed={allowed} reason={reason} variant="outline" onClick={() => setExposeOpen(true)}>
           <Upload className="size-3.5" />
           {t('res:expose')}
         </GatedButton>
@@ -74,7 +78,7 @@ export function ExposeButton({
           name={name}
           onCreated={() => {
             setExposeOpen(false)
-            navigate(`/c/${cluster}/r/Service/${ns}/${name}`)
+            navigate(`/c/${encodeURIComponent(cluster)}/r/Service/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`)
           }}
         />
       )}
@@ -102,6 +106,7 @@ export function ExposeDialog({
 }) {
   const t = useT()
   const [ports, setPorts] = useState<{ port: string; target: string }[]>([])
+  const [noPorts, setNoPorts] = useState(false)
   const [selector, setSelector] = useState<Record<string, string>>({})
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -117,10 +122,13 @@ export function ExposeDialog({
         const labels = (obj.spec?.template as { metadata?: { labels?: Record<string, string> } } | undefined)?.metadata?.labels ?? {}
         setSelector(labels)
         const cp = obj.spec?.template?.spec?.containers?.[0]?.ports ?? []
+        setNoPorts(cp.length === 0)
         setPorts(
           cp.length > 0
             ? cp.map(p => ({ port: String(p.containerPort), target: p.name ?? String(p.containerPort) }))
-            : [{ port: '80', target: '80' }],
+            : // r10 中-2：kubectl expose 对无端口负载是报错拒绝,这里曾静默伪造 80/80——
+              // 建出指向无人监听端口的 Service 且 toast 报成功。改为空值+警示,手填才能提交。
+              [{ port: '', target: '' }],
         )
       } catch (e) {
         setErr(e instanceof Error ? e.message : String(e))
@@ -168,6 +176,11 @@ export function ExposeDialog({
             <div className="text-xs text-muted-foreground">
               {t('res:exposeSelector')}: <span className="font-mono">{Object.entries(selector).map(([k, v]) => `${k}=${v}`).join(', ') || '—'}</span>
             </div>
+            {noPorts && (
+              <p role="alert" className="text-xs leading-4 text-caution">
+                {t('res:exposeNoPorts')}
+              </p>
+            )}
             {ports.map((p, i) => (
               <div key={i} className="flex items-center gap-2 text-[13px]">
                 <span className="w-24 text-muted-foreground">{t('res:exposePort')}</span>

@@ -68,12 +68,15 @@ function NavItem({
 function NavGroup({
   label,
   items,
+  emptyNote,
 }: {
   label: string
   items: { to: string; Icon?: LucideIcon; label: string }[]
+  /** 空组如实渲染说明而非整组蒸发(全组 CRD 读失败 ≠ 集群没有 CRD) */
+  emptyNote?: string
 }) {
   const t = useT()
-  if (items.length === 0) return null
+  if (items.length === 0 && !emptyNote) return null
   return (
     <SidebarGroup>
       <SidebarGroupLabel>{t(label)}</SidebarGroupLabel>
@@ -82,6 +85,9 @@ function NavGroup({
           {items.map(it => (
             <NavItem key={it.label} {...it} />
           ))}
+          {items.length === 0 && emptyNote && (
+            <p className="px-2 py-1 text-xs text-muted-foreground">{t(emptyNote)}</p>
+          )}
         </SidebarMenu>
       </SidebarGroupContent>
     </SidebarGroup>
@@ -92,7 +98,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const { cluster } = useParams()
   const c = cluster!
   const t = useT()
-  const { defs: crds } = useCrds(c)
+  const { defs: crds, partial: crdsPartial } = useCrds(c)
   const nav = useNavPrefs(c)
 
   // 分组渲染数据：section → items；'crd' 组排到最后（order 里如此存储）；隐藏条目按 kind 剔除
@@ -103,16 +109,26 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
     label: string
     hidden: boolean
   }
-  const groups: { key: string; label: string; items: NavRow[] }[] = nav.orderedSections.flatMap(
-    (section): { key: string; label: string; items: NavRow[] }[] => {
+  const groups: { key: string; label: string; items: NavRow[]; emptyNote?: string }[] = nav.orderedSections.flatMap(
+    (section): { key: string; label: string; items: NavRow[]; emptyNote?: string }[] => {
       if (section === 'crd')
-        return crds.length > 0
-          ? [{ key: 'crd', label: 'ui:customResources', items: crds.map(def => ({ to: listRoute(def, c), Icon: kindIconFor(def), label: def.label, hidden: nav.hidden.has(def.kind) })) }]
+        // /全组失败 defs 空时整组消失=「集群没有 CRD」观感;
+        // 上一版只放开构造端,NavGroup 的 items.length===0 守卫让修复成了 no-op——
+        // 现空组带 emptyNote 走渲染端
+        return crds.length > 0 || crdsPartial
+          // 上一版在对象字面量里 ...[{emptyNote}] 展开成 "0" 数字键,
+          // emptyNote 永远 undefined——二次 no-op;直接条件属性
+          ? [{ key: 'crd', label: crdsPartial ? 'ui:crdsPartial' : 'ui:customResources', items: crds.map(def => ({ to: listRoute(def, c), Icon: kindIconFor(def), label: def.label, hidden: nav.hidden.has(def.kind) })), emptyNote: crdsPartial && crds.length === 0 ? 'ui:crdsPartialEmpty' : undefined }]
           : []
       const items: NavRow[] = sectionItems(section).map(def => ({
-        to: def.dedicated ? `/c/${c}/${def.dedicated}` : listRoute(def, c),
+        to: def.dedicated ? `/c/${encodeURIComponent(c)}/${def.dedicated}` : listRoute(def, c),
         // dedicated 资源的 ns 内列表/详情（/c/:c/ns/:ns/pods[:pod]）也高亮
-        re: def.dedicated ? new RegExp(`^/c/${c}/ns/[^/]+/${def.dedicated}(/[^/]+)?$`) : undefined,
+        // encodeURIComponent 不转义 !'()*-._~——名为 `prod(old` 的集群让
+        // 本行在渲染期 new RegExp 抛 SyntaxError 整站白屏（侧栏在 ErrorBoundary
+        // 外时连错误页都没有）;正则元字符必须再过一层转义,段值是不可信输入
+        re: def.dedicated
+          ? new RegExp(`^/c/${encodeURIComponent(c).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/ns/[^/]+/${def.dedicated}(/[^/]+)?$`)
+          : undefined,
         Icon: kindIconFor(def),
         label: def.label,
         hidden: nav.hidden.has(def.kind),
@@ -130,7 +146,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
               asChild
               className="data-[slot=sidebar-menu-button]:p-1.5!"
             >
-              <Link to={`/c/${c}`}>
+              <Link to={`/c/${encodeURIComponent(c)}`}>
                 <Boxes className="size-5!" />
                 <span className="text-base font-semibold">K8S Dashboard</span>
               </Link>
@@ -141,17 +157,17 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
       <SidebarContent>
         <NavMain />
         {groups.map(g => (
-          <NavGroup key={g.key} label={g.label} items={g.items.filter(it => !it.hidden)} />
+          <NavGroup key={g.key} label={g.label} items={g.items.filter(it => !it.hidden)} emptyNote={g.emptyNote} />
         ))}
       </SidebarContent>
       <SidebarFooter>
-        {/* 左下角纵向：集群选择在上、设置在下（命名空间选择已删除，ns 由 URL 决定） */}
+        {/* 左下角纵向：集群选择在上、设置在下（配色主题选择已并入设置-外观；ns 由 URL 决定） */}
         <div className="flex flex-col gap-2 px-1">
           <ClusterSwitcher />
           <NavLink
-            to={`/c/${c}/settings`}
+            to={`/c/${encodeURIComponent(c)}/settings`}
             aria-label={t('ui:settings')}
-            className="flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border px-2 text-sm text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
+            className="flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-sidebar-border px-2 text-sm text-sidebar-foreground/80 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
           >
             <Settings className="size-3.5" />
             {t('ui:settings')}

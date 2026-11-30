@@ -1,0 +1,142 @@
+{
+  "color": {
+    "background": {
+      "default": {
+        "$type": "color",
+        "$value": "#fffcfd"
+      }
+    },
+    "foreground": {
+      "default": {
+        "$type": "color",
+        "$value": "#621639"
+      }
+    },
+    "surface": {
+      "card": {
+        "$type": "color",
+        "$value": "#ffffff"
+      },
+      "card-foreground": {
+        "$type": "color",
+        "$value": "#621639"
+      },
+      "popover": {
+        "$type": "color",
+        "$value": "#ffffff"
+      },
+      "popover-foreground": {
+        "$type": "color",
+        "$value": "#621639"
+      }
+    },
+    "primary": {
+      "default": {
+        "$type": "color",
+        "$value": "oklch(0.514 0.222 16.935)"
+      },
+      "foreground": {
+        "$type": "color",
+        "$value": "oklch(0.969 0.015 12.422)"
+      }
+    },
+    "secondary": {
+      "default": {
+        "$type": "color",
+        "$value": "oklch(0.967 0.001 286.375)"
+      },
+      "foreground": {
+        "$type": "color",
+        "$value": "oklch(0.21 0.006 285.885)"
+      }
+    },
+    "muted": {
+      "default": {
+        "$type": "color",
+        "$value": "#ffe9f0"
+      },
+      "foreground": {
+        "$type": "color",
+        "$value": "#cb1d63"
+      }
+    },
+    "accent": {
+      "default": {
+        "$type": "color",
+        "$value": "#fedce7"
+      },
+      "foreground": {
+        "$type": "color",
+        "$value": "#621639"
+      }
+    },
+    "feedback": {
+      "destructive": {
+        "$type": "color",
+        "$value": "#e5484d"
+      },
+      "destructive-foreground": {
+        "$type": "color",
+        "$value": "#fffcfc"
+      },
+      "caution": {
+        "$type": "color",
+        "$value": "{color.primary.default}",
+        "$description": "警告色随主题：light=primary，dark=同色相提亮档"
+      },
+      "caution-on-primary": {
+        "$type": "color",
+        "$value": "{color.primary.default}"
+      }
+    },
+    "border": {
+      "default": {
+        "$type": "color",
+        "$value": "#f3bed1"
+      },
+      "input": {
+        "$type": "color",
+        "$value": "#eaacc3"
+      },
+      "ring": {
+        "$type": "color",
+        "$value": "#e093b2"
+      }
+    },
+    "navigation": {
+      "sidebar": {
+        "$type": "color",
+        "$value": "#ffe9f0"
+      },
+      "sidebar-foreground": {
+        "$type": "color",
+        "$value": "#cb1d63"
+      },
+      "sidebar-primary": {
+        "$type": "color",
+        "$value": "oklch(0.586 0.253 17.585)"
+      },
+      "sidebar-primary-foreground": {
+        "$type": "color",
+        "$value": "oklch(0.969 0.015 12.422)"
+      },
+      "sidebar-accent": {
+        "$type": "color",
+        "$value": "#fedce7"
+      },
+      "sidebar-accent-foreground": {
+        "$type": "color",
+        "$value": "#cb1d63"
+      },
+      "sidebar-border": {
+        "$type": "color",
+        "$value": "#f3bed1"
+      },
+      "sidebar-ring": {
+        "$type": "color",
+        "$value": "#e093b2"
+      }
+    }
+  },
+  "$description": "Cobalt 靛蓝控制室：Radix Colors v3 indigo 全色阶照抄（@radix-ui/colors），彩色纸底 + 深色导航（light）/彩色暗底（dark）；状态色 caution/chart-3 随主题 primary（destructive 保持全局红）。"
+}

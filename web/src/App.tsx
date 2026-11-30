@@ -28,7 +28,7 @@ export default function App() {
   return (
     <Routes>
       <Route element={<AppLayout />}>
-        <Route path="/" element={<Navigate to={`/c/${first}`} replace />} />
+        <Route path="/" element={<Navigate to={`/c/${encodeURIComponent(first)}`} replace />} />
         <Route path="/c/:cluster" element={<DashboardPage />} />
 
         <Route path="/c/:cluster/pods" element={<PodsListPage />} />
@@ -63,7 +63,7 @@ export default function App() {
           path="*"
           element={
             <Navigate
-              to={{ pathname: `/c/${first}/pods`, search: pathname && pathname !== '/' ? '?lost=1' : '' }}
+              to={{ pathname: `/c/${encodeURIComponent(first)}/pods`, search: pathname && pathname !== '/' ? '?lost=1' : '' }}
               replace
             />
           }

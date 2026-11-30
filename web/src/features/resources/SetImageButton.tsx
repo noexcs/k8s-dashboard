@@ -38,6 +38,7 @@ export function SetImageButton({
   ns,
   name,
   allowed,
+  reason,
   menuMode = false,
   onRequest,
 }: {
@@ -47,6 +48,8 @@ export function SetImageButton({
   name: string
   /** update 本 kind 权限（父组件统一 RBAC 门控后传入） */
   allowed: boolean
+  /** 禁用原因点名文案（父组件 deniedReason 派生） */
+  reason?: string
   /** 渲染为「更多」菜单项（ghost），替代头部 outline 按钮 */
   menuMode?: boolean
   /** 菜单场景下由宿主持有对话框（菜单 Content 收起即卸载，状态必须活在菜单外）；传入后本组件不再自持对话框 */
@@ -61,12 +64,13 @@ export function SetImageButton({
       {menuMode ? (
         <ActionMenuItem
           allowed={allowed}
+          reason={reason}
           onSelect={onRequest ?? (() => setImageOpen(true))}
           icon={<Rocket className="size-3.5" />}
           label={t('res:setImage')}
         />
       ) : (
-        <GatedButton allowed={allowed} variant="outline" onClick={() => setImageOpen(true)}>
+        <GatedButton allowed={allowed} reason={reason} variant="outline" onClick={() => setImageOpen(true)}>
           <Rocket className="size-3.5" />
           {t('res:setImage')}
         </GatedButton>
@@ -147,10 +151,11 @@ export function SetImageDialog({
         {loading && <div className="py-4 text-[13px] text-muted-foreground">{t('res:loading')}</div>}
         {err && <div className="py-2 text-[13px] text-destructive">{err}</div>}
         {!loading && !err && (
-          <div className="space-y-2">
+          <div className="space-y-4">
             {containers.map(c => (
-              <div key={c.name} className="flex items-center gap-2">
-                <span className="w-28 shrink-0 truncate font-mono text-[13px]" title={c.name}>
+              <div key={c.name} className="space-y-2">
+                {/* 镜像地址长且要全宽核对，label 上置而非左挤 */}
+                <span className="block truncate font-mono text-[13px] text-muted-foreground" title={c.name}>
                   {c.name}
                 </span>
                 <Input
@@ -158,7 +163,7 @@ export function SetImageDialog({
                   onChange={e =>
                     setContainers(cs => cs.map(x => (x.name === c.name ? { ...x, edited: e.target.value } : x)))
                   }
-                  className="h-8 min-w-0 flex-1 font-mono text-[13px]"
+                  className="h-8 w-full font-mono text-[13px]"
                 />
               </div>
             ))}

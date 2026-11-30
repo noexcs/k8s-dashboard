@@ -7,7 +7,8 @@
  * 「生命线通道坏没坏」不能只剩设置页一颗手测按钮，通知风暴早晨之后面板要答得出
  * 「昨晚几点叫过、送没送到」。
  */
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
+import { writeAtomic } from './atomic.js'
 import { join } from 'node:path'
 import { effective } from './overrides.js'
 import { config } from './config.js'
@@ -38,7 +39,7 @@ function record(/** @type {{ ok: boolean, err?: string }} */ r, /** @type {strin
     const line = { ts: new Date().toISOString(), ok: r.ok, ...(r.err ? { err: r.err } : {}), host, text: text.slice(0, 160) }
     const lines = existsSync(FILE) ? readFileSync(FILE, 'utf8').split('\n').filter(Boolean) : []
     lines.push(JSON.stringify(line))
-    writeFileSync(FILE, lines.slice(-KEEP).join('\n') + '\n')
+    writeAtomic(FILE, lines.slice(-KEEP).join('\n') + '\n')
   } catch { /* 台账失败不拦通知 */ }
 }
 

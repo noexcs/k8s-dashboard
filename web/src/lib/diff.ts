@@ -2,7 +2,7 @@
 // 输出按原文顺序的操作序列：same/del/add；连续 add 段附着在其前一个 same 行后。
 // O(n·m) DP，YAML 场景行数 ≤ 数千可接受；超限退化为「全删全加」（只影响高亮美观不影响正确性）。
 
-export type DiffOp = { type: 'same' | 'del' | 'add'; text: string; oldNo?: number; newNo?: number }
+type DiffOp = { type: 'same' | 'del' | 'add'; text: string; oldNo?: number; newNo?: number }
 
 const MAX_DP = 2500
 

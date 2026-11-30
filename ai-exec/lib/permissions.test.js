@@ -8,6 +8,7 @@ import {
   gateWriteTool,
   isReadTool,
   isAutoAllowedGenericRead,
+  readOnlySubAction,
   clearPendingForSession,
   allowToolForSession,
   autoAllowedTools,
@@ -92,6 +93,7 @@ test('只读工具白名单：读取类直通，写/执行与泛型入口不在�
   assert.equal(isReadTool('list_pods'), true)
   assert.equal(isReadTool('pod_logs'), true)
   assert.equal(isReadTool('diagnose'), true)
+  assert.equal(isReadTool('wait_rollout'), true) // 纯 GET 轮询，改后验证闭环不弹卡
   // 写/执行工具（含 drain 排障入口——会驱逐 Pod 故走确认门）
   for (const w of ['k8s_apply', 'k8s_delete', 'scale_workload', 'drain_node', 'exec_pod']) {
     assert.equal(READ_TOOLS.has(w), false, w)
@@ -142,8 +144,122 @@ test('isAutoAllowedGenericRead 拦 secrets 读取、明文解码与非 GET', () 
   // 形状异常一律保守走门
   assert.equal(isAutoAllowedGenericRead('k8s_get', undefined), false)
   assert.equal(isAutoAllowedGenericRead('k8s_get', {}), false)
+  // WHATWG URL 发送端静默删除控制字符——`secre<LF>ts` 落地就是 secrets 段,
+  // 判定必须先剥控制字符（与 assertClusterPath 同归一口径）,否则 confirm 档免批直通
+  assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/namespaces/prod/secre\nts' }), false)
+  assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/namespaces/prod/sec\trets' }), false)
+  assert.equal(isAutoAllowedGenericRead('k8s_request', { method: 'GET', apiPath: '/api/v1/sec%09rets' }), false)
+  // # 片段发送端整体丢弃——`secrets#x` 上线就是 secrets,判定先做片段归一
+  assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/namespaces/prod/secrets#x' }), false)
+  assert.equal(isAutoAllowedGenericRead('k8s_request', { method: 'GET', apiPath: '/api/v1/secrets#?limit=500' }), false)
+  // name/ns 在 execute 才拼进路径——判定必须复刻拼装,门才看得见最终路径
+  assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/namespaces/default', name: 'secrets' }), false)
+  assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1', name: 'secrets' }), false)
+  // name 经 encodeURIComponent 无法拼段（%2F 是字面名不是分隔符）;ns 拼装则真实
+  // 上线路径含该段——ns='secrets' 命中判据属误伤,多弹一卡保守方向（见 k8sGetFinalPath 注）
+  assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/pods', ns: 'secrets', name: 'web' }), false)
+  // 拼装修复不误伤常规单资源读
+  assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/namespaces/default/configmaps', name: 'web' }), true)
+  // /helm 整段免批旁路封死——GET /helm/releases?name= 回 release 全量 values/config 明文
+  assert.equal(isAutoAllowedGenericRead('k8s_request', { method: 'GET', apiPath: '/helm/releases?name=web&namespace=prod' }), false)
+  assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/helm/releases' }), false)
+  assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/pods', ns: 'default' }), true)
   // 其他工具不受 smart 门影响
   assert.equal(isAutoAllowedGenericRead('delete_resource', { apiPath: '/api/v1/services' }), false)
+})
+
+// ---- round-4 高#2：secrets 段判据的编码等价类（smart 门与 dryRun 排除共用判据）----
+test('secrets 段判据拦编码等价类（%63rets / 大小写混排 / %2f 拼段），坏编码保守走门', () => {
+  // se%63rets：解码还原出 secrets 段，原本会被 smart 门自动放行的 GET 必须走门
+  assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/namespaces/default/se%63rets' }), false)
+  // 大小写混排（编码后与明文两条路都要归一命中）
+  assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/%53ECRETS/my-secret' }), false)
+  assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/SeCrEtS/my-secret' }), false)
+  // %2f 不得拼段逃判：原串是一段怪名字，解码后按 / 分段照常命中
+  assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/namespaces/default%2fsecrets' }), false)
+  // 坏 % 序列解码失败=无法安全判定 → 保守判敏感
+  assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/%zz/pods' }), false)
+  // 段精确语义不因解码放宽：编码过的 foo-secrets-x 仍是合法目标，放行
+  assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/namespaces/foo-%73ecrets-x/configmaps' }), true)
+  // query 先剥再解码：query 里的编码字样不参与判段
+  assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/services?label=a%2f%63rets' }), true)
+  // dryRun 排除同一判据：编码等价的回显面不免批
+  assert.equal(readOnlySubAction('k8s_request', { method: 'PATCH', apiPath: '/api/v1/namespaces/default/se%63rets/s', dryRun: true }), null)
+  assert.equal(readOnlySubAction('k8s_request', { method: 'DELETE', apiPath: '/api/v1/namespaces/default%2fsecrets/s', dryRun: true }), null)
+  assert.equal(readOnlySubAction('k8s_request', { method: 'PATCH', apiPath: '/api/v1/%zz/configmaps', dryRun: true }), null)
+  // 非敏感路径不受影响
+  assert.equal(readOnlySubAction('k8s_request', { method: 'PATCH', apiPath: '/api/v1/namespaces/default/configmaps/x', dryRun: true }), 'dryRun')
+})
+
+// ---- 写工具只读子动作分级（round-3）----
+test('readOnlySubAction 放行 rollout status/history，拦实写动作', () => {
+  assert.equal(readOnlySubAction('rollout', { action: 'status', ns: 'default', name: 'web' }), 'status')
+  assert.equal(readOnlySubAction('rollout', { action: 'history', ns: 'default', name: 'web', kind: 'StatefulSet' }), 'history')
+  for (const action of ['restart', 'undo', 'pause', 'resume']) {
+    assert.equal(readOnlySubAction('rollout', { action, ns: 'default', name: 'web' }), null)
+    // 实写动作带 dryRun=true 才走 dryRun 分级
+    assert.equal(readOnlySubAction('rollout', { action, ns: 'default', name: 'web', dryRun: true }), 'dryRun')
+  }
+  assert.equal(readOnlySubAction('rollout', { ns: 'default', name: 'web' }), null) // 缺 action 保守走门
+})
+
+test('readOnlySubAction 放行 dryRun===true 预览（逐工具白名单）', () => {
+  assert.equal(readOnlySubAction('apply_yaml', { yaml: 'apiVersion: v1\nkind: ConfigMap\n', dryRun: true }), 'dryRun')
+  assert.equal(readOnlySubAction('delete_resource', { apiVersion: 'v1', kind: 'ConfigMap', name: 'x', dryRun: true }), 'dryRun')
+  assert.equal(readOnlySubAction('scale', { ns: 'default', name: 'web', replicas: 0, dryRun: true }), 'dryRun')
+  assert.equal(readOnlySubAction('patch_resource', { kind: 'Node', name: 'n1', patch: {}, dryRun: true }), 'dryRun')
+  assert.equal(readOnlySubAction('drain', { node: 'n1', dryRun: true }), 'dryRun')
+  assert.equal(readOnlySubAction('k8s_request', { method: 'PATCH', apiPath: '/api/v1/namespaces/default/configmaps/x', dryRun: true }), 'dryRun')
+  assert.equal(readOnlySubAction('k8s_request', { method: 'DELETE', apiPath: '/api/v1/configmaps/x', dryRun: true }), 'dryRun')
+})
+
+test('readOnlySubAction 只认严格 true；不支持 dryRun 的工具塞参数也无效', () => {
+  for (const dryRun of [false, 'true', 1, undefined]) {
+    assert.equal(readOnlySubAction('scale', { ns: 'default', name: 'web', replicas: 0, dryRun }), null)
+  }
+  // 后端不支持 --dry-run 的 helm 系 / exec_pod：即使模型自带来 dryRun 字段也不免批
+  assert.equal(readOnlySubAction('helm_upgrade', { name: 'r', ns: 'default', dryRun: true }), null)
+  assert.equal(readOnlySubAction('helm_uninstall', { name: 'r', ns: 'default', dryRun: true }), null)
+  assert.equal(readOnlySubAction('exec_pod', { ns: 'default', pod: 'p', command: ['ls'], dryRun: true }), null)
+  assert.equal(readOnlySubAction('disposition_set', { dryRun: true }), null)
+  assert.equal(readOnlySubAction('scale', undefined), null)
+})
+
+test('readOnlySubAction 拦 secrets 回显面与 POST 子资源', () => {
+  assert.equal(readOnlySubAction('k8s_request', { method: 'PATCH', apiPath: '/api/v1/namespaces/default/secrets/s', dryRun: true }), null)
+  assert.equal(readOnlySubAction('patch_resource', { kind: 'Secret', name: 's', ns: 'default', patch: {}, dryRun: true }), null)
+  assert.equal(readOnlySubAction('delete_resource', { apiVersion: 'v1', kind: 'Secret', name: 's', ns: 'default', dryRun: true }), null)
+  assert.equal(readOnlySubAction('apply_yaml', { yaml: 'kind: Secret\nmetadata:\n  name: s\n', dryRun: true }), null)
+  // GET 由 smart 门处理（含 secrets 拦截），不经此分级；POST 子资源语义不可靠维持弹卡
+  assert.equal(readOnlySubAction('k8s_request', { method: 'GET', apiPath: '/api/v1/services', dryRun: true }), null)
+  assert.equal(readOnlySubAction('k8s_request', { method: 'POST', apiPath: '/api/v1/namespaces/default/serviceaccounts/sa/token', dryRun: true }), null)
+})
+
+test('confirm 档：只读子动作不发审批帧直接放行；实写动作仍弹卡', async () => {
+  let frames = 0
+  const ok = await gateWriteTool('rollout', baseCtx('confirm', {
+    sessionId: 'sro', toolCallId: 'ro1', input: { action: 'status', ns: 'default', name: 'web' },
+    notify: () => { frames++ },
+  }))
+  assert.deepEqual(ok, { ok: true })
+  const pg = gateWriteTool('rollout', baseCtx('confirm', {
+    sessionId: 'sro', toolCallId: 'ro2', input: { action: 'restart', ns: 'default', name: 'web' },
+    notify: () => { frames++ },
+  }))
+  assert.deepEqual(await gateWriteTool('scale', baseCtx('confirm', {
+    sessionId: 'sro', toolCallId: 'ro3', input: { ns: 'default', name: 'web', replicas: 3, dryRun: true },
+    notify: () => { frames++ },
+  })), { ok: true })
+  assert.equal(frames, 1) // 只有 restart 发了 approval-request 帧
+  assert.deepEqual([...pendingToolCallIds('sro')], ['ro2']) // 挂起队列里只有实写动作
+  assert.equal(decideApproval('ro2', true, 'sro'), true)
+  assert.deepEqual(await pg, { ok: true })
+})
+
+test('readonly 档只读子动作仍拒绝（收紧契约与 smart 门同口径）；full 档不受影响', async () => {
+  const ro = await gateWriteTool('rollout', baseCtx('readonly', { input: { action: 'status', ns: 'default', name: 'web' } }))
+  assert.equal(ro.ok, false)
+  assert.deepEqual(await gateWriteTool('rollout', baseCtx('full', { input: { action: 'status', ns: 'default', name: 'web' } })), { ok: true })
 })
 
 // ---- 会话级同类自动放行（批准卡第三键）----
@@ -159,15 +275,55 @@ test('autoAllow：授权后同名工具免批，他名仍走门；档位清空',
     notify: () => {}, onPause: undefined,
   })
   assert.equal(pass.ok, true) // 同名直接放行，不发审批帧
+  // /autoAllow 名单命中后,Secret 目标仍走门——判据按工具真实参数形态
+  // （patch_resource 是 kind+ns+name,无 apiPath; 首版用 apiPath 用例属假阳）
+  allowToolForSession('saa', 'patch_resource')
+  const drySec = gateWriteTool('patch_resource', {
+    mode: 'confirm', sessionId: 'saa', toolCallId: 'g-sec', input: { apiVersion: 'v1', kind: 'Secret', ns: 'prod', name: 's1', patch: { data: {} }, dryRun: true }, signal: undefined,
+    notify: () => {}, onPause: undefined,
+  })
+  assert.equal(decideApproval('g-sec', false, 'saa'), true) // 进了待批准队列=没免批
+  assert.equal((await drySec).ok, false)
+  // 同工具非敏感目标照常免批（dryRun 只读子动作路径,不误伤）
+  const dryCm = await gateWriteTool('patch_resource', {
+    mode: 'confirm', sessionId: 'saa', toolCallId: 'g-cm', input: { apiVersion: 'v1', kind: 'ConfigMap', ns: 'prod', name: 'c1', patch: {}, dryRun: true }, signal: undefined,
+    notify: () => {}, onPause: undefined,
+  })
+  assert.equal(dryCm.ok, true)
+  //  直测判据：kind 型与 yaml 型 Secret 目标不得命中只读子动作免批
+  assert.equal(readOnlySubAction('patch_resource', { kind: 'Secret', ns: 'prod', name: 's1', dryRun: true }), null)
+  assert.equal(readOnlySubAction('delete_resource', { kind: 'Secret', ns: 'prod', name: 's1', dryRun: true }), null)
+  assert.equal(readOnlySubAction('apply_yaml', { yaml: 'apiVersion: v1\nkind: Secret\nmetadata:\n  name: s1', dryRun: true }), null)
+  assert.equal(readOnlySubAction('apply_yaml', { yaml: 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: c1', dryRun: true }), 'dryRun')
+  // YAML 全书写形态等价类(冒号前空格/JSON 流式/引号键)
+  assert.equal(readOnlySubAction('apply_yaml', { yaml: '{"kind": "Secret", "metadata": {"name": "s1"}}', dryRun: true }), null)
+  assert.equal(readOnlySubAction('apply_yaml', { yaml: '{"kind":"Secret"}', dryRun: true }), null)
+  assert.equal(readOnlySubAction('apply_yaml', { yaml: 'kind : Secret', dryRun: true }), null)
+  assert.equal(readOnlySubAction('apply_yaml', { yaml: "kind: 'Secret'", dryRun: true }), null)
+  // 不误伤:正文含 kind: Secretish 词样的普通清单、somekind 键
+  assert.equal(readOnlySubAction('apply_yaml', { yaml: 'kind: ConfigMap\ndata:\n  note: somekind : Secrets are fun', dryRun: true }), 'dryRun')
+  assert.equal(readOnlySubAction('patch_resource', { kind: 'Deployment', ns: 'prod', name: 'web', dryRun: true }), 'dryRun')
   assert.equal(decideApproval('g1', false, 'saa'), true) // 他名仍进待批准队列
   assert.equal((await pg).ok, false)
+  // 免询名单入路同样不得放行 /helm——smart 门（isAutoAllowedGenericRead）
+  // 拦下后落 gate，autoAllow 逐次复查曾不含 /helm，PoC 实跑把 release values/config
+  // 明文免批复活（「敏感面永不进名单」契约违背）。独立会话 id：不污染 saa 名单断言
+  allowToolForSession('helm-gate', 'k8s_get')
+  const helmList = gateWriteTool('k8s_get', {
+    mode: 'confirm', sessionId: 'helm-gate', toolCallId: 'g-helm', input: { apiPath: '/helm/releases?name=web&namespace=prod' }, signal: undefined,
+    notify: () => {}, onPause: undefined,
+  })
+  assert.equal(decideApproval('g-helm', false, 'helm-gate'), true)
+  assert.equal((await helmList).ok, false)
+  clearAutoAllowForSession('helm-gate')
   // readonly 档不受 autoAllow 影响
   const ro = await gateWriteTool('scale', {
     mode: 'readonly', sessionId: 'saa', toolCallId: 'g3', input: {}, signal: undefined,
     notify: () => {}, onPause: undefined,
   })
   assert.equal(ro.ok, false)
-  assert.deepEqual(autoAllowedTools('saa'), ['scale'])
+  // patch_resource 的 secrets 请求走门不改名单——免询授权仍有效，只是敏感目标逐次弹卡
+  assert.deepEqual(autoAllowedTools('saa'), ['scale', 'patch_resource'])
   clearAutoAllowForSession('saa')
   assert.deepEqual(autoAllowedTools('saa'), [])
 })

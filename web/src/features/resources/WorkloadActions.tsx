@@ -2,11 +2,11 @@
 // + 聚合日志（多 Pod 合流弹窗）。Scale 仅 Deployment/StatefulSet/ReplicaSet；重启仅前三种 workload。
 import { Loader2, MoreHorizontal, RotateCcw, Scaling, ScrollText } from 'lucide-react'
 import { WorkloadLogsDialog } from './WorkloadLogsDialog'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { ApiError, deleteObject, get, list, patchObject, podsPath } from '@/api/client'
-import { usePermissions, type PermissionCheck } from '@/hooks/usePermissions'
+import { usePermissions, deniedReason, type PermissionCheck } from '@/hooks/usePermissions'
 import { itemPath, type AnyResourceDef } from '@/resources/registry'
 import type { K8sObject } from '@/api/types'
 import {
@@ -31,7 +31,7 @@ import { Field, FieldContent, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { t, tf, useT } from '@/i18n'
 
-const WORKLOAD_KINDS: Record<string, true> = {
+export const WORKLOAD_KINDS: Record<string, true> = {
   Deployment: true,
   StatefulSet: true,
   DaemonSet: true,
@@ -123,18 +123,22 @@ export async function restartWorkloadRollout(cluster: string, path: string, note
 
 /**
  * 「更多」菜单通用动作项：ghost GatedButton 门控与头部 outline 版一致——
- * 无权限禁用 + 「无权限」tooltip；禁用态 onSelect preventDefault 防误关菜单。
+ * 无权限禁用 + 点名 tooltip（reason=deniedReason(SSAR 参数)，缺省回落「无权限」）；
+ * 禁用态 onSelect preventDefault 防误关菜单。
  * 注意：项若带对话框/busy 态，菜单 Content 必须 forceMount + `data-[state=closed]:hidden`——
  * 否则菜单收起会连带卸载子树，对话框永远打不开、busy 丢失。
  */
 export function ActionMenuItem({
   allowed,
+  reason,
   busy = false,
   onSelect,
   icon,
   label,
 }: {
   allowed: boolean
+  /** 禁用原因点名文案（deniedReason）；缺省 = 全局「无权限」 */
+  reason?: string
   busy?: boolean
   onSelect: () => void
   icon: ReactNode
@@ -142,7 +146,9 @@ export function ActionMenuItem({
 }) {
   return (
     <DropdownMenuItem
-      className="p-0 focus:bg-transparent"
+      // 高亮必须走 item 的 focus:bg-accent（Radix hover 也会把 focus 移到 item）：
+      // 内钮 pointer-events-none 收不到 :hover，任何 focus:bg-transparent 都会让菜单项零反馈
+      className="p-0"
       // 动作挂 menuitem.onSelect：Radix 对鼠标点击与 Enter 都走 select——
       // 动作若挂内钮 onClick，键盘 Enter 只触发 select，内钮永不响应（v6 实测 dialog:false）。
       // 内钮纯展示（pointer-events-none），门控 tooltip 由外层 span 承接。
@@ -154,7 +160,7 @@ export function ActionMenuItem({
         onSelect()
       }}
     >
-      <GatedButton allowed={allowed} busy={busy} variant="ghost" className="pointer-events-none w-full justify-start">
+      <GatedButton allowed={allowed} reason={reason} busy={busy} variant="ghost" className="pointer-events-none w-full justify-start">
         {icon}
         {label}
       </GatedButton>
@@ -162,9 +168,12 @@ export function ActionMenuItem({
   )
 }
 
+/** 聚合日志门控的 SSAR 参数唯一来源：门控请求与禁用态点名文案共用一份事实 */
+const AGG_LOGS_CHECK: PermissionCheck = { verb: 'get', group: '', version: 'v1', resource: 'pods/log' }
+
 /**
- * 聚合日志「更多」菜单项（F10 头栏收敛的可复用件）：ghost GatedButton 门控与 outline 版一致——
- * 无权限禁用 + 「无权限」tooltip；disabled 时 onSelect 阻止菜单关闭。
+ * 聚合日志「更多」菜单项（头栏收敛的可复用件）：ghost GatedButton 门控与 outline 版一致——
+ * 无权限禁用 + pods/log 点名 tooltip；disabled 时 onSelect 阻止菜单关闭。
  * 注意：日志弹窗不要挂在本组件内部——菜单收起会连带卸载它；由父级（如 ResourceDetailPage）
  * 持有 open 态并渲染 WorkloadLogsDialog（门控用 useAggLogsGate 或自供 allowed）。
  */
@@ -173,6 +182,7 @@ export function WorkloadLogsMenuItem({ allowed, onSelect }: { allowed: boolean; 
   return (
     <ActionMenuItem
       allowed={allowed}
+      reason={deniedReason(AGG_LOGS_CHECK)}
       onSelect={onSelect}
       icon={<ScrollText className="size-3.5" />}
       label={t('res:aggLogs')}
@@ -182,10 +192,7 @@ export function WorkloadLogsMenuItem({ allowed, onSelect }: { allowed: boolean; 
 
 /** 聚合日志入口门控：pods/log get 的 SSAR（与 WorkloadActions 内置 canLogs 同口径） */
 export function useAggLogsGate(cluster: string, ns: string): boolean {
-  const checks = useMemo<PermissionCheck[]>(
-    () => [{ verb: 'get', group: '', version: 'v1', resource: 'pods/log', namespace: ns }],
-    [ns],
-  )
+  const checks = useMemo<PermissionCheck[]>(() => [{ ...AGG_LOGS_CHECK, namespace: ns }], [ns])
   const { can } = usePermissions(cluster, checks)
   return can(checks[0])
 }
@@ -239,10 +246,14 @@ export function WorkloadActions({ def, cluster, ns, name, currentReplicas, menuM
   const [restarting, setRestarting] = useState(false)
   const [logsOpen, setLogsOpen] = useState(false)
 
-  // 打开对话框时以最新 spec.replicas 为默认值
+  // 打开对话框时以最新 spec.replicas 为默认值。
+  // currentReplicas 不进依赖：它来自 watch 实时值——对话框开着期间 HPA/他人一改
+  // 副本数，受控输入里用户刚敲的数字会被静默替换；ref 只供 scaleOpen 跃迁瞬间读最新值。
+  const replicasRef = useRef(currentReplicas)
+  useEffect(() => { replicasRef.current = currentReplicas }, [currentReplicas])
   useEffect(() => {
-    if (scaleOpen) setScaleVal(currentReplicas ?? 1)
-  }, [scaleOpen, currentReplicas])
+    if (scaleOpen) setScaleVal(replicasRef.current ?? 1)
+  }, [scaleOpen])
 
   // HPA 托管提示：直改 replicas 会被控制器按 min/max 抹掉（与行内弹层/AI scale 工具同口径）
   const hpaQ = useQuery({
@@ -314,18 +325,18 @@ export function WorkloadActions({ def, cluster, ns, name, currentReplicas, menuM
   return (
     <>
       {SCALEABLE[def.kind] && (
-        <GatedButton allowed={canScale} onClick={() => setScaleOpen(true)}>
+        <GatedButton allowed={canScale} reason={deniedReason(checks[0], checks[1])} onClick={() => setScaleOpen(true)}>
           <Scaling className="size-3.5" />
           {t('res:scale')}
         </GatedButton>
       )}
       {RESTARTABLE[def.kind] && (
-        <GatedButton allowed={canRestart} onClick={() => setRestartOpen(true)}>
+        <GatedButton allowed={canRestart} reason={deniedReason(rolloutRestart ? checks[4] : checks[2])} onClick={() => setRestartOpen(true)}>
           <RotateCcw className="size-3.5" />
           {t('res:restart')}
         </GatedButton>
       )}
-      {/* F10 头栏收敛：高频动作（扩缩容/重启）外置，低频动作入「更多」菜单。
+      {/*  头栏收敛：高频动作（扩缩容/重启）外置，低频动作入「更多」菜单。
           聚合日志：滚动发布时新旧 Pod 日志合流一眼看全（Stern 式），不必逐个进 Pod。
           menuMode = 头栏已有统一「更多」菜单（父级装配），本组件不再自带菜单与日志弹窗 */}
       {!menuMode && (

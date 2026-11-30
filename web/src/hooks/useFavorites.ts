@@ -2,7 +2,7 @@
 // 全局搜索置顶展示 + 结果行星标切换。无后端依赖。
 import { useCallback, useSyncExternalStore } from 'react'
 
-export interface Fav {
+interface Fav {
   kind: string
   ns: string
   name: string
@@ -36,6 +36,19 @@ function read(cluster: string): Set<string> {
 
 function notify(cluster: string) {
   for (const l of listeners.get(cluster) ?? []) l()
+}
+
+// cache 命中后永不回读 LS,而 toggleFav 是整键覆写——两标签页各持快照时,
+// 后写者静默吞掉前者的收藏并双双演「已保存」。storage 事件(仅其他 tab 触发)把
+// 对应集群的 cache 丢掉,下次 read 回读 LS,消费端 useSyncExternalStore 零改动
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', e => {
+    const prefix = 'k8s-favs:'
+    if (!e.key || !e.key.startsWith(prefix)) return
+    const cluster = e.key.slice(prefix.length)
+    cache.delete(cluster)
+    notify(cluster)
+  })
 }
 
 export function toggleFav(cluster: string, f: Fav): void {

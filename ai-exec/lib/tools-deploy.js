@@ -6,7 +6,7 @@ import { Type } from 'typebox'
 import { parse as yamlParse } from 'yaml'
 import { list, get, request } from './k8s.js'
 import { listControllerRevisions, cleanCrTemplate, currentCrRevision } from './workloads.js'
-import { result, MAX_ITEMS, resolveResource, resourcePath, revisionOf, rollbackTemplate, templateImages, matchLabelsToSelector, listOwnedReplicaSets, cap, splitYamlDocs, safe, pageParams, pageResult } from './tools-helpers.js'
+import { result, MAX_ITEMS, resolveResource, resourcePath, revisionOf, rollbackTemplate, templateImages, matchLabelsToSelector, listOwnedReplicaSets, cap, splitYamlDocs, safe, pageParams, pageResult, sleep } from './tools-helpers.js'
 
 /** @typedef {import('./tools-helpers.js').Pod} Pod */
 /** @typedef {import('./tools-helpers.js').Node} Node */
@@ -135,7 +135,7 @@ export function buildDeployTools(clusterRef) {
       parameters: Type.Object({
         apiVersion: Type.String({ description: '如 v1 / apps/v1 / {crd group}/{version}' }),
         kind: Type.String({ description: '如 ConfigMap / Deployment' }),
-        ns: Type.Optional(Type.String({ description: '命名空间，缺省 default（仅 namespaced 资源）' })),
+        ns: Type.Optional(Type.String({ description: '命名空间（namespaced 资源删除必填，不给 default 兜底——删错 ns 是事故）' })),
         name: Type.Optional(Type.String({ description: '资源名（与 labelSelector 二选一）' })),
         labelSelector: Type.Optional(Type.String({ description: '按 label 批量删除（≤20，与 name 二选一）' })),
         dryRun: Type.Optional(Type.Boolean({ description: 'true = dryRun=All 预览，不生效' })),
@@ -152,7 +152,7 @@ export function buildDeployTools(clusterRef) {
           if (params.gracePeriodSeconds != null) q.gracePeriodSeconds = String(params.gracePeriodSeconds)
           /** @type {Array<{ ns: string | null; name: string }>} */
           const targets = []
-          /** @type {Array<{ kind: string; name: string; namespace: string | null }>} */
+          /** @type {Array<{ kind: string; name: string; namespace: string | null; message?: string }>} */
           const skipped = []
           if (params.name) {
             if (namespaced && !params.ns) throw new Error('namespaced 资源删除需要 ns')
@@ -170,12 +170,22 @@ export function buildDeployTools(clusterRef) {
           /** @type {Array<{ kind: string; name: string; namespace: string | null }>} */
           const deleted = []
           for (const t of targets) {
-            const path = resourcePath(params.apiVersion, plural, t.ns, t.name)
-            const { status, body } = await request(cluster(), 'DELETE', path, { params: q, signal })
-            if (status < 300) deleted.push({ kind: params.kind, name: t.name, namespace: t.ns })
-            else {
-              const b = body && typeof body === 'object' ? /** @type {{ message?: string }} */ (body) : {}
-              skipped.push({ kind: params.kind, name: t.name, namespace: t.ns, ...(typeof b.message === 'string' ? { message: b.message } : {}) })
+            // per-target 容错（与 drain 同口径）：中途取消/断网时已删的 k 个
+            // 必须留在 deleted 里可入账，不许整包逃成 {error} 谎报「什么都没删」
+            if (signal?.aborted) {
+              skipped.push({ kind: params.kind, name: t.name, namespace: t.ns, message: '已取消，未执行删除' })
+              continue
+            }
+            try {
+              const path = resourcePath(params.apiVersion, plural, t.ns, t.name)
+              const { status, body } = await request(cluster(), 'DELETE', path, { params: q, signal })
+              if (status < 300) deleted.push({ kind: params.kind, name: t.name, namespace: t.ns })
+              else {
+                const b = body && typeof body === 'object' ? /** @type {{ message?: string }} */ (body) : {}
+                skipped.push({ kind: params.kind, name: t.name, namespace: t.ns, ...(typeof b.message === 'string' ? { message: b.message } : {}) })
+              }
+            } catch (e) {
+              skipped.push({ kind: params.kind, name: t.name, namespace: t.ns, message: e instanceof Error ? e.message.slice(0, 200) : String(e) })
             }
           }
           return { dryRun: params.dryRun ?? false, deleted, skipped }
@@ -208,6 +218,10 @@ export function buildDeployTools(clusterRef) {
             const hpaPath = (/** @type {string} */ v) => `/apis/autoscaling/${v}/namespaces/${encodeURIComponent(params.ns)}/horizontalpodautoscalers`
             let r = await request(cluster(), 'GET', hpaPath('v2'), { signal })
             if (r.status === 404) r = await request(cluster(), 'GET', hpaPath('v1'), { signal })
+            // 双 404=autoscaling 组未注册(k8s 语义:组不存在 404、RBAC 拒绝 403)
+            // ——HPA 不可能存在,视同「确认无 HPA」;曾当「读不到」永久 skip,
+            // 「确认后重试」的指引在该类集群永不兑现,模型只能空转
+            if (r.status === 404) r = { status: 200, body: { items: [] } }
             if (r.status >= 300) {
               // 「读不到≠没有」：探测失败就放行写入可能正好抹掉用户的 HPA 决策(fail-open 事故)
               return {
@@ -218,7 +232,7 @@ export function buildDeployTools(clusterRef) {
               }
             }
             /** @type {any[]} */
-            const hItems = r.body?.items ?? []
+            const hItems = /** @type {any} */ (r.body)?.items ?? []
             const owner = hItems.find((h) => h.spec?.scaleTargetRef?.name === params.name && h.spec?.scaleTargetRef?.kind === kind)
             if (owner) {
               return {
@@ -285,24 +299,83 @@ export function buildDeployTools(clusterRef) {
           if (lag) return false
           if (kind === 'DaemonSet') {
             const d = o.status?.desiredNumberScheduled ?? 0
-            return (o.status?.updatedNumberScheduled ?? 0) >= d && (o.status?.numberReady ?? 0) >= d
+            const ready = (o.status?.numberReady ?? 0) >= d
+            // OnDelete 策略 updatedNumberScheduled 只有手动删 Pod 才追平——
+            // 等它=等一个永远不会自己发生的事件，超时假报「未收敛」。只判就绪，口径附 note
+            if ((o.spec?.updateStrategy?.type ?? '') === 'OnDelete') return ready
+            return (o.status?.updatedNumberScheduled ?? 0) >= d && ready
+          }
+          if (kind === 'StatefulSet') {
+            // partition 金丝雀只滚动 ordinal≥partition 的 Pod，上方旧 ordinal 副本
+            // 永久滞留：Deployment 的「总副本≤更新数」尾删项恒假，健康分批被误判未收敛。
+            // 改核未分区段：updated/ready/available 均 ≥（replicas−partition）
+            const want = (o.spec?.replicas ?? 0) - (o.spec?.updateStrategy?.rollingUpdate?.partition ?? 0)
+            return (o.status?.updatedReplicas ?? 0) >= want
+              && (o.status?.readyReplicas ?? 0) >= want
+              && (o.status?.availableReplicas ?? 0) >= want
           }
           const want = o.spec?.replicas ?? 0
-          return (o.status?.updatedReplicas ?? 0) >= want && (o.status?.readyReplicas ?? 0) >= want
+          // updatedReplicas=新 RS 的 Pod 数（不要求 Ready），readyReplicas=全部 RS 汇总——
+          // 单副本滚动（maxSurge=1）首拍新 Pod 还 Pending、老 Pod 顶着 ready 就会误判收敛
+          // 。补 kubectl 口径：可用副本达标 且 总副本数≤更新数（旧副本已全部终止）
+          return (o.status?.updatedReplicas ?? 0) >= want
+            && (o.status?.readyReplicas ?? 0) >= want
+            && (o.status?.availableReplicas ?? 0) >= want
+            && (o.status?.replicas ?? 0) <= (o.status?.updatedReplicas ?? 0)
         }
         const data = await safe(async () => {
           let last = null
           let ticks = 0
           for (;;) {
             if (signal?.aborted) throw new Error('aborted')
-            const o = /** @type {any} */ (await get(cluster(), path, signal))
+            // 时限此前只在轮次边界判、get() 无自持超时——黑洞上游(连接挂起)
+            // 一个 tick 就能击穿 timeoutSec,「有界轮询」的承诺对不可达 apiserver 失效。
+            // 每次 get 限时到剩余额度(insight.js diagnose 的 30s 自持超时同型修法)
+            const remain = cap * 1000 - (Date.now() - started)
+            if (remain <= 0)
+              return {
+                ...last,
+                converged: false,
+                waitedSec: cap,
+                hint: `等待预算已耗尽(${cap}s 上限),不再另起一轮(末次快照见上)`,
+              }
+            const tickSig = signal ? AbortSignal.any([signal, AbortSignal.timeout(remain)]) : AbortSignal.timeout(remain)
+            /** @type {any} */
+            let o
+            try {
+              o = await get(cluster(), path, tickSig)
+            } catch (e) {
+              // +G-1:只吞 tick 预算超时(tickSig 到点且非用户取消)——403/5xx 等
+              // 真实病因必须走 safe() 的 {error} 诚实路径(首版把病因折成「末次探测
+              // 超时(黑洞/网络故障)」+waitedSec 谎报 cap,比改前更糟);首拍无快照 rethrow
+              if (signal?.aborted || !tickSig.aborted) throw e
+              if (!last) throw e
+              return {
+                ...last,
+                converged: false,
+                waitedSec: Math.round((Date.now() - started) / 1000),
+                hint: `末次探测超时(黑洞/网络故障),按未收敛处理(末次快照见上);稍后重试或检查 apiserver 可达性`,
+              }
+            }
             const ready = kind === 'DaemonSet' ? o.status?.numberReady : o.status?.readyReplicas
             const updated = kind === 'DaemonSet' ? o.status?.updatedNumberScheduled : o.status?.updatedReplicas
             const desired = kind === 'DaemonSet' ? o.status?.desiredNumberScheduled : o.spec?.replicas
+            // /只认「永不自愈的硬失败」——正常在途滚动不许判卡住
+            // ,但  留的 FailedCreate 是死判据:k8s 从不把 FailedCreate
+            // 写成 condition type——RS 失败镜像为 type=ReplicaFailure(reason=
+            // FailedCreate),建不出新 RS 写 Progressing reason=ReplicaSetCreateError
+            // (quota/admission/坏模板,quota 类永不自愈)。deadline 类要等集群
+            // 600s 而本工具默认 120s,不补这两路则超时窗口内硬阻断全盲
             const stuck = (o.status?.conditions ?? [])
-              .filter((/** @type {any} */ c) => c.type === 'Progressing' || c.type === 'FailedCreate')
-              .filter((/** @type {any} */ c) => c.status !== 'True')
+              .filter((/** @type {any} */ c) => (c.type === 'ReplicaFailure' && c.status === 'True')
+                || (c.type === 'Progressing' && (c.reason === 'ProgressDeadlineExceeded' || c.reason === 'ReplicaSetCreateError')))
               .map((/** @type {any} */ c) => `${c.type}: ${c.reason || c.message || '非 True'}`)
+            // paused 的 Deployment 控制器不做任何扩缩(Progressing=
+            // Unknown/DeploymentPaused),人 resume 前永不收敛——不进 stuck 就
+            // 烧满窗口再谎称「仍在滚动」;同仓 restart 早已为 paused 写专门告警
+            const paused = (o.status?.conditions ?? []).some(
+              (/** @type {any} */ c) => c.type === 'Progressing' && c.reason === 'DeploymentPaused',
+            )
             last = {
               name: params.name,
               namespace: params.ns,
@@ -310,9 +383,38 @@ export function buildDeployTools(clusterRef) {
               desired: desired ?? null,
               ready: ready ?? null,
               updated: updated ?? null,
-              stuck: stuck.length ? stuck : null,
+              stuck: stuck.length || paused ? [...stuck, ...(paused ? ['Progressing: DeploymentPaused'] : [])] : null,
             }
-            if (converged(o)) return { ...last, converged: true, waitedSec: Math.round((Date.now() - started) / 1000) }
+            // 收敛档摘 stuck——计数达标又挂「硬失败」自相矛盾（paused+达标
+            // 曾返回 converged:true + stuck:[DeploymentPaused]，两头都能引）
+            if (converged(o)) {
+              const { stuck: _sk, ...restLast } = last
+              // partition==replicas 时 want≤0，三项 ≥ 判定真空成立——updated:0 也报
+              // converged:true。判定保留（kubectl 语义：无副本参与即无待滚），但口径必须显式，
+              // 否则模型把「updated 0」转述成发布成功
+              const stsVacuous =
+                kind === 'StatefulSet' &&
+                (o.spec?.replicas ?? 0) - (o.spec?.updateStrategy?.rollingUpdate?.partition ?? 0) <= 0
+              return {
+                ...restLast,
+                converged: true,
+                waitedSec: Math.round((Date.now() - started) / 1000),
+                ...(stsVacuous
+                  ? { note: 'partition=replicas：无副本参与本次滚动，收敛判定真空成立——这不是「新版本已就绪」，确认滚动进度需下调 partition' }
+                  : {}),
+                // OnDelete 口径显式声明，模型不许把「updated 没动」当异常转述
+                ...(kind === 'DaemonSet' && (o.spec?.updateStrategy?.type ?? '') === 'OnDelete'
+                  ? { note: 'OnDelete 更新策略：updated 计数只在手动删除 Pod 后追平，本判定只核就绪数达标' }
+                  : {}),
+              }
+            }
+            if (paused)
+              return {
+                ...last,
+                converged: false,
+                waitedSec: Math.round((Date.now() - started) / 1000),
+                hint: '已暂停（spec.paused=true）：控制器不做任何扩缩，人 resume 前不会收敛；先 rollout resume（走审批）再等，继续等待无意义',
+              }
             if (Date.now() - started > cap * 1000)
               return {
                 ...last,
@@ -320,11 +422,21 @@ export function buildDeployTools(clusterRef) {
                 waitedSec: cap,
                 hint: stuck.length
                   ? '已卡住:按 cause 修复或用 rollout undo 回滚(走审批),继续等待无意义'
-                  : '仍在滚动:可再等一次或告知用户继续观察,勿重复空转',
+                  : kind === 'Deployment'
+                    ? '仍在滚动:可再等一次或告知用户继续观察,勿重复空转'
+                    // DS 无 progressDeadlineSeconds/控制器不发 Progressing,
+                    // STS 的 StatefulSetProgressing 需特性门——两 kind 的 stuck
+                    // 恒空是「无信号」不是「健康」,不许断言「仍在滚动」
+                    : `已到时限但未收敛;${kind} 无 Progressing 卡住信号(stuck 恒空不代表健康),用 k8s_list Pods/events 查未就绪副本的具体病因再决定去留`,
+                  
               }
             // 前 10 拍 3s 快采样,之后 8s 退避:600s 上限下对 apiserver 约 70 次而非 200 次
             ticks++
-            await new Promise((res) => setTimeout(res, ticks < 10 ? 3000 : 8000))
+            // 用可 abort 的 sleep：裸 setTimeout 让「停止」最长迟滞 8s。
+            // sleep 夹逼剩余额度——固定档位让末拍睡越预算(timeoutSec=10
+            // 实测 12022ms 才收口,waitedSec/hint 随之失真;drain 的 500ms 档同型
+            // 夹逼 nodes.js:644,同一意图两处不许两种实现)
+            await sleep(Math.min(ticks < 10 ? 3000 : 8000, Math.max(0, cap * 1000 - (Date.now() - started))), signal)
           }
         })
         return result(data)
@@ -396,6 +508,15 @@ export function buildDeployTools(clusterRef) {
               const b = body && typeof body === 'object' ? /** @type {{ message?: string }} */ (body) : {}
               throw new Error(typeof b.message === 'string' ? b.message : `restart 失败（HTTP ${status}）`)
             }
+            // paused Deployment 的注解 PATCH 也返回 200，但 RS 不会滚动：
+            // note 必须如实，否则 wait_rollout 秒回 converged 拼成「已重启并收敛」假闭环
+            if (/** @type {{ spec?: { paused?: boolean } }} */ (body ?? {})?.spec?.paused === true) {
+              return {
+                dryRun: params.dryRun ?? false,
+                restartedAt,
+                note: 'Deployment 处于 paused：restartedAt 注解已写但不会下发 Pod，需先 rollout pause=false 才会真正滚动',
+              }
+            }
             return {
               name: params.name,
               namespace: params.ns,
@@ -461,20 +582,29 @@ export function buildDeployTools(clusterRef) {
                   revisions,
                 }
               }
+              // undo 到当前修订 = 零 diff。此前照发一次同模板 patch 还报
+              // 「已按 revision N 的模板下发」——模型转述成做了一次回滚，实际集群没动
+              if (params.revision != null && params.revision === currentRev) {
+                return {
+                  error: `revision ${params.revision} 已是当前修订，undo 不产生任何变更；如需重新触发滚动用 rollout restart`,
+                  currentRevision: currentRev,
+                  revisions,
+                }
+              }
               // 整份替换 PUT（与 UI 历史 tab/kubectl 同语义）：strategic-merge 写回旧模板
               // 不会删 revision N 之后新增的容器/卷（merge-key 列表「未提及≠删除」），
               // 「回滚」实为旧新嵌合体而账面宣称按旧版下发——功能实测19 实测坐实。
               // GET 现对象→只换 spec.template→带 rv PUT，volumeClaimTemplates 等原样保留
               const curObj = /** @type {Record<string, unknown>} */ (await get(cluster(), base, signal))
               const { status: _st, ...restTop } = curObj
-              const curMeta = /** @type {Record<string, unknown>} */ ({ ...(curObj.metadata ?? {}) })
+              const curMeta = { ...(/** @type {Record<string, unknown>} */ (curObj.metadata)) }
               delete curMeta.managedFields
               const { status, body } = await request(cluster(), 'PUT', base, {
                 body: {
                   ...restTop,
                   metadata: curMeta,
                   spec: {
-                    ...(/** @type {Record<string, unknown>} */ (curObj.spec ?? {})),
+                    ...(/** @type {Record<string, unknown>} */ (curObj.spec)),
                     template: cleanCrTemplate(crTarget.template),
                   },
                 },
@@ -530,7 +660,11 @@ export function buildDeployTools(clusterRef) {
                 error:
                   params.revision == null
                     ? 'no older revision found'
-                    : `no ReplicaSet found for revision ${params.revision}`,
+                    : params.revision === currentRevision
+                      // 当前版被候选排除（596），报「找不到 revision N」是误导——
+                      // RS 明明存在；undo 到当前版=零 diff，如实拒绝
+                      ? `revision ${params.revision} 已是当前修订，undo 不产生任何变更；如需重新触发滚动用 rollout restart`
+                      : `no ReplicaSet found for revision ${params.revision}`,
                 currentRevision,
                 revisions,
               }
@@ -538,7 +672,7 @@ export function buildDeployTools(clusterRef) {
             // 同 CR 分支：整份替换避免嵌合体（功能实测19#1）
             const curObj = /** @type {Record<string, unknown>} */ (await get(cluster(), base, signal))
             const { status: _st2, ...restTop } = curObj
-            const curMeta = /** @type {Record<string, unknown>} */ ({ ...(curObj.metadata ?? {}) })
+            const curMeta = { ...(/** @type {Record<string, unknown>} */ (curObj.metadata)) }
             delete curMeta.managedFields
             // 删 revision 注解：controller 按最大 RS 修订 +1，回滚产生新修订而非复用旧号
             if (curMeta.annotations && typeof curMeta.annotations === 'object') {
@@ -551,7 +685,7 @@ export function buildDeployTools(clusterRef) {
                 ...restTop,
                 metadata: curMeta,
                 spec: {
-                  ...(/** @type {Record<string, unknown>} */ (curObj.spec ?? {})),
+                  ...(/** @type {Record<string, unknown>} */ (curObj.spec)),
                   template: rollbackTemplate(target.template),
                 },
               },
@@ -645,7 +779,11 @@ export function buildDeployTools(clusterRef) {
         kind: Type.String({ description: '如 Node / Deployment' }),
         ns: Type.Optional(Type.String({ description: '命名空间，缺省 default（仅 namespaced 资源）' })),
         name: Type.String(),
-        patch: Type.Object({}, { description: '补丁内容（JSON）；json 类型为操作数组' }),
+        // pi 在 execute 前按 schema 校验且 isObject 显式排除数组——曾写 Type.Object 时
+        // patchType=json 的操作数组必被拒（描述教模型传数组，每次 Validation failed）
+        patch: Type.Union([Type.Object({}), Type.Array(Type.Object({}, {}))], {
+          description: '补丁内容（JSON）；patchType=json 时为操作数组 [{op,path,value}]',
+        }),
         patchType: Type.Optional(
           Type.Union([Type.Literal('strategic'), Type.Literal('merge'), Type.Literal('json')], {
             description: '缺省 strategic（strategic merge patch）',

@@ -30,12 +30,28 @@ export const STRINGS_INGRESS: Record<string, Entry> = {
     en: 'Failed to load ingressclasses; falling back to free-text class name',
   },
   'ing:loading': { zh: '加载中…', en: 'Loading…' },
+  // 类回显诚实信号：现值不在集群类列表（详情页 banner + 编辑下拉追加项）
+  'ing:bannerClassMissing': { zh: '集群中不存在 IngressClass「{name}」，没有 controller 会处理该 Ingress。', en: 'IngressClass "{name}" does not exist in this cluster; no controller will serve this Ingress.' },
+  // 列表 class 列 hover 释义：banner 文案的无参短版（列内逐行提示，不带对象名）
+  'ing:classMissingShort': { zh: '集群中不存在该 IngressClass，没有 controller 会处理', en: 'IngressClass not found in cluster; no controller will serve this' },
+  'ing:bannerSecretMissing': { zh: 'TLS 引用的 Secret「{name}」在命名空间 {ns} 中不存在，证书无法下发。', en: 'TLS secret "{name}" does not exist in namespace {ns}; the certificate cannot be served.' },
+  'ing:classStaleOption': { zh: '{name}（当前值，集群中不存在）', en: '{name} (current value, class not in cluster)' },
+
+  // ---- 详情页：流量入口结构化表 ----
+  'ing:trafficTitle': { zh: '流量入口（规则 / TLS）', en: 'Traffic entry (rules / TLS)' },
+  'ing:colHost': { zh: '主机', en: 'Host' },
+  'ing:colPath': { zh: '路径', en: 'Path' },
+  'ing:colBackend': { zh: '后端', en: 'Backend' },
+  'ing:hostAny': { zh: '所有 host', en: 'all hosts' },
+  'ing:defaultRow': { zh: '兜底（未命中规则）', en: 'default (no rule matched)' },
+  'ing:backendResource': { zh: '非 Service 后端（原始形态）', en: 'non-Service backend (raw form)' },
+  'ing:backendNone': { zh: '未设置后端', en: 'no backend' },
+  'ing:tlsNoSecret': { zh: '未引用 Secret', en: 'no secret referenced' },
 
   // ---- 转发规则 ----
   'ing:rules': { zh: '转发规则（rules）', en: 'Rules' },
   'ing:addRule': { zh: '添加域名规则', en: 'Add rule' },
   'ing:ruleN': { zh: '规则 {n}', en: 'Rule {n}' },
-  'ing:deleteRule': { zh: '删除规则', en: 'Delete rule' },
   'ing:hostPlaceholder': { zh: '如 example.com', en: 'e.g. example.com' },
   'ing:hostHint': { zh: '留空 = 匹配所有 host（仅按路径转发）', en: 'Empty = match all hosts (path-based routing only)' },
   'ing:addPath': { zh: '添加路径', en: 'Add path' },

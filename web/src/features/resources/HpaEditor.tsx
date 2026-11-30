@@ -11,7 +11,7 @@
 //     非 Deployment/StatefulSet 目标）→ 琥珀告警引导核对 YAML，但不拒存：旧版 apiVersion 原样提交
 //     （连路径版本一起沿用，不强升到 v2，避免把 v1 对象改写成 v2 存储版本）。
 // 保存：编辑先 GET 最新 resourceVersion 再 PUT（乐观锁，409 明确提示重开）；新建 POST collection。
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { stringify } from 'yaml'
 import { AlertTriangle, Gauge, Loader2, Plus, X } from 'lucide-react'
@@ -42,6 +42,16 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import {
+  CodeBlock,
+  CodeBlockActions,
+  CodeBlockContent,
+  CodeBlockCopyButton,
+  CodeBlockHeader,
+  CodeBlockLine,
+  CodeBlockTitle,
+} from '@/components/ui/code-block'
+import { useHighlightedCode } from '@/hooks/use-highlighted-code'
 
 // ---------- 表单模型 ----------
 
@@ -333,7 +343,7 @@ export function HpaEditor({
   name,
   obj,
   allowed,
-  onSaved,
+  reason,
 }: {
   cluster: string
   ns: string
@@ -342,7 +352,8 @@ export function HpaEditor({
   /** 既有 HPA 裸对象；缺省 = 新建模式 */
   obj?: Record<string, unknown>
   allowed: boolean
-  onSaved?: () => void
+  /** 禁用原因点名文案（调用方 deniedReason 派生） */
+  reason?: string
 }) {
   const t = useT()
   const queryClient = useQueryClient()
@@ -354,10 +365,13 @@ export function HpaEditor({
   const isEdit = obj !== undefined
 
   // 打开瞬间才回填（不用 effect 跟随 obj 身份变化）：编辑中途 watch/refetch 不能把用户已改的表单冲掉
+  const baseRvRef = useRef('')
   const openEditor = () => {
     const next = obj ? parseObj(obj) : defaultForm()
     if (obj && name) next.name = name
     setForm(next)
+    // 乐观锁凭据=表单所属版本：save 现取最新 RV 会静默覆盖并发编辑者
+    baseRvRef.current = (obj?.metadata as { resourceVersion?: string } | undefined)?.resourceVersion ?? ''
     setConfirm(false)
     setOpen(true)
   }
@@ -387,6 +401,7 @@ export function HpaEditor({
   const yamlText = useMemo(() => stringify(body), [body])
   const warnings = useMemo(() => (obj ? collectLossy(obj) : []), [obj])
 
+  const yamlLines = useHighlightedCode(yamlText, 'yaml')
   const errors = [
     ...(!isEdit && (!NAME_RE.test(form.name.trim()) || form.name.trim().length > 253) ? [t('hpa:invalidName')] : []),
     ...[...new Set(issues)].map(k => t(k)),
@@ -411,15 +426,16 @@ export function HpaEditor({
           baseBehavior: asRecord(asRecord(raw.spec)?.behavior) ?? editBehavior,
         })
         const savePath = hpaPath(ns, cur.metadata.name, curApi)
-        const { labels, annotations } = cur.metadata
+        // r10 低-1：metadata 整体透传(仅去 managedFields)，ownerReferences/finalizers 不再被重组丢弃
+        const { managedFields: _mf, ...meta } = cur.metadata as unknown as Record<string, unknown>
+        void _mf
         await putObject(cluster, savePath, {
           ...built.body,
           metadata: {
-            ...(labels ? { labels } : {}),
-            ...(annotations ? { annotations } : {}),
+            ...meta,
             name: cur.metadata.name,
             namespace: ns,
-            resourceVersion: cur.metadata.resourceVersion,
+            resourceVersion: baseRvRef.current || cur.metadata.resourceVersion,
           },
         } as unknown as K8sObject, 'HPA 表单保存（min/max 或阈值）')
         queryClient.invalidateQueries({ queryKey: ['yaml', cluster, savePath] })
@@ -431,7 +447,6 @@ export function HpaEditor({
       }
       setConfirm(false)
       setOpen(false)
-      onSaved?.()
     } catch (e) {
       const detail = e instanceof ApiError && e.isConflict ? t('hpa:conflict') : e instanceof Error ? e.message : String(e)
       toast.error(tf('hpa:saveFailed', { error: detail }))
@@ -442,7 +457,7 @@ export function HpaEditor({
 
   return (
     <>
-      <GatedButton allowed={allowed} variant="outline" onClick={openEditor}>
+      <GatedButton allowed={allowed} reason={reason} variant="outline" onClick={openEditor}>
         <Gauge />
         {isEdit ? t('hpa:edit') : t('hpa:create')}
       </GatedButton>
@@ -586,7 +601,6 @@ export function HpaEditor({
             </div>
 
             <div className="flex min-h-0 flex-col gap-2 md:sticky md:top-0">
-              <span className="text-[13px] font-medium text-muted-foreground">{t('hpa:preview')}</span>
               {warnings.length > 0 && (
                 <p className="flex gap-1.5 rounded-md border border-caution/40 bg-caution/10 p-2 text-[13px] text-caution">
                   <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
@@ -600,9 +614,19 @@ export function HpaEditor({
                   ))}
                 </ul>
               )}
-              <pre className="max-h-[46vh] overflow-auto rounded-md bg-muted p-2 font-mono text-[13px]">
-                {yamlText}
-              </pre>
+              <CodeBlock size="sm" className="min-h-0">
+                <CodeBlockHeader>
+                  <CodeBlockTitle className="text-xs font-medium text-muted-foreground">{t('hpa:preview')}</CodeBlockTitle>
+                  <CodeBlockActions>
+                    <CodeBlockCopyButton value={yamlText} />
+                  </CodeBlockActions>
+                </CodeBlockHeader>
+                <CodeBlockContent wrap className="max-h-[46vh]">
+                  {yamlLines.map((line, i) => (
+                    <CodeBlockLine key={i}>{line}</CodeBlockLine>
+                  ))}
+                </CodeBlockContent>
+              </CodeBlock>
             </div>
           </div>
 
@@ -612,6 +636,7 @@ export function HpaEditor({
             </Button>
             <GatedButton
               allowed={allowed}
+              reason={reason}
               variant="default"
               busy={busy}
               onClick={() => (errors.length ? toast.error(errors[0]!) : setConfirm(true))}

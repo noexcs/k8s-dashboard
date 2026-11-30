@@ -19,7 +19,8 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 
-interface Quota extends K8sObject {
+// Quota/buildBars 导出给 NS 列表「配额水位」列（NsStatsCell）——水位口径全站单一事实来源
+export interface Quota extends K8sObject {
   status?: {
     used?: Record<string, string>
     hard?: Record<string, string>
@@ -56,7 +57,15 @@ function parseRouteNs(pathname: string): RouteNs | null {
     /* 保留原始段 */
   }
   if (!ns || ns === 'cluster') return null
-  return { cluster: segs[1], ns, index }
+  // 集群名同样可能是编码态(registry 明示可含空格是受支持场景)——不解码则
+  // list() 二次编码出 %2520 404,被 catch 吞成「无配额」,与 namespaces 查询键也不同源
+  let cluster = segs[1]
+  try {
+    cluster = decodeURIComponent(cluster)
+  } catch {
+    /* 保留原始段 */
+  }
+  return { cluster, ns, index }
 }
 
 /** 每类资源在 hard/used 里的候选 key（优先更具体的 limits/requests 项） */
@@ -66,7 +75,7 @@ const METRICS: { i18nKey: string; keys: string[]; kind: 'cpu' | 'mem' | 'count' 
   { i18nKey: 'nsq:metricPods', keys: ['pods'], kind: 'count' },
 ]
 
-interface Bar {
+export interface Bar {
   /** 展示用短名 i18n key（CPU / 内存 / Pod 数） */
   i18nKey: string
   quotaKey: string
@@ -76,7 +85,7 @@ interface Bar {
   shown: number // 画条用的宽度百分比（clamp 0-100）
 }
 
-function buildBars(used: Record<string, string>, hard: Record<string, string>): Bar[] {
+export function buildBars(used: Record<string, string>, hard: Record<string, string>): Bar[] {
   const out: Bar[] = []
   for (const m of METRICS) {
     const key = m.keys.find(k => hard[k] != null)
@@ -110,17 +119,15 @@ export function NsQuotaChip() {
   const route = parseRouteNs(location.pathname)
 
   const { cluster, ns } = route ?? {}
-  const { data: quota, isPending } = useQuery({
+  const { data: quota, isPending, isError, error: quotaError } = useQuery({
     queryKey: ['quota', cluster, ns],
     enabled: !!cluster && !!ns,
     staleTime: 30_000,
+    // -旧 catch 把 403/5xx 吞成 data=null → 渲染肯定性断言「无配额」,
+    // 用户据此扩容必被 API 拒;错误照 throw,UI 按 isError 落中性「-」
     queryFn: async (): Promise<Quota | null> => {
-      try {
-        const res = await list<Quota>(cluster!, `/api/v1/namespaces/${encodeURIComponent(ns!)}/resourcequotas`)
-        return res.items[0] ?? null // 一个 ns 通常只有一个 ResourceQuota，多余的不展示
-      } catch {
-        return null // 无权限 / 子资源不可用：不打扰用户
-      }
+      const res = await list<Quota>(cluster!, `/api/v1/namespaces/${encodeURIComponent(ns!)}/resourcequotas`)
+      return res.items[0] ?? null // 一个 ns 通常只有一个 ResourceQuota，多余的不展示
     },
   })
 
@@ -172,16 +179,26 @@ export function NsQuotaChip() {
 
       {isPending && <Skeleton className="h-3 w-24 rounded-sm" aria-label={t('nsq:loading')} />}
 
-      {/* 取不到 / 没有配额 / 配额里没有我们展示的资源类型 → 统一「无配额」小字 */}
-      {!isPending && bars.length === 0 && (
+      {/* -读取失败落中性「-」+病因 title(NsStatsCell:119 同口径),
+          不得与「确证没配额」共用肯定性文案 */}
+      {!isPending && isError && (
+        <span className="pr-1 text-xs text-muted-foreground" title={tf('nsq:loadFailed', { msg: quotaError instanceof Error ? quotaError.message : String(quotaError ?? '') })}>
+          -
+        </span>
+      )}
+
+      {/* 没有配额 / 配额里没有我们展示的资源类型 → 统一「无配额」小字 */}
+      {!isPending && !isError && bars.length === 0 && (
         <span className="pr-1 text-xs text-muted-foreground" title={tf('nsq:noQuotaTitle', { ns })}>
           {t('nsq:noQuota')}
         </span>
       )}
 
-      {!isPending && bars.length > 0 && (
+      {/* -v5 的 error reducer 保留上次 data——「先成功后重取失败」isError 与 bars
+          同真,旧写法既显「-」又把旧水位当现值挂着。三态互斥:NsStatsCell:119 同口径 */}
+      {!isPending && !isError && bars.length > 0 && (
         <Link
-          to={`/c/${cluster}/r/ResourceQuota/${encodeURIComponent(ns)}`}
+          to={`/c/${encodeURIComponent(cluster)}/r/ResourceQuota/${encodeURIComponent(ns)}`}
           className="flex items-center gap-2 rounded px-1 py-0.5 transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
           title={tf('nsq:chipTitle', { ns })}
           aria-label={tf('nsq:openQuota', { ns })}

@@ -1,0 +1,24 @@
+name: Hygiene
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  shell:
+    # 仓库 shell 脚本(entrypoint/夹具)语法闸——损坏此前只在镜像运行或人肉跑时暴露
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: bash -n tracked scripts
+        run: git ls-files -z '*.sh' | xargs -0 -r -n1 bash -n

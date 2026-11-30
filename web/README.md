@@ -12,7 +12,7 @@ AI 端点走 `/ai/*`（Go 侧反代到同容器 ai-exec，见根 README）。
 ```bash
 npm ci
 npm run dev    # :5173；vite 代理默认 127.0.0.1:4467，K8S_PROXY_TARGET 可覆盖
-npx tsc --noEmit && npx vitest run && npm run build   # 检查 + 产物 dist/
+npm run tokens:build && npx tsc --noEmit && npx vitest run && npm run build   # tokens:build 生成 gitignored 的 design-tokens/dist（@tokens/* 依赖，predev/prebuild 之外需手跑 tsc 时用）
 ```
 
 ## 结构要点

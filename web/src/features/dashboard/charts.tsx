@@ -106,6 +106,9 @@ export function useMetricsHistory(c: string, summary: Summary | undefined, metri
       ])
     }
     pushRef.current = push
+    // 清空必须排在 push() 之前——同批更新里 `[]` 值更新会后盖 push 的函数式
+    // 更新,热缓存进入时首采样被自己抹掉,趋势图空白最长 15s(正是注释承诺的「打开即有」)
+    setSamples([])
     push()
     const id = setInterval(push, SAMPLE_MS)
     return () => clearInterval(id)
@@ -160,7 +163,7 @@ export function ChartCard({
 
 // ---------- 工作负载副本柱状图 ----------
 
-export interface ReplicaBar {
+interface ReplicaBar {
   label: string
   kind: string
   namespace?: string
@@ -217,7 +220,7 @@ export function WorkloadReplicaBars({ items, fill = false }: { items: ReplicaBar
 
 // ---------- Pod 重启次数柱状图 ----------
 
-export interface RestartBar {
+interface RestartBar {
   label: string
   kind: string
   namespace?: string

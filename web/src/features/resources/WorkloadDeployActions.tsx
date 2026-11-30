@@ -4,13 +4,13 @@
 // RBAC 合并为单次 usePermissions 是刻意的：拆到各按钮会把详情页头部的权限探测请求放大三倍。
 // 与 WorkloadActions（scale/restart）并排挂在详情页头部。
 import { useMemo } from 'react'
-import { usePermissions, type PermissionCheck } from '@/hooks/usePermissions'
+import { usePermissions, deniedReason, type PermissionCheck } from '@/hooks/usePermissions'
 import { type AnyResourceDef } from '@/resources/registry'
 import { PauseRolloutButton } from './PauseRolloutButton'
 import { SetImageButton } from './SetImageButton'
 import { ExposeButton } from './ExposeButton'
 
-const ROLLBACKABLE: Record<string, true> = { Deployment: true, StatefulSet: true, DaemonSet: true }
+export const ROLLBACKABLE: Record<string, true> = { Deployment: true, StatefulSet: true, DaemonSet: true }
 
 export function WorkloadDeployActions({
   def,
@@ -21,6 +21,7 @@ export function WorkloadDeployActions({
   menuMode = false,
   onImage,
   onExpose,
+  onConfirm,
 }: {
   def: AnyResourceDef
   cluster: string
@@ -33,6 +34,9 @@ export function WorkloadDeployActions({
   /** 菜单场景：改镜像/暴露的对话框由宿主（详情页头部）持有 */
   onImage?: () => void
   onExpose?: () => void
+  /** 菜单场景：「暂停滚动/继续滚动」的确认框由宿主持有（菜单收起即卸载子树，同 onImage 口径；
+   *  medium#5 起暂停也要二次确认，方向由点击时的 paused 现状决定，宿主无需分辨） */
+  onConfirm?: () => void
 }) {
   const isRolloutable = ROLLBACKABLE[def.kind] !== undefined
 
@@ -54,9 +58,9 @@ export function WorkloadDeployActions({
 
   return (
     <>
-      <PauseRolloutButton def={def} cluster={cluster} ns={ns} name={name} paused={paused} allowed={canUpdate} menuMode={menuMode} />
-      <SetImageButton def={def} cluster={cluster} ns={ns} name={name} allowed={canUpdate} menuMode={menuMode} onRequest={onImage} />
-      <ExposeButton def={def} cluster={cluster} ns={ns} name={name} allowed={canExpose} menuMode={menuMode} onRequest={onExpose} />
+      <PauseRolloutButton def={def} cluster={cluster} ns={ns} name={name} paused={paused} allowed={canUpdate} reason={deniedReason(checks[0])} menuMode={menuMode} onConfirmRequest={onConfirm} />
+      <SetImageButton def={def} cluster={cluster} ns={ns} name={name} allowed={canUpdate} reason={deniedReason(checks[0])} menuMode={menuMode} onRequest={onImage} />
+      <ExposeButton def={def} cluster={cluster} ns={ns} name={name} allowed={canExpose} reason={deniedReason(checks[1])} menuMode={menuMode} onRequest={onExpose} />
     </>
   )
 }

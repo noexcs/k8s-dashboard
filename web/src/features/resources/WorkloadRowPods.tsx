@@ -9,12 +9,13 @@ import { ApiError, get, list, patchObject } from '@/api/client'
 import { toast } from 'sonner'
 import { findWorkloadPods, RESTARTABLE, restartWorkloadPods, restartWorkloadRollout, ROLLOUT_RESTARTABLE } from './WorkloadActions'
 import { WorkloadLogsDialog } from './WorkloadLogsDialog'
-import { usePermissions, type PermissionCheck } from '@/hooks/usePermissions'
+import { usePermissions, deniedReason, type PermissionCheck } from '@/hooks/usePermissions'
 import { detailRoute } from '@/resources/registry'
 import { GatedButton } from '@/components/GatedButton'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { tf, useT } from '@/i18n'
+import { podWaitingReason } from '@/lib/format'
 import { severityTone, toneChip } from '@/lib/tone'
 import { useFlash } from '@/lib/useFlash'
 import type { K8sObject } from '@/api/types'
@@ -43,22 +44,6 @@ type RowPod = K8sObject & {
     phase?: string
     containerStatuses?: { restartCount?: number; state?: { waiting?: { reason?: string }; running?: unknown; terminated?: { reason?: string } }; lastState?: { terminated?: { reason?: string } } }[]
   }
-}
-
-/**
- * 容器崩溃证据：waiting.reason（CrashLoopBackOff/ImagePullBackOff）优先；刚重启的瞬时
- * waiting 尚未写入时退用 lastState.terminated（OOMKilled/Error）——phase=Running 也可能正在崩
- */
-function waitingReason(p: RowPod): string | null {
-  for (const cs of p.status?.containerStatuses ?? []) {
-    if (cs.state?.waiting?.reason) return cs.state.waiting.reason
-  }
-  for (const cs of p.status?.containerStatuses ?? []) {
-    // 刚崩（state.terminated）：直接给本次原因；重启窗口里（running）：给上次死因；Completed 不算崩
-    const t = cs.state?.terminated?.reason ?? ((cs.restartCount ?? 0) > 0 ? cs.lastState?.terminated?.reason : null)
-    if (t && t !== 'Completed') return t
-  }
-  return null
 }
 
 function restarts(p: RowPod): number {
@@ -228,6 +213,9 @@ export function WorkloadRowPods({ cluster, obj }: { cluster: string; obj: K8sObj
       // 不再按名下全部 RS 直接删 pod（滚动中会连旧版本一起删）
       if (ROLLOUT_RESTARTABLE[obj.kind]) {
         await restartWorkloadRollout(cluster, path!, pods.length ? `滚动重启 ${pods.length} 个 Pod` : '滚动重启（restartedAt 注解）')
+        // r10 低-2：成功卡只在 rollout 分支发——RS 分支的三态 toast 由 restartWorkloadPods
+        // 自带，再叠一张措辞错误的「滚动重启已发起」会把部分删除失败盖成成功
+        toast.success(tr('res:restartRolloutDone'))
       } else {
         // ReplicaSet 模板不可变只能删 pod 重启（RESTARTABLE 含 RS；首页表今日无 RS，防复用进列表页后 422）
         const list0 = podsQ.data ?? (await findWorkloadPods(cluster, path!, ns))
@@ -236,7 +224,6 @@ export function WorkloadRowPods({ cluster, obj }: { cluster: string; obj: K8sObj
           void queryClient.invalidateQueries({ queryKey: ['dashboard', cluster] })
         })
       }
-      toast.success(tr('res:restartRolloutDone'))
       void queryClient.invalidateQueries({ queryKey: ['dashboard', cluster] })
       void queryClient.invalidateQueries({ queryKey: ['wl-row-pods', cluster] })
       setOpen(false)
@@ -342,7 +329,7 @@ export function WorkloadRowPods({ cluster, obj }: { cluster: string; obj: K8sObj
                 <ScrollText className="size-3.5" />
               </Button>
               {RESTARTABLE[obj.kind] !== undefined && (
-                <GatedButton allowed={canRestart} busy={restarting} variant="ghost" size="icon-xs" onClick={() => setMode('restart')} ariaLabel={tr('res:restartTitle')} title={tr('res:restartTitle')}>
+                <GatedButton allowed={canRestart} reason={deniedReason(checks[0])} busy={restarting} variant="ghost" size="icon-xs" onClick={() => setMode('restart')} ariaLabel={tr('res:restartTitle')} title={tr('res:restartTitle')}>
                   <RefreshCw className="size-3.5" />
                 </GatedButton>
               )}
@@ -358,7 +345,7 @@ export function WorkloadRowPods({ cluster, obj }: { cluster: string; obj: K8sObj
               {pods.map(p => {
                 const phase = p.status?.phase ?? 'Unknown'
                 const rs = restarts(p)
-                const reason = waitingReason(p)
+                const reason = podWaitingReason(p.status?.containerStatuses ?? [])
                 // 异常 chip 统一语义 bg-{tone}/10 text-{tone}：reason 走 severityTone；
                 // 未入表的 reason（BackOff 类）本身就是异常事实，默认 negative
                 const chipTone = reason ? (severityTone(reason) === 'muted' ? ('negative' as const) : severityTone(reason)) : ('caution' as const)

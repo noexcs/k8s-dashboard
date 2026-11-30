@@ -9,7 +9,8 @@
  */
 import { Type } from 'typebox'
 import { parse as yamlParse } from 'yaml'
-import { list, get, BackendError } from './k8s.js'
+import { get, listAllPaged, BackendError } from './k8s.js'
+import { safe, result, parseQty } from './tools-helpers.js'
 
 /** diff 里单个值序列化上限（字符） */
 const VALUE_LIMIT = 200
@@ -20,17 +21,7 @@ const DIAG_LIMIT = 6_000
 /** 参与关联/输出的 Warning 事件条数上限 */
 const EVENT_CAP = 15
 
-// ---------- 通用小工具（与 tools.js 同形，本地自带） ----------
-
-/** 出错不抛：返回 { error } 供模型如实转述（与 tools.js 的 safe 一致） */
-/** @template T @param {() => Promise<T>} fn @returns {Promise<T | { error: string }>} */
-async function safe(fn) {
-  try {
-    return await fn()
-  } catch (e) {
-    return { error: e instanceof Error ? e.message : String(e) }
-  }
-}
+// ---------- 通用小工具（safe 已改为 import tools-helpers，与 tools.js 逐字同实现） ----------
 
 /** 按行 --- 切多文档 YAML（容错开头 ---、空段、注释段） */
 /** @param {string} yamlText @returns {string[]} */
@@ -127,6 +118,8 @@ function createResolver(cluster) {
   let gvsPromise = null
   /** @type {Promise<void> | null} 全量扫描（仅在精确 apiVersion 未命中时触发一次） */
   let scanPromise = null
+  /** 最近一次全量扫描是否存在被吞的组失败（「找不到」不许谎称拼写错） */
+  let scanPartial = false
   /** @type {Map<string, string>} group → preferred groupVersion */
   const preferred = new Map()
   /**
@@ -136,7 +129,7 @@ function createResolver(cluster) {
    */
   /** @type {string} */
   let boundCluster = ''
-  /** @type {number} rebind 代数：作废在途 discovery 的异步回写（R2 P2-3：
+  /** @type {number} rebind 代数：作废在途 discovery 的异步回写（P2-3：
    * A 集群慢扫描未回完时换集群，回写会污染 B 集群的 index/docs） */
   let generation = 0
   function rebind() {
@@ -148,6 +141,7 @@ function createResolver(cluster) {
       index.clear()
       gvsPromise = null
       scanPromise = null
+      scanPartial = false
       preferred.clear()
     }
   }
@@ -219,10 +213,29 @@ function createResolver(cluster) {
   function fullScan(signal) {
     if (!scanPromise) {
       const gen = generation
+      scanPartial = false
       scanPromise = (async () => {
         const gvs = await groupVersions(signal)
         // 并发拉全部 discovery 文档（本地后端，单文档很小）；个别失败不影响其余
-        await Promise.all(gvs.map((gv) => loadDoc(gv, signal).catch(() => [])))
+        let scanFailed = 0
+        await Promise.all(gvs.map((gv) => loadDoc(gv, signal).catch(() => { scanFailed++; return [] })))
+        // 逐文档 catch 把调用方 abort 也吞成 fulfilled——半截索引被
+        // 永久当「已完成」缓存，同会话此后所有模糊解析谎报「请核对拼写」
+        // （用户按一次「停止」即永久误诊）。中止必须走外层重置分支
+        if (signal?.aborted) throw new Error('discovery 扫描被中止')
+        // 503/403/超时被 catch 吞成 fulfilled 同样永久缓存半截索引
+        // （只修了 abort 支）——部分失败不缓存为已完成：清零待下次重试（自愈），
+        // 本轮「找不到」如实报「发现不完整」而非拼写错误
+        if (scanFailed > 0) {
+          // scanPartial 与 scanPromise 必须同受代数守卫——rebind 已把两者
+          // 清零,旧 A 簇迟尾若无条件写 scanPartial=true,会把污染带给扫描完整的
+          // 新簇 B:B 内拼写错误全被谎成「发现不完整…稍后重试」,且 B 自己
+          // scanFailed=0 触发自愈清零前无收敛路径(桩实跑 errB→errC 复现)
+          if (gen === generation) {
+            scanPartial = true
+            scanPromise = null
+          }
+        }
       })().catch((e) => {
         if (gen === generation) scanPromise = null
         throw e
@@ -248,15 +261,21 @@ function createResolver(cluster) {
       if (k.endsWith(`|${key}`)) cands.push(v)
     }
     if (cands.length === 0) {
+      // 部分失败的扫描下，「没找到」不能断言用户拼写错
+      if (scanPartial) throw new Error(`discovery 不完整（部分 API 组读取失败），kind=${kind} 暂无法解析，请稍后重试`)
       throw new Error(`discovery 未找到 kind=${kind}（apiVersion=${apiVersion}），请核对 apiVersion/kind 拼写`)
     }
     const group = apiVersion.includes('/') ? apiVersion.split('/')[0] ?? '' : ''
-    // 候选优先级：精确 groupVersion → 同 group 的 preferred 版本 → 首个（发现顺序稳定）
+    // 候选源自并发 loadDoc 的完成序,cands[0] 跨会话不稳定（原注释「发现顺序
+    // 稳定」不成立）;且旧序把「同 group 任意版本」排在 preferred 之前——一旦某
+    // 陈旧版本命中第二条,第三条 preferred 永不可达。先按 apiVersion 定序再走
+    // 精确 → preferred → 同 group → 首个
+    const stable = [...cands].sort((a, b) => a.apiVersion.localeCompare(b.apiVersion))
     return (
-      cands.find((c) => c.apiVersion === apiVersion) ??
-      cands.find((c) => group !== '' && c.apiVersion.startsWith(`${group}/`)) ??
-      cands.find((c) => c.apiVersion === preferred.get(group)) ??
-      /** @type {ResourceInfo} */ (cands[0])
+      stable.find((c) => c.apiVersion === apiVersion) ??
+      stable.find((c) => group !== '' && c.apiVersion === preferred.get(group)) ??
+      stable.find((c) => group !== '' && c.apiVersion.startsWith(`${group}/`)) ??
+      /** @type {ResourceInfo} */ (stable[0])
     )
   }
 
@@ -371,6 +390,23 @@ function walkDiff(patch, base, path, diffs, warnings) {
       }
       continue
     }
+    // '500m' 与 0.5、'1Gi' 与 '1024Mi' 是同值的字符串/数字两副面孔，
+    // 严格字符串比对报假 change（模型据此告诉用户「CPU 变了」）。同维数量先归一再比。
+    // 仅当至少一侧带单位后缀才归一——无单位的标量（labels "1" vs "1.0"、
+    // 端口号 "80" vs "80.0"）是文本语义，归一会吞掉真改（数量字段必带 m/Ki/Gi 等后缀）
+    const qm = (/** @type {unknown} */ v) =>
+      typeof v === 'string' || typeof v === 'number' ? /^([0-9]+(?:\.[0-9]+)?)(?:e[+-]?[0-9]+)?([A-Za-z]*)$/i.exec(String(v).trim()) : null
+    const bm = qm(bv)
+    const pm = qm(pv)
+    // 指数记法(1e9/2e3)无字母后缀但确是 Quantity——apiserver 会规范化成十进制
+    // 整数,清单侧 1e9 vs 现值 1000000000 是等价类(同口径),后缀判据须认它
+    const hasUnit = (bm?.[2]?.length ?? 0) > 0 || (pm?.[2]?.length ?? 0) > 0
+    const hasExp = /e[+-]?[0-9]+$/i.test(String(bv)) || /e[+-]?[0-9]+$/i.test(String(pv))
+    if (bm && pm && (hasUnit || hasExp)) {
+      const bq = parseQty(String(bv))
+      const pq = parseQty(String(pv))
+      if (bq !== null && pq !== null && bq === pq) continue
+    }
     if (bv !== pv) diffs.push({ path: p, op: 'change', from: brief(bv), to: brief(pv) })
   }
 }
@@ -417,7 +453,13 @@ function eventIndex(events) {
   }
   /** @param {string} kind @param {string} name @returns {Record<string, unknown> | null} */
   const lookup = (kind, name) => byKindName.get(`${kind.toLowerCase()}/${name}`) ?? byName.get(name) ?? null
-  return { lookup }
+  /**
+   * 严格 kind 版:工作负载事件归属专用——byName 兜底会让 SS 异常挂上同名
+   * Deployment 的事件,根因指错负载
+   * @param {string} kind @param {string} name @returns {Record<string, unknown> | null}
+   */
+  const lookupKind = (kind, name) => byKindName.get(`${kind.toLowerCase()}/${name}`) ?? null
+  return { lookup, lookupKind }
 }
 
 /** @param {unknown} e @returns {string} */
@@ -464,13 +506,6 @@ export function buildInsightTools(clusterRef) {
   const cluster = () => clusterRef.value
   const { resolve } = createResolver(cluster)
 
-  /** 工具统一出口：结果同时给模型（JSON 文本）与 UI（details 结构化） */
-  /** @template T @param {T} value @returns {{ content: Array<{ type: 'text'; text: string }>, details: T }} */
-  const result = (value) => ({
-    content: [{ type: 'text', text: JSON.stringify(value) }],
-    details: value,
-  })
-
   /**
    * 单文档：解析 → discovery → GET 现资源 → merge diff。
    * @param {string} docText @param {AbortSignal | undefined} signal @returns {Promise<Record<string, unknown>>}
@@ -492,6 +527,12 @@ export function buildInsightTools(clusterRef) {
         throw e
       })
     const base = { kind: info.kind, apiVersion: info.apiVersion, name, namespace: ns }
+    // (安全):diff_yaml 在 READ_TOOLS——readonly/confirm 档零批准、零审计,
+    // 现值的 data/stringData 会经 diffs[].from 整包回显(base64≈明文)。
+    //  三道 Secret 防线只管 k8s_get|k8s_request|写工具,
+    // 本工具整类失效(实跑:readonly 档单调用取回 tls.key/db-password 现值,audit 0 字节)。
+    // Secret 只回「字段路径+操作」不回任何值(from 强制 undefined)
+    const isSecret = String(info.kind).toLowerCase() === 'secret'
     if (!current) {
       return {
         ...base,
@@ -512,6 +553,23 @@ export function buildInsightTools(clusterRef) {
       warnings.push(`apiVersion=${apiVersion} 下没发现 kind=${kindRaw}，已按 discovery 命中的 ${info.apiVersion} 比较（apply 请用该 apiVersion）`)
     }
     walkDiff(input, current, '', diffs, warnings)
+    // (ddfdf24 守卫外带洞):kubectl/GitOps apply 过的 Secret 必带
+    // last-applied-configuration 注解——现值 data 的完整 JSON 就住在注解里,旧谓词
+    // 只匹配 data/stringData,annotation 行 brief() 整段回显(200 字符够盖全 data map),
+    // 免批零审计外带原路复活。键名保留(存在性可用),值双侧抹除
+    const secretPath = (/** @type {string} */ p) =>
+      /^(data|stringData)(\.|$)/.test(p) || /(^|\.)metadata\.annotations(\.|$)/.test(p)
+    if (isSecret && diffs.some(d => secretPath(String(d.path)))) {
+      for (const d of diffs) {
+        if (secretPath(String(d.path))) {
+          // 键名保留(差异存在性可用),两侧值全部不回显——from 是集群现值(免批外带),
+          // to 虽是 patch 自带,同屏出现仍会教模型「键名↔旧值」配对,一刀切
+          d.from = undefined
+          d.to = undefined
+        }
+      }
+      warnings.push('Secret 的 data/stringData/metadata.annotations 变更只回字段路径不回值:本工具免批准运行,base64 与 last-applied 注解皆等价明文;需比对现值请经 k8s_get decodeSecret=true 批准门')
+    }
     return { ...base, change: diffs.length === 0 ? 'same' : 'modify', diffs, warnings }
   }
 
@@ -568,44 +626,75 @@ export function buildInsightTools(clusterRef) {
         const core = (res) => `/api/v1/namespaces/${enc}/${res}`
         /** @param {string} res */
         const apps = (res) => `/apis/apps/v1/namespaces/${enc}/${res}`
+        //  集群级都改了 listAllPaged,单 ns 这组漏网(无界 list 大 ns
+        // 数百 MB);另加自持 30s 超时——signal 只随会话 abort,apiserver 黑洞曾挂死整个 diagnose
+        const dl = signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000)
+        /**
+         * 有界分页 + 触顶即抛:listAllPaged 契约「调用方不许把截断当全量」,
+         * 抛错进 attempt 的 note → 计入维度失败口径,不静默当全量。
+         * @param {string} path @param {Record<string, string>} [extra]
+         */
+        const paged = async (path, extra) => {
+          const r = await listAllPaged(cluster(), path, extra ?? {}, dl)
+          if (r.truncated) throw new Error(`${path.split('/').pop()} 超分页上限（>40000 条），拒绝按全量统计`)
+          return { items: r.items }
+        }
         const data = await safe(async () => {
           /** 各维度共用的空结果；宽松元素类型让 attempt 的 T 与 list 返回类型兼容 */
           /** @type {{ items: any[] }} */
           const EMPTY = { items: [] }
           const [deps, ssets, pods, svcs, ingresses, endpoints, pvcs, hpas, jobs, crons, events, nsMissing] = await Promise.all([
-            attempt('deployments', () => list(cluster(), apps('deployments'), {}, signal), EMPTY),
-            attempt('statefulsets', () => list(cluster(), apps('statefulsets'), {}, signal), EMPTY),
-            attempt('pods', () => list(cluster(), core('pods'), {}, signal), EMPTY),
-            attempt('services', () => list(cluster(), core('services'), {}, signal), EMPTY),
-            attempt('ingresses', () => list(cluster(), `/apis/networking.k8s.io/v1/namespaces/${enc}/ingresses`, {}, signal), EMPTY),
-            attempt('endpoints', () => list(cluster(), core('endpoints'), {}, signal), EMPTY),
-            attempt('persistentvolumeclaims', () => list(cluster(), core('persistentvolumeclaims'), {}, signal), EMPTY),
+            attempt('deployments', () => paged(apps('deployments')), EMPTY),
+            attempt('statefulsets', () => paged(apps('statefulsets')), EMPTY),
+            attempt('pods', () => paged(core('pods')), EMPTY),
+            attempt('services', () => paged(core('services')), EMPTY),
+            attempt('ingresses', () => paged(`/apis/networking.k8s.io/v1/namespaces/${enc}/ingresses`), EMPTY),
+            attempt('endpoints', () => paged(core('endpoints')), EMPTY),
+            attempt('persistentvolumeclaims', () => paged(core('persistentvolumeclaims')), EMPTY),
             attempt('HPA', async () => {
               // v2 未注册的集群（老版本/精简安装）回退 v1
               try {
-                return await list(cluster(), `/apis/autoscaling/v2/namespaces/${enc}/horizontalpodautoscalers`, {}, signal)
+                return await paged(`/apis/autoscaling/v2/namespaces/${enc}/horizontalpodautoscalers`)
               } catch (e) {
                 if (!(e instanceof BackendError) || e.status !== 404) throw e
-                return await list(cluster(), `/apis/autoscaling/v1/namespaces/${enc}/horizontalpodautoscalers`, {}, signal)
+                // v1 也 404 = 组未注册 = 确认无 HPA（tools-deploy 同口径）,
+                // 曾落成「HPA查询失败：HTTP 404」note,与哨兵语义分岔
+                try {
+                  return await paged(`/apis/autoscaling/v1/namespaces/${enc}/horizontalpodautoscalers`)
+                } catch (e2) {
+                  if (e2 instanceof BackendError && e2.status === 404) return EMPTY
+                  throw e2
+                }
               }
             }, EMPTY),
-            attempt('jobs', () => list(cluster(), `/apis/batch/v1/namespaces/${enc}/jobs`, {}, signal), EMPTY),
-            attempt('cronjobs', () => list(cluster(), `/apis/batch/v1/namespaces/${enc}/cronjobs`, {}, signal), EMPTY),
-            attempt(
-              'events',
-              () => list(cluster(), core('events'), { fieldSelector: 'type=Warning', limit: '200' }, signal),
-              EMPTY,
-            ),
+            attempt('jobs', () => paged(`/apis/batch/v1/namespaces/${enc}/jobs`), EMPTY),
+            attempt('cronjobs', () => paged(`/apis/batch/v1/namespaces/${enc}/cronjobs`), EMPTY),
+            // limit:200 不轮转时 apiserver 首页≠「最近 200 条」,倒序/slice
+            // 全在任意首页内成立;轮转取全量 Warning 后仍由下游倒序+slice 定窗
+            attempt('events', () => paged(core('events'), { fieldSelector: 'type=Warning' }), EMPTY),
             // 命名空间不存在时各子查询都返回空列表（k8s 语义），会被读成「一切正常」——单独探一次
-            get(cluster(), `/api/v1/namespaces/${enc}`, signal)
+            get(cluster(), `/api/v1/namespaces/${enc}`, dl)
               .then(() => false)
               .catch((e) => (e instanceof BackendError && e.status === 404 ? true : false)),
           ])
           const parts = [deps, ssets, pods, svcs, ingresses, endpoints, pvcs, hpas, jobs, crons, events]
+          // 维度级 catch 会把调用方 abort 折成 note——残缺快照以成功态
+          // 持久化进会话史（top 同型）。汇总前先看信号，中止就是中止
+          if (signal?.aborted) throw new Error('已中止：diagnose 未完成，勿把本残缺结果当结论')
           const notes = parts.map((p) => p.note).filter((n) => typeof n === 'string')
-          if (notes.length === parts.length) {
-            throw new Error(`命名空间 ${ns} 全部查询失败（检查拼写与访问权限）：${notes[0]}`)
+          // 曾要求 11 维全失败才抛——9-10 维空转时照样宣称「未发现异常」,
+          // RBAC 局部拒绝/后端局部故障被演成健康。与 inspect.js 同纪律:
+          // 多数维度失败=不可达而非无异常;少数失败也必须占用 summary 首行
+          if (notes.length >= parts.length - 2) {
+            throw new Error(`命名空间 ${ns} ${notes.length}/${parts.length} 维查询失败（检查拼写与访问权限）：${notes[0]}`)
           }
+          // 1-8 维失败不得整份丢弃分析（RBAC 少授 endpoints/pvcs 很常见,其余
+          // 10 维的 CrashLoop 副本分析照给）——降级行占 summary 首行 + notes 随结果
+          // 带出,与 attempt 头注/工具描述「其余维度照常出结论」的契约一致
+          const degradedLine =
+            notes.length > 0
+              ? `命名空间 ${ns}：${notes.length}/${parts.length} 维查询失败（${notes.slice(0, 2).join('；')}）,以下结论不完整`
+              : null
           if (nsMissing) {
             return {
               namespace: ns,
@@ -616,13 +705,19 @@ export function buildInsightTools(clusterRef) {
               ...(notes.length > 0 ? { notes } : {}),
             }
           }
-          const evRows = asArr(events.data.items).slice(0, EVENT_CAP)
+          // 先按时间倒序再截断：未排序 slice 拿的是「任意 15 条」而非最近
+          const evRows = asArr(events.data.items)
+            .sort((/** @type {any} */ a, /** @type {any} */ b) => String(b.lastTimestamp ?? b.eventTime ?? '').localeCompare(String(a.lastTimestamp ?? a.eventTime ?? '')))
+            .slice(0, EVENT_CAP)
           const evs = eventIndex(asArr(events.data.items))
           /** @type {string[]} */ const summary = []
           /** @type {AnomalyPart[]} */ const anomalies = []
           /** @param {string} kind @param {string} name @param {string} base @param {Record<string, unknown> | null} [ev] */
           const bad = (kind, name, base, ev) => {
-            const e = ev ?? evs.lookup(kind, name)
+            // null=「查过没有」必须原样保留——?? 兜底会把 lookupKind 的
+            // 严格 null 落回带 byName 裸名兜底的 lookup,同名跨 kind 事件复活,
+            //  整修成死代码。只有「没传 ev」(undefined)才允许兜底现查
+            const e = ev !== undefined ? ev : evs.lookup(kind, name)
             anomalies.push({ kind, name, base: base || '状态异常（无更多细节）', ev: evText(e ?? null) })
           }
           /** @param {unknown[]} items */
@@ -634,6 +729,11 @@ export function buildInsightTools(clusterRef) {
           const svcItems = asArr(svcs.data.items)
           const ingItems = asArr(ingresses.data.items)
           const epItems = asArr(endpoints.data.items)
+          // 维度健康闸——endpoints/services 维读不到(RBAC 未授很常见，
+          // 自述)时,其数据不得参与任何肯定式根因断言;失败可见性由 degradedLine 承担。
+          // insight 的 attempt 失败信号=note(inspect 的 .ok 是另一实现),语义同「读失败」
+          const epReadFailed = endpoints.note != null
+          const svcReadFailed = svcs.note != null
           const pvcItems = asArr(pvcs.data.items)
           const hpaItems = asArr(hpas.data.items)
           const jobItems = asArr(jobs.data.items)
@@ -676,7 +776,11 @@ export function buildInsightTools(clusterRef) {
               if (updated < desired && desired > 0) bits.push(`已更新 ${updated}/${desired}`)
               if (stuck) bits.push(`Progressing=False${prog?.reason ? `(${prog.reason})` : ''}`)
               else if (avFalse) bits.push(`Available=False${avail?.reason ? `(${avail.reason})` : ''}`)
-              const own = evs.lookup('deployment', name) ?? evs.lookup('statefulset', name)
+              // kind 就在作用域里却硬编码查 deployment→statefulset——同名的
+              // SS 异常会挂上同名 Deployment 的事件，根因张冠李戴(两负载同时存在时必错)。
+              //  修法是加了显式跨 kind 回退=同一张冠李戴换了写法,改严格
+              // kind 查找:查不到就不挂事件,宁缺勿错
+              const own = evs.lookupKind(kind, name)
               bad(kind, name, bits.join('，'), own)
             }
             if (items.length === 0) return
@@ -728,13 +832,22 @@ export function buildInsightTools(clusterRef) {
           // Service / Endpoints：selector 命中不到地址＝后端空
           const runningPods = podItems.filter((p) => at(p, 'status', 'phase') === 'Running').length
           let svcEmpty = 0
+          // ExternalName 无端点语义，此前 continue 前不进任何计数——聚合行
+          // 「共 X，其中 X-svcEmpty 个有可用端点」把它们算进「有可用端点」，虚报健康面
+          let svcExternal = 0
           for (const raw of svcItems) {
             const o = asObj(raw)
             if (!o) continue
             const name = asStr(at(o, 'metadata', 'name')) ?? '?'
             const type = asStr(at(o, 'spec', 'type')) ?? 'ClusterIP'
-            if (type === 'ExternalName') continue // 不依赖端点，无健康语义
+            if (type === 'ExternalName') {
+              svcExternal++
+              continue // 不依赖端点，无健康语义
+            }
             const selector = asObj(at(o, 'spec', 'selector'))
+            // 「endpoints 维读不到」≠「没有可用端点」——epStat 恒 null 时
+            // `?? 0` 曾让健康命名空间逐条断言「后端没有可路由的 Pod」。维度失败跳过断言
+            if (epReadFailed) continue
             const st = epStat(name)
             const addresses = st?.addresses ?? 0
             const groups = st?.groups ?? 0
@@ -743,7 +856,12 @@ export function buildInsightTools(clusterRef) {
               bad('service', name, `可用端点 0（type=${type}${st === null ? '，无 Endpoints 对象' : `，端点组 ${groups}`}）——后端没有可路由的 Pod（命名空间 Running pod ${runningPods} 个）`)
             }
           }
-          if (svcItems.length > 0) summary.push(`services 共 ${svcItems.length}，其中 ${svcItems.length - svcEmpty} 个有可用端点`)
+          if (svcItems.length > 0)
+            summary.push(
+              epReadFailed
+                ? `services 共 ${svcItems.length}（endpoints 维读取失败，本次未评估端点健康——勿据此判服务状态）`
+                : `services 共 ${svcItems.length}${svcExternal ? `（含 ${svcExternal} 个 external-name，不参与端点健康）` : ''}，其中 ${svcItems.length - svcEmpty - svcExternal} 个有可用端点`,
+            )
 
           // Ingress：后端 service 存在性与端点数（DNS 通但 503 的根因常在这里）
           const svcNames = nameSet(svcItems)
@@ -762,7 +880,16 @@ export function buildInsightTools(clusterRef) {
             const defSvc = asStr(at(o, 'spec', 'defaultBackend', 'service', 'name'))
             if (defSvc) refs.push(defSvc)
             let broken = false
+            // services 维读不到时 svcNames 为空集,逐条断言「引用不存在的服务
+            // …流量必失败」是把读故障谎报成断链根因;endpoints 维同理不得断「没人接」。
+            // 两维各闸各段,一维坏不连坐另一维的确实结论。
+            // refs 取自 ingress 自身 spec 不依赖 services 维——旧式空环
+            // 让有 rules 的 ingress 打出「后端 无 http 后端」事实性错句,改逐条「未校验」
             for (const svc of new Set(refs)) {
+              if (svcReadFailed) {
+                backends.push(`${svc}=未校验（services 维读取失败）`)
+                continue
+              }
               if (!svcNames.has(svc)) {
                 broken = true
                 bad('ingress', name, `后端引用本命名空间不存在的服务 service/${svc}（DNS 解析不到，流量必失败）`)
@@ -770,6 +897,11 @@ export function buildInsightTools(clusterRef) {
                 continue
               }
               const st = epStat(svc)
+              // endpoints 维失败时只报「服务存在」，端点数与「没人接」断言跳过
+              if (epReadFailed) {
+                backends.push(`${svc}=存在（endpoints 维读取失败）`)
+                continue
+              }
               const addresses = st?.addresses ?? 0
               backends.push(`${svc}:${addresses} 端点/${st?.groups ?? 0} 组`)
               if (addresses === 0) {
@@ -827,7 +959,9 @@ export function buildInsightTools(clusterRef) {
             const o = asObj(raw)
             if (!o) continue
             const name = asStr(at(o, 'metadata', 'name')) ?? '?'
-            const kids = jobItems.filter((j) => (asStr(at(j, 'metadata', 'name')) ?? '').startsWith(`${name}-`))
+            // 归属按 ownerReferences 而非名字前缀：`etl` 会把兄弟 CronJob
+            // `etl-nightly-xxx` 的失败算到自己头上（假异常 + 与 job 条目双计）
+            const kids = jobItems.filter((j) => (/** @type {any[]} */ (at(j, 'metadata', 'ownerReferences') ?? [])).some((/** @type {any} */ o) => o?.kind === 'CronJob' && o?.name === name))
             const failed = kids.reduce((/** @type {number} */ n, j) => n + (asNum(at(j, 'status', 'failed')) ?? 0), 0)
             const neverOk = at(o, 'status', 'lastSuccessfulTime') === undefined && at(o, 'status', 'lastScheduleTime') !== undefined
             if (failed > 0) {
@@ -864,6 +998,8 @@ export function buildInsightTools(clusterRef) {
               ? `命名空间 ${ns}：未发现异常（workload ${depItems.length + ssItems.length}、pods ${podItems.length}、services ${svcItems.length}）`
               : `命名空间 ${ns}：${anomalies.length} 项异常，涉及 ${[...abnormalKinds].join('/')}`,
           )
+          // 降级行最后 unshift=压顶,「未发现异常」永远不与失败维并排出现
+          if (degradedLine) summary.unshift(degradedLine)
 
           const counts = {
             deployments: depItems.length,
@@ -875,6 +1011,9 @@ export function buildInsightTools(clusterRef) {
             horizontalpodautoscalers: hpaItems.length,
             jobs: { total: jobItems.length, failed: jobFailed },
             cronjobs: { total: cronItems.length, abnormal: cronBad },
+            // events 已轮转取全量（触顶由 paged 抛错记 note）,total 是真全量,
+            // 旧「>=200 判 capped」的 limit:200 判据随  一并作废;listed=倒序窗口
+            // (EVENT_CAP=15) 展示条数,total>listed 由两字段自明,不是截断谎报
             warningEvents: { total: asArr(events.data.items).length, listed: evRows.length },
           }
           /** @param {string[]} lines @param {number} width @returns {string[]} */

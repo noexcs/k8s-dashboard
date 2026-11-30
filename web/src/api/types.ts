@@ -149,7 +149,13 @@ export interface PersistentVolumeClaim extends K8sObject {
   status?: { phase?: string; capacity?: { storage?: string } }
 }
 export interface PersistentVolume extends K8sObject {
-  spec?: { capacity?: { storage?: string }; persistentVolumeReclaimPolicy?: string; storageClassName?: string }
+  spec?: {
+    capacity?: { storage?: string }
+    persistentVolumeReclaimPolicy?: string
+    storageClassName?: string
+    /** 绑定的 PVC；Released 卷仍带着最近的绑定事实（claim 列链路的依据） */
+    claimRef?: { namespace?: string; name?: string }
+  }
   status?: { phase?: string }
 }
 export interface StorageClass extends K8sObject {

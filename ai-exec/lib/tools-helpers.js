@@ -200,6 +200,7 @@ export function rollbackTemplate(template) {
   const meta = /** @type {Record<string, unknown>} */ (t.metadata && typeof t.metadata === 'object' ? t.metadata : {})
   const ann = /** @type {Record<string, string>} */ (meta.annotations && typeof meta.annotations === 'object' ? meta.annotations : {})
   // PUT 整份替换下 null 不删键——黑名单键直接不出现在结果里（FL20#4）
+  /** @type {Record<string, string>} */
   const annotations = {}
   for (const [k, v] of Object.entries(ann)) {
     if (!ROLLBACK_TEMPLATE_ANNOTATIONS.includes(k)) annotations[k] = v
@@ -374,6 +375,14 @@ export function slimObject(obj) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return obj
   const o = /** @type {Record<string, unknown>} */ (obj)
   /** @type {Record<string, unknown>} */ const out = { ...o }
+  // Secret 的 data/stringData 是 base64 明文等价物,瘦身面必须剥除——
+  // k8s_get 的 `full:true` 直通 `cap(params.full ? obj : slimObject(obj))` 曾把
+  // 整包凭据原样免批回显(判据只挡了 decodeSecret/secrets 路径,full 面整类漏防;
+  // decodeSecret 走门解码是凭据进上下文的唯一合法通道,slim 不拦它)
+  if (o.kind === 'Secret') {
+    if (out.data !== undefined) out.data = '(Secret 数据已隐去:明文读取请用 k8s_get decodeSecret=true 走批准门)'
+    if (out.stringData !== undefined) out.stringData = '(同上)'
+  }
   const meta = asRecord(o.metadata)
   if (meta) {
     const { managedFields: _mf, selfLink: _sl, ...restMeta } = meta
@@ -448,36 +457,55 @@ export function helmValuesB64(values) {
   return Buffer.from(yamlStringify(values)).toString('base64')
 }
 
+/** 可被 abort 早醒的 sleep（等待循环统一用它，裸 setTimeout 不响应取消） */
 /** @param {number} ms @param {AbortSignal | undefined} signal @returns {Promise<void>} */
-function sleep(ms, signal) {
+export function sleep(ms, signal) {
   return new Promise((resolve) => {
-    const t = setTimeout(() => resolve(undefined), ms)
-    signal?.addEventListener('abort', () => {
+    // 正常唤醒也摘 abort 监听：{once:true} 只在事件真触发时自摘，实测 60 次
+    // sleep 后 signal 上滞留 60 个监听器；drain 等待循环（600s 上限 ≈ 1200 次/轮）
+    // 与 helmActionStatus 每轮 5 次全在泄漏，连同闭包驻留到 run 结束
+    /** @type {ReturnType<typeof setTimeout>} */
+    let t
+    const done = () => {
       clearTimeout(t)
+      signal?.removeEventListener('abort', done)
       resolve(undefined)
-    }, { once: true })
+    }
+    t = setTimeout(done, ms)
+    signal?.addEventListener('abort', done, { once: true })
   })
 }
 
 /**
- * helm 写操作触发后的终态确认：轮询 /action/status 到 processing 结束（≤6 轮 × 1.5s）。
+ * helm 写操作触发后的终态确认：轮询 /action/status 到 processing 结束（≤6 轮 × 1.5s，
+ * 总时限 ≤12s—— 补的自持预算，见 loop 注释）。
  * 实测：只查一次会稳定拿到 processing（后端异步还没落库），模型因此连查 4 次
  * helm_releases 并去翻 helm secret 猜结果；而失败原因（如「repo bitnami not found」）
  * 就在同一响应的 message 里，之前被丢掉，模型只能自己猜。
- * @param {string} cluster @param {string} name
- * @param {'install' | 'upgrade' | 'uninstall' | 'rollback'} action
+ * @param {string} cluster @param {string} name @param {'install' | 'upgrade' | 'uninstall' | 'rollback'} action
+ * @param {string} namespace ns 作用域状态键：后端键含 ns，跨 ns 同名 release 状态互不串台
  * @param {AbortSignal | undefined} [signal]
  * @returns {Promise<{ status: string; message?: string }>}
  */
-export async function helmActionStatus(cluster, name, action, signal) {
-  /** @type {{ status: string; message?: string }} */
-  let last = { status: 'processing' }
+export async function helmActionStatus(cluster, name, action, namespace, signal) {
+  /** @type {{ status: string; message?: string } | null} */
+  let last = null
+  // 轮次上界不是时限——request() 不自持超时,上游挂起时单拍挂到 undici
+  // headersTimeout,「≤6 轮 × 1.5s」名存实亡,写已落地而结果长时间不可见。
+  // 总预算 12s（6×1.5s 轮询 + 3s 单拍 IO 余量）,每拍按剩余额度夹逼
+  // （wait_rollout  / drain同意图,本路是漏做的第三处,现拉齐）
+  const deadline = Date.now() + 12_000
   for (let i = 0; i < 6; i++) {
-    if (i > 0) await sleep(1500, signal)
+    if (i > 0) {
+      if (deadline - Date.now() <= 0) break
+      await sleep(1500, signal)
+    }
+    const remain = deadline - Date.now()
+    if (remain <= 0) break
     try {
       const { status, body } = await request(cluster, 'GET', '/helm/action/status', {
-        params: { name, action },
-        signal,
+        params: { name, action, namespace },
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(remain)]) : AbortSignal.timeout(remain),
       })
       if ((status === 200 || status === 202) && body && typeof body === 'object') {
         const b = /** @type {{ status?: string; message?: string }} */ (body)
@@ -491,7 +519,12 @@ export async function helmActionStatus(cluster, name, action, signal) {
     }
     if (signal?.aborted) break
   }
-  return last
+  // abort 与「读不到」语义分开（与 drain 等待循环同口径）：首轮就被取消
+  // 不许转述成「后端连续报错」
+  if (signal?.aborted && !last) return { status: 'unknown', message: `已取消 ${action} 状态查询，动作结果未确认，请用 helm_releases 复查` }
+  // 6 轮/12s 预算内一次都没读到状态 ≠ processing：端点持续报错也报「进行中」是谎报，
+  // 模型会转述「还在跑」然后什么都不等。unknown + 原因让失败可见。
+  return last ?? { status: 'unknown', message: `读取 ${action} 状态失败或超出 12s 轮询预算（端点报错/挂起/一直 404），无法确认结果，请用 helm_releases 复查` }
 }
 
 /**
@@ -501,8 +534,17 @@ export async function helmActionStatus(cluster, name, action, signal) {
  */
 export function helmTriggered(status, body) {
   if (status >= 300) {
-    const b = body && typeof body === 'object' ? /** @type {{ message?: string }} */ (body) : {}
-    throw new Error(typeof b.message === 'string' ? b.message : `helm 请求失败（HTTP ${status}）`)
+    // Go 端多数错误走 http.Error 明文（"release: not found"、"404 page not
+    // found"），只认 JSON {message} 时同步失败全被报成裸「HTTP nnn」——helm_upgrade
+    // 描述明确让模型拿错误文本判「release 不存在=未落库」，明文必须进错误。
+    // 先试 JSON（后端若哪天回结构化消息优先它），否则取可打印明文
+    let msg = ''
+    if (typeof body === 'string') msg = body.trim().slice(0, 300)
+    else if (body && typeof body === 'object') {
+      const m = /** @type {{ message?: unknown }} */ (body).message
+      if (typeof m === 'string') msg = m.trim().slice(0, 300)
+    }
+    throw new Error(msg || `helm 请求失败（HTTP ${status}）`)
   }
   return { triggered: true }
 }
@@ -520,17 +562,22 @@ export async function safe(fn) {
 /** K8s quantity → 数值（cpu 毫核归一为核，内存归一为字节） */
 /** @type {Record<string, number>} */
 export const QTY_MULT = {
-  '': 1, n: 1e-9, u: 1e-6, m: 1e-3, k: 1e3, M: 1e6, G: 1e9, T: 1e12, P: 1e15,
-  Ki: 1024, Mi: 1024 ** 2, Gi: 1024 ** 3, Ti: 1024 ** 4, Pi: 1024 ** 5,
+  '': 1, n: 1e-9, u: 1e-6, m: 1e-3, k: 1e3, K: 1e3, M: 1e6, G: 1e9, T: 1e12, P: 1e15, E: 1e18,
+  Ki: 1024, Mi: 1024 ** 2, Gi: 1024 ** 3, Ti: 1024 ** 4, Pi: 1024 ** 5, Ei: 1024 ** 6,
 }
 /** @param {string | undefined} v @returns {number | null} */
 export function parseQty(v) {
   if (!v) return null
-  const m = /^([0-9]+(?:\.[0-9]+)?)([A-Za-z]*)$/.exec(v.trim())
+  // 与 web/src/lib/format.ts同口径——补科学计数(1e9)与 Ei;
+  // 旧表漏解析时下游把 null 当「没声明该维度」,1GB 承诺从水位链静默蒸发;
+  // hasOwn 防 '1constructor' 命中原型链(同 ca9cf7f web 侧纪律)
+  const m = /^([0-9]+(?:\.[0-9]+)?)(?:e([+-]?[0-9]+))?([A-Za-z]*)$/i.exec(v.trim())
   if (!m) return null
-  const suffix = m[2]
-  const mult = suffix === undefined ? undefined : QTY_MULT[suffix]
-  return mult === undefined ? null : Number(m[1]) * mult
+  const suffix = m[3]
+  const mult = suffix !== undefined && Object.hasOwn(QTY_MULT, suffix) ? QTY_MULT[suffix] : undefined
+  if (mult === undefined) return null
+  const exp = m[2] !== undefined && m[2] !== '' ? Number(m[2]) : 0
+  return Number(m[1]) * 10 ** exp * mult
 }
 
 /**
@@ -539,16 +586,23 @@ export function parseQty(v) {
  * @returns {Promise<NodeMetric[] | null>}
  */
 export async function listNodeMetrics(cluster, signal) {
+  // 此前任意失败(403 RBAC/429/5xx/超时)一律塌成 null,上层据此宣称
+  // 「metrics-server 不可用」——RBAC 受限集群被开「重装监控」的错误处方。
+  // 现契约:双 404=API 组未注册→null;其余错误上抛,由调用方按错误文本降级并区分口径
+  let firstErr
   try {
     const r = /** @type {{ items: NodeMetric[] }} */ (await list(cluster, '/apis/metrics.k8s.io/v1/nodes', {}, signal))
     return r.items
-  } catch {
-    try {
-      const r = /** @type {{ items: NodeMetric[] }} */ (await list(cluster, '/apis/metrics.k8s.io/v1beta1/nodes', {}, signal))
-      return r.items
-    } catch {
-      return null
-    }
+  } catch (e) {
+    firstErr = e
+  }
+  if (!(firstErr instanceof BackendError) || firstErr.status !== 404) throw firstErr
+  try {
+    const r = /** @type {{ items: NodeMetric[] }} */ (await list(cluster, '/apis/metrics.k8s.io/v1beta1/nodes', {}, signal))
+    return r.items
+  } catch (e2) {
+    if (e2 instanceof BackendError && e2.status === 404) return null
+    throw e2
   }
 }
 
