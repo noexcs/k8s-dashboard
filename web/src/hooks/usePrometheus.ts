@@ -35,8 +35,9 @@ export function writePromConfig(cluster: string, c: PromConfig | null): boolean 
   return removeLs(KEY(cluster))
 }
 
-/** base 路径：ns/svc 模式经集群 API 代理（前缀 /clusters/:c，headlamp-server 透传）；url 模式直连 */
+/** base 路径：url 模式直连（卡内「以 URL 为准」的承诺）；ns/svc 模式经集群 API 代理（前缀 /clusters/:c，headlamp-server 透传）。F36-P2：两填时 URL 赢——旧实现 ns+svc 先 return，url 分支永不可达，用户照提示填直连 URL 徽标仍不可达且零提示。 */
 function promBase(cluster: string, cfg: PromConfig): string {
+  if (cfg.url) return cfg.url.replace(/\/$/, '')
   if (cfg.ns && cfg.svc) {
     const port = cfg.port || 'http'
     const svc = port === 'http' ? `http:${cfg.svc}` : `${cfg.svc}:${port}`

@@ -100,6 +100,9 @@ export function AIServiceCard() {
     setTestState('busy')
     try {
       const r = await fetch('/ai/notify-test', { method: 'POST' })
+      // F36-P3:反代 502 HTML 下裸 json() 抛 SyntaxError,红字「Unexpected token」
+      // 把「服务没起来」指认成「解析出错」(同文件 listItems/cfgQ 已是正确姿势)
+      if (!r.ok) throw new Error(`HTTP ${r.status}`)
       const d = (await r.json()) as { ok?: boolean; error?: string }
       if (gen !== testGenRef.current) return
       // ✗ 必须能指认原因：webhook 端错误在服务体 error 里，裸 ✗ 等于把人送回试错循环
@@ -244,13 +247,19 @@ export function AIServiceCard() {
   const clearNewProbe = () => {
     // F9-P3:清槽同时推进代际号——慢探测在途时取消/保存,晚到结果不得盖回重开的空表单
     probeGenRef.current.new = (probeGenRef.current.new ?? 0) + 1
+    // F36-P3:编辑既有 Provider 改址触发的自动探测写 pTests[id] 槽,取消同样得清——
+    // 曾只剔 'new',行上永久挂着已放弃草稿地址的「可用/失败」结论(假可用漏修、
+    // 假失败诱发重填密钥);id 代际同推,晚到落笔被拦
+    const editing = provForm?.id
+    if (editing) probeGenRef.current[editing] = (probeGenRef.current[editing] ?? 0) + 1
     // F13-P3:sig 同步作废——只清结果不清 sig,重开表单填同址网关会被去重闸永久静默
     // (闭包事件期调用,probeSigRef 彼时已初始化,无 TDZ)
     probeSigRef.current = ''
     setPTests(m => {
-      if (!m.new) return m
-      const { new: _omit, ...rest } = m
-      return rest
+      const rest = { ...m }
+      if (editing) delete rest[editing]
+      delete rest.new
+      return Object.keys(rest).length === Object.keys(m).length ? m : rest
     })
   }
   const [confirmDel, setConfirmDel] = useState('')
@@ -270,6 +279,7 @@ export function AIServiceCard() {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ ...patch, ...actorPatch() }),
     })
+    if (!r.ok) return `HTTP ${r.status}`
     const d = (await r.json()) as { ok?: boolean; error?: string }
     return d.ok ? '' : (d.error ?? `HTTP ${r.status}`)
   }
@@ -291,6 +301,7 @@ export function AIServiceCard() {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ baseUrl: arg.baseUrl, apiKey: arg.apiKey ?? '__KEEP__', api: arg.api, ...(arg.id ? { id: arg.id } : {}) }),
       })
+      if (!r.ok) throw new Error(`HTTP ${r.status}`)
       const d = (await r.json()) as { ok?: boolean; error?: string; models?: ProvModel[] }
       if (stale()) return d
       setPTests(m => ({ ...m, [slot]: d.ok ? { state: 'ok', models: d.models ?? [] } : { state: 'fail', err: d.error ?? '' } }))

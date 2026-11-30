@@ -491,10 +491,12 @@ function HelmDetailPage({ cluster, ns, name }: { cluster: string; ns: string; na
           {release.chart?.metadata?.version} · {tf('sys:revN', { n: release.version })}
         </span>
         <div className="ml-auto flex items-center gap-2">
+          {/* F36-P3：data 在场就不禁——成功读到的历史被一次 refreshAll 失败掀掉钮、
+              谎称「读取失败」（History tab 全表在屏，两套矛盾叙述；头部钮是修订选择器唯一入口） */}
           <Button
             variant="outline"
-            disabled={busy || !!historyError || history.length < 2}
-            title={historyError ? t('sys:historyFailed') : history.length < 2 ? t('sys:onlyOneRevision') : t('sys:rollbackToHistory')}
+            disabled={busy || history.length < 2}
+            title={history.length < 2 ? (historyError ? t('sys:historyFailed') : t('sys:onlyOneRevision')) : t('sys:rollbackToHistory')}
             onClick={() => setRollbackOpen(true)}
           >
             <RotateCcw className="size-3" />
