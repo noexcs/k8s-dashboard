@@ -3,6 +3,7 @@ import type { Entry } from './strings'
 
 export const STRINGS_NSQ: Record<string, Entry> = {
   'nsq:noQuota': { zh: '无配额', en: 'No quota' },
+  'nsq:loadFailed': { zh: '配额读取失败：{msg}', en: 'Failed to load quota: {msg}' },
   'nsq:loading': { zh: '正在读取命名空间配额…', en: 'Loading namespace quota…' },
 
   // 指标名（芯片内极小字号，中文保持短词）

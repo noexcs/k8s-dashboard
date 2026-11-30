@@ -119,17 +119,15 @@ export function NsQuotaChip() {
   const route = parseRouteNs(location.pathname)
 
   const { cluster, ns } = route ?? {}
-  const { data: quota, isPending } = useQuery({
+  const { data: quota, isPending, isError, error: quotaError } = useQuery({
     queryKey: ['quota', cluster, ns],
     enabled: !!cluster && !!ns,
     staleTime: 30_000,
+    // F40-F2:旧 catch 把 403/5xx 吞成 data=null → 渲染肯定性断言「无配额」,
+    // 用户据此扩容必被 API 拒;错误照 throw,UI 按 isError 落中性「-」
     queryFn: async (): Promise<Quota | null> => {
-      try {
-        const res = await list<Quota>(cluster!, `/api/v1/namespaces/${encodeURIComponent(ns!)}/resourcequotas`)
-        return res.items[0] ?? null // 一个 ns 通常只有一个 ResourceQuota，多余的不展示
-      } catch {
-        return null // 无权限 / 子资源不可用：不打扰用户
-      }
+      const res = await list<Quota>(cluster!, `/api/v1/namespaces/${encodeURIComponent(ns!)}/resourcequotas`)
+      return res.items[0] ?? null // 一个 ns 通常只有一个 ResourceQuota，多余的不展示
     },
   })
 
@@ -181,8 +179,16 @@ export function NsQuotaChip() {
 
       {isPending && <Skeleton className="h-3 w-24 rounded-sm" aria-label={t('nsq:loading')} />}
 
-      {/* 取不到 / 没有配额 / 配额里没有我们展示的资源类型 → 统一「无配额」小字 */}
-      {!isPending && bars.length === 0 && (
+      {/* F40-F2:读取失败落中性「-」+病因 title(NsStatsCell:119 同口径),
+          不得与「确证没配额」共用肯定性文案 */}
+      {!isPending && isError && (
+        <span className="pr-1 text-xs text-muted-foreground" title={tf('nsq:loadFailed', { msg: quotaError instanceof Error ? quotaError.message : String(quotaError ?? '') })}>
+          -
+        </span>
+      )}
+
+      {/* 没有配额 / 配额里没有我们展示的资源类型 → 统一「无配额」小字 */}
+      {!isPending && !isError && bars.length === 0 && (
         <span className="pr-1 text-xs text-muted-foreground" title={tf('nsq:noQuotaTitle', { ns })}>
           {t('nsq:noQuota')}
         </span>

@@ -2124,8 +2124,10 @@ function SaPermsCard({ cluster, ns, name }: { cluster: string; ns: string; name:
             <div className="mb-2 text-[13px] text-muted-foreground">{tf('rbac:saBindingsCount', { n: rows.length })}</div>
             <div className="space-y-1">
               {rows.map((r, i) => {
-                const bDef = RESOURCE_MAP[r.bindingKind]
-                const rDef = RESOURCE_MAP[r.roleKind]
+                // F40-F3:渲染侧与 :2098 查询侧同一 hasOwn 判定——只收口一半会让原型成员
+                // kind 行查询判未知(恒 pending)+渲染判已知(rDef 真值)→ 永久骨架+假链接
+                const bDef = Object.hasOwn(RESOURCE_MAP, r.bindingKind) ? RESOURCE_MAP[r.bindingKind] : undefined
+                const rDef = Object.hasOwn(RESOURCE_MAP, r.roleKind) ? RESOURCE_MAP[r.roleKind] : undefined
                 const roleNs = rDef?.scope === 'cluster' ? 'cluster' : r.bindingNs
                 const rq = roleQs[i]
                 return (

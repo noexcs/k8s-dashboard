@@ -49,6 +49,7 @@ import {
   MessageSquareText,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { parseQty } from "@/lib/format"
 import { readLs, writeLs } from "@/lib/storage"
 import { t, tf } from "@/i18n"
 import type { Col } from "@/resources/registry"
@@ -287,7 +288,9 @@ function Pagination<T extends K8sObject>({
             <DropdownMenuSeparator />
             {table
               .getAllLeafColumns()
-              .filter(c => c.id !== "select")
+              // F40-F7:按「可隐藏」滤而非只滤 select id——ask 尾列(enableHiding:false)
+              // 此前挂着未翻译内部 id「ask」进面板,恒勾选且被 table-core 守卫点不动
+              .filter(c => c.getCanHide())
               .map(col => (
                 <DropdownMenuCheckboxItem
                   key={col.id}
@@ -551,8 +554,19 @@ export function ResourceDataTable<T extends K8sObject>({
       }
       if (col.value) {
         // 按首个非空值判定数字/文本排序（v9：字段名 sortFn）
+        // F40-F1:quantity 列(cpu/mem/capacity 恒串如 "10"/"1Gi")typeof 采样恒落 text,
+        // 字典序把「10 核」排「8 核」前;标了 sort:'quantity' 的列走 parseQty 数值比较,
+        // 解析不出(缺值/坏串)沉底,不冒充可比数字
         const sample = rowsRef.current.find(r => col.value!(r) != null)
-        def.sortFn = sample != null && typeof col.value!(sample) === "number" ? "numeric" : "text"
+        const qty = (v: unknown) => (typeof v === "number" ? v : typeof v === "string" ? parseQty(v) : null)
+        const quantitySort: ColumnDef<typeof features, T>['sortFn'] = (a, b, cid) =>
+          (qty(a.getValue(cid)) ?? -Infinity) - (qty(b.getValue(cid)) ?? -Infinity)
+        def.sortFn =
+          col.sort === "quantity"
+            ? quantitySort
+            : sample != null && typeof col.value!(sample) === "number"
+              ? "numeric"
+              : "text"
         if (col.filter) def.filterFn = col.filter === "select" ? "inSelected" : "includesString"
       }
       return def

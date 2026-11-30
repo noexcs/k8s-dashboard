@@ -115,6 +115,9 @@ export interface Col<T extends K8sObject = K8sObject> {
   align?: 'left' | 'right'
   /** 排序/筛选用的原始值；不填 = 该列不可排序/筛选（ResourceDataTable 读取） */
   value?: (o: T) => string | number | undefined
+  /** F40-F1:k8s Quantity 字符串列(cpu/mem/capacity)标 'quantity' 走数值排序——
+      自动采样 typeof 对串恒 text,「10 核」会排「8 核」前 */
+  sort?: 'quantity'
   /** 列筛选形态：select = 低基数字段用取值复选列表；缺省 text = 子串输入 */
   filter?: 'text' | 'select'
   /** 表头说明 tooltip 的 i18n key（N2/N4）：口径类列（用量等）悬停一句，不弹窗不遮行 */
@@ -497,7 +500,7 @@ const pvcCols: Col<PvcDoc>[] = [
   { key: 'ns', label: 'res:colNs', width: '100px', value: o => o.metadata.namespace, filter: 'select', render: o => cell(o.metadata.namespace, 'text-muted-foreground') },
   // #8 与 PV 表同色:Bound 绿 / Pending 琥珀 / Lost 兜底(同 phaseTone 口径)
   { key: 'phase', label: 'res:colPhase', width: '80px', value: o => o.status?.phase, filter: 'select', render: o => cell(o.status?.phase, toneText[phaseTone(o.status?.phase)]) },
-  { key: 'cap', label: 'res:colCapacity', width: '70px', align: 'right', value: pvcCapText, filter: 'text', render: o => cell(pvcCapText(o), 'font-mono text-xs whitespace-nowrap') },
+  { key: 'cap', label: 'res:colCapacity', width: '70px', align: 'right', value: pvcCapText, sort: 'quantity', filter: 'text', render: o => cell(pvcCapText(o), 'font-mono text-xs whitespace-nowrap') },
   // 「这个申请占的是哪块盘」= PV claim 列的镜像(存储报告 ③-6 后半),紧邻状态/容量;未绑定 '-'
   {
     key: 'volume', label: 'sc:colVolume', width: '150px',
@@ -511,7 +514,7 @@ const pvcCols: Col<PvcDoc>[] = [
 const pvCols: Col<PersistentVolume>[] = [
   { key: 'name', label: 'res:colName', value: o => o.metadata.name, filter: 'text', render: o => <span className="min-w-0 truncate font-medium" title={o.metadata.name}>{o.metadata.name}</span> },
   { key: 'phase', label: 'res:colPhase', width: '90px', value: o => o.status?.phase, filter: 'select', render: o => cell(o.status?.phase, toneText[phaseTone(o.status?.phase)]) },
-  { key: 'cap', label: 'res:colCapacity', width: '70px', align: 'right', value: o => o.spec?.capacity?.storage, filter: 'text', render: o => cell(o.spec?.capacity?.storage, 'font-mono text-xs') },
+  { key: 'cap', label: 'res:colCapacity', width: '70px', align: 'right', value: o => o.spec?.capacity?.storage, sort: 'quantity', filter: 'text', render: o => cell(o.spec?.capacity?.storage, 'font-mono text-xs') },
   // 「这块盘是谁的」= PV 最重要的事实(存储报告 ③-6),紧邻容量/状态; Released 也链得到
   {
     key: 'claim', label: 'sc:colClaim', width: '150px',
@@ -573,8 +576,8 @@ const nodeCols: Col<Node>[] = [
     key: 'memUsage', label: 'res:colMemUsage', width: '70px', align: 'right',
     render: o => <NodeUsageCell name={o.metadata.name} usageKey="memory" capacity={o.status?.capacity?.memory} />,
   },
-  { key: 'cpu', label: 'res:colCpu', width: '50px', align: 'right', value: o => o.status?.capacity?.cpu, filter: 'text', render: o => cell(o.status?.capacity?.cpu, 'font-mono text-xs') },
-  { key: 'mem', label: 'res:colMemory', width: '70px', align: 'right', value: o => o.status?.capacity?.memory, filter: 'text', render: o => cell(o.status?.capacity?.memory, 'font-mono text-xs') },
+  { key: 'cpu', label: 'res:colCpu', width: '50px', align: 'right', value: o => o.status?.capacity?.cpu, sort: 'quantity', filter: 'text', render: o => cell(o.status?.capacity?.cpu, 'font-mono text-xs') },
+  { key: 'mem', label: 'res:colMemory', width: '70px', align: 'right', value: o => o.status?.capacity?.memory, sort: 'quantity', filter: 'text', render: o => cell(o.status?.capacity?.memory, 'font-mono text-xs') },
   { key: 'age', label: 'res:colAge', width: '60px', align: 'right', value: o => o.metadata.creationTimestamp, render: o => cell(age(o.metadata.creationTimestamp), 'text-xs text-muted-foreground') },
 ]
 const namespaceCols: Col<Namespace>[] = [

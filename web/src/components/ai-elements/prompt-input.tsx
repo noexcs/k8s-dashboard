@@ -137,8 +137,17 @@ export function PromptInput({
             f.type.startsWith('text/') || f.type === '' || /\.(ya?ml|json|md|txt|log|csv)$/.test(name)
           if (textLike && f.size <= MAX_ATTACH_BYTES) {
             try {
-              const t = await f.text()
-              content = t.includes('\uFFFD') ? null : t // 替换符 = 二进制被误标为文本
+              // F40-F5:f.text() 走 OS 读,iCloud 未本地化/挂死网络盘可永不 settle——
+              // 无超时则 finally 不跑、pendingCount 恒 >0、发送钮无出口永久置灰。
+              // 10s 超时按「仅文件名」收尾(与超限同形态),计数必归零
+              const timeout = Promise.withResolvers<never>()
+              const timer = setTimeout(() => timeout.reject(new Error('attach-read-timeout')), 10_000)
+              try {
+                const t = await Promise.race([f.text(), timeout.promise])
+                content = t.includes('\uFFFD') ? null : t // 替换符 = 二进制被误标为文本
+              } finally {
+                clearTimeout(timer)
+              }
             } catch {
               content = null
             }
@@ -305,6 +314,12 @@ export function PromptInput({
                 <span className="hidden items-center gap-1 text-[11px] text-muted-foreground md:flex">
                   {t('ai:busyInputHint')}
                 </span>
+              ) : pendingCount > 0 ? (
+                // F40-F4:在途读取期回车同被提交守卫吞——键帽位如实改字(审计#7 同口径),
+                // 原因文案不能只藏钮的 tooltip(键盘用户拿不到)
+                <span className="hidden items-center gap-1 text-[11px] text-muted-foreground md:flex">
+                  {t('ui:attachReading')}
+                </span>
               ) : (
                 <span className="hidden items-center gap-1 text-[11px] text-muted-foreground md:flex">
                   <Kbd className="h-4 text-[10px]">Enter</Kbd> {t('ui:kbdSend')} ·{' '}
@@ -343,8 +358,8 @@ export function PromptInput({
         </InputGroupAddon>
       </InputGroup>
       {/* compact 窄容器（dock 420px）放不下 addon 行提示（md: 是视口断点不随容器）：流式期 busy 提示独立一行 */}
-      {compact && busy && (
-        <p className="mt-1 text-[11px] text-muted-foreground">{t('ai:busyInputHint')}</p>
+      {compact && (busy || pendingCount > 0) && (
+        <p className="mt-1 text-[11px] text-muted-foreground">{busy ? t('ai:busyInputHint') : t('ui:attachReading')}</p>
       )}
     </form>
   )
