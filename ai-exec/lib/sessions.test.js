@@ -1,0 +1,78 @@
+// SessionRegistry 容量闸回归（F27-P1）：插入侧逐出永不许选中刚插入、已交给
+// 调用方的那条——自逐出=把 dispose 过的会话 return 出去，run 静默空转、abort
+// 失效。F26-P3 的 while 重写与 54de2c8 的插入侧闸都踩过这里，固化钉死。
+// 只测容量闸的纯账目逻辑（records/_put/_evictIfFull），不构造真 AgentSession。
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+import { SessionRegistry } from './sessions.js'
+import { config } from './config.js'
+
+/** 假记录：只需 isStreaming / dispose / lastActivity 三个闸读得的字段（形状不符
+ * SessionRecord 的 AgentSession 类型,测试直连闸逻辑,统一按 any 注入） */
+let seq = 0
+/** @param {boolean} streaming @returns {any} */
+function mk(streaming) {
+  const id = `s${seq++}`
+  const rec = {
+    id,
+    lastActivity: Date.now(),
+    session: {
+      isStreaming: streaming,
+      disposed: false,
+      dispose() {
+        this.disposed = true
+      },
+    },
+  }
+  return rec
+}
+
+test('F27-P1 全 busy 时插入新会话：不自逐出，新会话存活且未 dispose（软超限）', () => {
+  const reg = new SessionRegistry()
+  const max = config.maxActiveSessions
+  for (let i = 0; i < max; i++) {
+    const r = mk(true)
+    reg.records.set(r.id, r)
+  }
+  const fresh = mk(false)
+  reg._put(fresh)
+  assert.equal(reg.records.has(fresh.id), true, '新会话必须留在注册表（abort/peek 依赖）')
+  assert.equal(fresh.session.disposed, false, '新会话不得被 dispose')
+  assert.equal(reg.records.size, max + 1, '全 busy 允许软超限一条')
+  for (const r of reg.records.values()) assert.equal(/** @type {any} */ (r).session.disposed, false)
+})
+
+test('并发风暴越限后恢复空闲：循环缩回 ≤max，victim 为最旧 idle', () => {
+  const reg = new SessionRegistry()
+  const max = config.maxActiveSessions
+  const recs = []
+  for (let i = 0; i < max + 2; i++) recs.push(mk(false))
+  recs.forEach((r, i) => {
+    r.lastActivity = 1000 + i
+    reg.records.set(r.id, r)
+  })
+  reg._evictIfFull()
+  assert.equal(reg.records.size, max, '超限必须循环缩回到上限')
+  assert.equal(recs[0].session.disposed, true, '最旧 idle 先逐出')
+  assert.equal(recs[1].session.disposed, true, '次旧 idle 第二个逐出')
+  assert.equal(recs[recs.length - 1].session.disposed, false, '最新一条不动')
+})
+
+test('插入侧逐出选最旧的旧 idle，而不是新插入的更“旧”缺省', () => {
+  const reg = new SessionRegistry()
+  const max = config.maxActiveSessions
+  const olds = []
+  for (let i = 0; i < max; i++) {
+    const r = mk(false)
+    r.lastActivity = 1000 + i
+    reg.records.set(r.id, r)
+    olds.push(r)
+  }
+  const fresh = mk(false)
+  fresh.lastActivity = 999 // 故意比所有旧记录都旧：LRU 若盲选会咬中新会话
+  reg._put(fresh)
+  assert.equal(olds[0].session.disposed, true, '逐出的是最旧旧记录')
+  assert.equal(fresh.session.disposed, false, '新插入的永不被逐出')
+  assert.equal(reg.records.size, max)
+})

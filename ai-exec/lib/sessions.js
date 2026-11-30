@@ -163,7 +163,12 @@ export class SessionRegistry {
     // F25-P3:容量闸只在 acquire 入口查——并发冷加载全部越过入口后 _put 无闸
     // 无限 set（max=3 并发 6 → size 6，每个常驻 AgentSession 背着
     // ResourceLoader+闭包）。插入侧超限即逐出最旧 idle，与入口闸同 rule
-    if (this.records.size > config.maxActiveSessions) this._evictIfFull()
+    // F27-P1:必须排除刚插入的这条——其余全 busy（挂审批门的 parked run
+    // isStreaming 也为真）时唯一 idle 候选就是它自己,自逐出=把 dispose 过的
+    // 会话 return 给 handleChat:run 照跑（LLM 真被调、消息落盘、写工具过门）
+    // 但事件进不了 adapter → 用户端空白回复无错误帧,peek 未命中 → abort 失效。
+    // 全 busy 时宁可软超限一条,也不 dispose 已交付调用方的会话
+    if (this.records.size > config.maxActiveSessions) this._evictIfFull(rec.id)
   }
 
   /** @private */
@@ -225,14 +230,20 @@ export class SessionRegistry {
     return { session, id, clusterRef, permRef, sseRef, lastActivity: Date.now(), owner: null }
   }
 
-  /** 超出上限时淘汰最久未用的空闲会话（busy 的不动） */
-  _evictIfFull() {
+  /**
+   * 超出上限时淘汰最久未用的空闲会话（busy 的不动）。
+   * @param {string} [excludeId] 刚插入的 id（_put 传入）：永不逐出，见 _put F27-P1
+   */
+  _evictIfFull(excludeId) {
     // F26-P3:单发逐出只消化 1 条越限——并发风暴越限后（如 6 条 streaming 转 idle
     // 再插入）size 永久停在超限值,与模块头「常驻 ≤ maxActiveSessions」承诺不符;
-    // 循环到 ≤max。入口闸 size==max 时循环条件不成立,原「预腾 1 位」语义不变
+    // 循环到 ≤max。
+    // F27-P1（更正本注释旧稿的失实说法）:入口闸 size==max 时旧逻辑逐 1「预腾位」,
+    // while 版不再逐——腾位挪到插入侧（victim 同为最旧 idle,只是时机在建会话后,
+    // 瞬态 max+1）;全 busy 时两版都腾不出位,现版选择软超限
     while (this.records.size > config.maxActiveSessions) {
       const idle = [...this.records.values()]
-        .filter((r) => !r.session.isStreaming)
+        .filter((r) => !r.session.isStreaming && r.id !== excludeId)
         .sort((a, b) => a.lastActivity - b.lastActivity)
       const victim = idle[0]
       if (!victim) return
