@@ -882,8 +882,14 @@ export function buildInsightTools(clusterRef) {
             let broken = false
             // F42-P2:services 维读不到时 svcNames 为空集,逐条断言「引用不存在的服务
             // …流量必失败」是把读故障谎报成断链根因;endpoints 维同理不得断「没人接」。
-            // 两维各闸各段,一维坏不连坐另一维的确实结论
-            for (const svc of svcReadFailed ? [] : new Set(refs)) {
+            // 两维各闸各段,一维坏不连坐另一维的确实结论。
+            // F42Exec 复核 P3:refs 取自 ingress 自身 spec 不依赖 services 维——旧式空环
+            // 让有 rules 的 ingress 打出「后端 无 http 后端」事实性错句,改逐条「未校验」
+            for (const svc of new Set(refs)) {
+              if (svcReadFailed) {
+                backends.push(`${svc}=未校验（services 维读取失败）`)
+                continue
+              }
               if (!svcNames.has(svc)) {
                 broken = true
                 bad('ingress', name, `后端引用本命名空间不存在的服务 service/${svc}（DNS 解析不到，流量必失败）`)

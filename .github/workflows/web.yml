@@ -49,6 +49,11 @@ jobs:
       - name: Build offline image
         run: docker build -f Dockerfile.local -t k8s-dash:ci .
 
+      - name: Build release image (digest-pinned bases)
+        # F42Infra 复核 P3:发布 Dockerfile 的钉版 base(alpine:3.24.4/golang:1.27.3/
+        # node:22)tag+digest 此前无任何验证方,CI 有网即成事实闸
+        run: docker build -f Dockerfile -t k8s-dash:rel .
+
       - name: Assert image contents
         run: |
           docker run --rm --entrypoint sh k8s-dash:ci -c '
@@ -56,4 +61,10 @@ jobs:
             test -f /headlamp/frontend/index.html &&
             test -d /opt/ai-exec/lib &&
             ! ls /opt/ai-exec/lib/*.test.js >/dev/null 2>&1
+          '
+          # F42Infra 复核 P3:不只证文件在——node 与真实 ENTRYPOINT 可执行(断言
+          # 本身走 --entrypoint sh,绕不开 ENTRYPOINT 就得显式测它)
+          docker run --rm --entrypoint sh k8s-dash:ci -c '
+            command -v node &&
+            test -x /headlamp/entrypoint.sh
           '

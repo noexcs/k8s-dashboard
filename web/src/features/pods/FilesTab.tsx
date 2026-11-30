@@ -106,10 +106,12 @@ export function FilesTab({
   // 上传完成时要判断「用户还停在这个目录」（闭包里的 path 是上传开始时的旧值）
   const viewPathRef = useRef(path)
   viewPathRef.current = path
-  // F42-P3:上传目标文件身份(path+name)在闭包定死,但「上传中」toast 与完成后的
-  // 列表刷新都落在**当前**容器视图——上传在途切容器,成功 toast「xx 已上传」指的是
-  // 旧容器,列表刷新拉的却是新容器目录,谎报「xx 不在,但刚上传成功」。守卫比身份对
+  // F42Web 复核 P3:守卫必须比「当前视图活值」——旧写法 ref 与比对两端都取上传开始
+  // 时闭包值,恒真死代码,给后来人「身份已校验」的错误信心(入口 disabled 才是当时
+  // 唯一防线)。container/path 渲染期刷入 ref,收尾比 ref 现值
   const uploadTargetRef = useRef<{ container: string; path: string; name: string } | null>(null)
+  const liveViewRef = useRef({ container, path })
+  liveViewRef.current = { container, path }
   const FMAX = 64 * 1024 * 1024
   // 上传的 exec handle 存 ref：切走页面时由 cleanup 关闭（Q1#7 exec WS 无取消路径）
   const upExecRef = useRef<ExecHandle | null>(null)
@@ -296,18 +298,18 @@ export function FilesTab({
       }
       // F21-P3:上传成功但页面已卸载——幽灵「上传成功」toast 贴在他页,
       // 与同文件 download 的 mounted 门同纪律
-      // F42-P3:同纪律扩到「切容器」——成功 toast 只属上传开始时的那个容器视图
+      // F42-P3:同纪律扩到「切容器/切目录」——比 liveViewRef 现值(非闭包旧值),
+      // 成功 toast 与刷新只属上传开始时的那个视图;入口 disabled 是首道防线,此处兜底
+      const t0 = uploadTargetRef.current
       const sameView =
-        uploadTargetRef.current !== null &&
-        uploadTargetRef.current.container === container &&
-        uploadTargetRef.current.path === path &&
-        uploadTargetRef.current.name === file.name
+        t0 !== null &&
+        liveViewRef.current.container === t0.container &&
+        liveViewRef.current.path === t0.path &&
+        t0.name === file.name
       if (mountedRef.current && sameView) toast.success(tf('pods:filesUploaded', { name: file.name }))
       // F5-P3:曾用上传开始时的代数刷新——期间用户切目录再切回(loadGen 已前进),
       // 这次 load 被守卫静默作废:成功 toast 已弹、列表还是 mv 前旧账。
       // 仅当仍停在原目录时以当前代数刷新(作废其他在途 load)
-      // F42-P3:旧守卫只比 path——同 path 换容器必中,刷新拉新容器目录却弹
-      // 「上传成功」(文件在旧容器),谎报。守卫加 container 身份
       if (sameView && viewPathRef.current === path) void load(path, ++loadGen.current)
     } catch (e) {
       // F21-P3:卸载 cleanup close WS → onclose 必发 exit(null,'连接已断开') →

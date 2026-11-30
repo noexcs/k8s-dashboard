@@ -20,7 +20,12 @@ export function save(h) {
   // 尾 3 位随机熵（F1-P3）：纯 Date.now 时同毫秒两份交班同 id——get 新→旧、markAcked
   // 旧→新，ack 会写进旧档而新档 409 接班闸门永不生效
   const id = `h${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`
-  const line = JSON.stringify({ id, ts: new Date().toISOString(), ...h })
+  // F42Web 复核 P3:显式 ackedTs:null——listAll/listRecent 的 ackUnknown 判据是
+  // `ackedTs === undefined`(仅回写上线前的旧档该缺键)。旧写法新档不落键,新档全部
+  // 误标 ackUnknown:弹层「待接班」永久不可达、tooltip 谎报「早于回写上线」、
+  // 与深链页可点的「确认接班」口径相反。null 同时被 409 闸门(!doc.ackedTs)与
+  // web 真值判定正确吃下,markAcked 整档重写会覆盖为真时间戳
+  const line = JSON.stringify({ id, ts: new Date().toISOString(), ackedTs: null, ...h })
   appendFileSync(FILE, line + '\n')
   // 定条数轮换（MD 单份几 KB，50 份足够覆盖多集群数周的班次）
   if (existsSync(FILE)) {

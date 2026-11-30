@@ -170,7 +170,8 @@ export function useConfigConsumers(cluster: string, ns: string, kind: string, na
   const saWatch = useWatch<K8sObject>({
     cluster,
     path: `/api/v1/namespaces/${encodeURIComponent(ns)}/serviceaccounts`,
-    // 仅 Secret 卡且 Pod 直扫未命中 imagePull 时才扫(常见路径零额外 watch)
+    // 仅 Secret 卡扫(其它消费 kind 与 imagePullSecrets 无关);watch 常挂保证
+    // loading/error 判定诚实——条件化会产生「未观察」第三态,卡无从区分「无 SA」与「没看」
     enabled: tracked && kind === 'Secret',
   })
 
@@ -226,7 +227,8 @@ export function useConfigConsumers(cluster: string, ns: string, kind: string, na
   // error 常挂而旧门归 null,陈旧快照冒充「确证 0 引用」喂进删除确认框。
   // 错误门只看 tracked:失败即如实外带,卡片落报错条,引用数三态通道转「失败沉默」
   // (ResourceDetailPage:808「绝不猜 0」门自动生效),与 RepoChartsTab 失败可-export 同口径
-  const error = tracked ? podWatch.error : null
+  // F42Web 复核 P3:SA 维同纪律——读不到 SA ≠ 没有 SA 引用,insight epReadFailed 同闸
+  const error = tracked ? podWatch.error ?? saWatch.error : null
   return { workloads, pods, loading, error }
 }
 

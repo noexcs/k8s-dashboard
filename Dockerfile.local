@@ -1,7 +1,7 @@
 # Offline build variant: base images pinned to locally available tags
 # (docker.io 不可达时用 `docker build -f Dockerfile.local -t k8s-dashboard:dev .`；
 #  网络恢复后仍用主 Dockerfile 的 digest 锁定版本)。
-FROM alpine:3.20 AS image-base
+# F42Infra 复核 P3:原 `FROM alpine:3.20 AS image-base` 无引用,已删(F4 轮)
 
 # F42-P3:版本口径=与 backend/go.mod(go 1.26.0/toolchain 1.26.10)及 backend.yml
 # (go 1.26.*)同 minor 族——本文件是「本地可用 tag」离线变体,钉 patch 会破坏本意;
