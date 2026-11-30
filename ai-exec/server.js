@@ -38,7 +38,7 @@ import { activeLlm, ALLOW, effective, normalizeModelEntry, PROVIDER_APIS, readOv
 import { save as handoverSave, get as handoverGet, listRecent as handoverListRecent, listAll as handoverListAll, markAcked as handoverMarkAcked } from './lib/handover.js'
 import { listDaily } from './lib/daily.js'
 import { record as dispRecord, listLatest as dispList } from './lib/disposition.js'
-import { inspectCluster, listReports } from './lib/inspect.js'
+import { inspectCluster, listReports, CRIT_SECTIONS } from './lib/inspect.js'
 
 const registry = new SessionRegistry()
 
@@ -748,9 +748,8 @@ try {
       base.then(
         ({ diff, report }) => {
           // 后台扫描发现节点/负载级新异常必须能叫回离屏的值班（webhook 未配则 no-op）
-          // 叫人判据按段枚举（CrashLoop 在 abnormal-pods、批量失败在 failed-jobs——前缀猜会漏叫人）
-          const CRIT_SECTIONS = ['node-issues/', 'unready-workloads/', 'abnormal-pods/', 'failed-jobs/']
-          const crit = (diff?.added ?? []).filter(k => CRIT_SECTIONS.some(p => String(k).startsWith(p)))
+          // 叫人判据按段枚举（段名唯一真源=lib/inspect.js CRIT_SECTIONS，drift.test.js 闸失配）
+          const crit = (diff?.added ?? []).filter(k => CRIT_SECTIONS.some(p => String(k).startsWith(`${p}/`)))
           if (crit.length > 0) {
             // F35-P3:落盘失败随告警点名——只读盘时 /reports 与面板分叉,值班按链接
             // 核对旧轮会得出「现场没这些异常」的错误结论

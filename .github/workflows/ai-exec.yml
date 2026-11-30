@@ -1,0 +1,29 @@
+name: AI Exec
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  typecheck-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ai-exec/package-lock.json
+
+      - name: Typecheck, lint & test
+        working-directory: ai-exec
+        run: |
+          npm ci
+          npm run typecheck
+          npm run lint
+          npm test

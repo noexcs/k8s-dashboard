@@ -25,3 +25,7 @@ jobs:
         run: |
           npm ci
           npm run build
+
+      - name: Test
+        working-directory: web
+        run: npm test

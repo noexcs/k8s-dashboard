@@ -100,23 +100,11 @@ export async function buildClusterReport(cluster, signal) {
   // 落盘（只有全维失败才整份拒收）,若不点名降级段,段内存量异常会被 diff 说成
   // 「已恢复」、下轮恢复再计「新增」触发 webhook 假叫修。degradedSections 与
   // truncatedSections 同型随报告落盘,diff 两侧据此排除。
-  /** @type {{ [dim: string]: string[] }} */
   // F20-P1:键=attemptAll 的 label 实值(deployments/statefulsets/…非变量名)——
   // 曾用变量名 deps/sts/ds/cron/quotas/secrets 作键,`?? []` 把 6/10 维度的降级
   // 静默吞掉,unready-workloads(最大段/唯一 CRIT)三个来源维全部零保护、
-  // 假恢复/假叫修实测复现。label 改动必须同步此表(单一真源)。
-  const DIM_SECTIONS = {
-    deployments: ['unready-workloads'],
-    statefulsets: ['unready-workloads'],
-    daemonsets: ['unready-workloads'],
-    jobs: ['failed-jobs', 'running-jobs'],
-    cronjobs: ['suspended-crons'],
-    pods: ['abnormal-pods'], // F19-P2:running-jobs 纯由 jobs 数据计算(inspect.js runningJobsAll),不吃 pods——曾挂 pods 使数据完好的段被双向假报
-    nodes: ['node-issues'],
-    events: ['warning-events'],
-    resourcequotas: ['quota-pressure'],
-    'tls-secrets': ['tls-certs-expiring'],
-  }
+  // 假恢复/假叫修实测复现。失配由 drift.test.js 静态闸拦(label==键、值==段 id),
+  // 不再靠本注释口头约定。
   /** @type {Set<string>} */
   const degraded = new Set()
   let dimsFailed = 0
@@ -349,6 +337,27 @@ export function findingKey(/** @type {{id:string}} */ f, /** @type {{ns?:string,
   const extra = f.id === 'warning-events' ? `|${e.reason ?? ''}` : ''
   return `${f.id}/${e.ns ?? ''}/${e.kind ?? ''}/${e.name ?? ''}${extra}`
 }
+
+/**
+ * 叫人段全集（webhook 判据）。与 findings 段 id、DIM_SECTIONS 值同族事实，
+ * 收在段名的唯一真源模块；失配由 drift.test.js 拦——曾放 server.js 手抄，
+ * 段改名会让 webhook 静默不叫（fail-open 且无人知）。
+ */
+export const CRIT_SECTIONS = ['node-issues', 'unready-workloads', 'abnormal-pods', 'failed-jobs']
+
+/** 降级维度 → 受影响段（键=attemptAll label 实值；见 buildClusterReport F20-P1 注释与 drift.test.js） */
+export const DIM_SECTIONS = /** @type {{ [dim: string]: string[] }} */ ({
+  deployments: ['unready-workloads'],
+  statefulsets: ['unready-workloads'],
+  daemonsets: ['unready-workloads'],
+  jobs: ['failed-jobs', 'running-jobs'],
+  cronjobs: ['suspended-crons'],
+  pods: ['abnormal-pods'], // F19-P2：running-jobs 纯由 jobs 数据计算（inspect.js runningJobsAll），不吃 pods——曾挂 pods 使数据完好的段被双向假报
+  nodes: ['node-issues'],
+  events: ['warning-events'],
+  resourcequotas: ['quota-pressure'],
+  'tls-secrets': ['tls-certs-expiring'],
+})
 
 /** 读上一份报告（最后一条），算新增/恢复 */
 // F35-P3:落盘连续失败(只读挂载)时磁盘 prev 恒旧——diff.added 每轮重复同一组,
