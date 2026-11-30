@@ -416,8 +416,11 @@ export function buildDeployTools(clusterRef) {
               }
             // 前 10 拍 3s 快采样,之后 8s 退避:600s 上限下对 apiserver 约 70 次而非 200 次
             ticks++
-            // 用可 abort 的 sleep（F2-P3）：裸 setTimeout 让「停止」最长迟滞 8s
-            await sleep(ticks < 10 ? 3000 : 8000, signal)
+            // 用可 abort 的 sleep（F2-P3）：裸 setTimeout 让「停止」最长迟滞 8s。
+            // F36-P3:sleep 夹逼剩余额度——固定档位让末拍睡越预算(timeoutSec=10
+            // 实测 12022ms 才收口,waitedSec/hint 随之失真;drain 的 500ms 档同型
+            // 夹逼 nodes.js:644,同一意图两处不许两种实现)
+            await sleep(Math.min(ticks < 10 ? 3000 : 8000, Math.max(0, cap * 1000 - (Date.now() - started))), signal)
           }
         })
         return result(data)
