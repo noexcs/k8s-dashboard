@@ -29,6 +29,10 @@ function readStored(): Lang {
 }
 
 let lang: Lang = readStored()
+// 启动即应用（F2Web P3）：index.html 硬编码 lang="zh-CN"，只靠 setLang 写则英文用户
+// 的 <html lang> 终身错误——屏幕阅读器发音与 :lang 样式全按中文走。守卫 DOM 存在：
+// 模块在 node 测试环境也会被加载（setLang 只在用户动作里跑无需守卫，模块级必须）
+if (typeof document !== 'undefined') document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en'
 const listeners = new Set<() => void>()
 
 function setLang(l: Lang): void {

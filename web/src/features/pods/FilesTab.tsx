@@ -138,18 +138,23 @@ export function FilesTab({
     else void previewFile(e)
   }
 
+  // 预览代数守卫（F2Web P3）：同 load()，先点大文件 A 再点小文件 B，
+  // 迟到的 A 响应不许覆盖 B 的预览
+  const previewGen = useRef(0)
   const previewFile = async (e: FileEntry) => {
     const full = joinPath(path, e.name)
+    const g = ++previewGen.current
     setBusy(true)
     try {
       const r = await execCapture(cluster, ns, pod, container, ['sh', '-c', `head -c 65536 ${q(full)} 2>&1`])
       const bytes = decode(r.chunks)
       const binary = bytes.subarray(0, 800).includes(0)
+      if (g !== previewGen.current) return
       setPreview({ name: e.name, binary, text: binary ? undefined : new TextDecoder().decode(bytes) })
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err))
+      if (g === previewGen.current) toast.error(err instanceof Error ? err.message : String(err))
     } finally {
-      setBusy(false)
+      if (g === previewGen.current) setBusy(false)
     }
   }
 

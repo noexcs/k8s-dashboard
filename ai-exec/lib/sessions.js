@@ -52,6 +52,13 @@ export class SessionRegistry {
   constructor() {
     /** @type {Map<string, SessionRecord>} */
     this.records = new Map()
+    /**
+     * 冷加载在途表（F2-P2）：miss 后 _build 数百 ms 才 _put，同 id 并发冷加载
+     * （webhook 深链 ?session= 双开是设计内动线）会建两个 AgentSession 写同一 JSONL 互踩，
+     * 被覆盖者无处 dispose、闭包与订阅永久驻留。
+     * @type {Map<string, Promise<SessionRecord>>}
+     */
+    this._loading = new Map()
   }
 
   /** @param {string} id @returns {SessionRecord | null} 已加载会话（不触发从磁盘恢复） */
@@ -85,9 +92,24 @@ export class SessionRegistry {
         throw e
       }
       const sm = SessionManager.open(path, config.sessionDir, config.workspaceDir)
-      const rec = await this._build(sm, sm.getSessionId(), cluster, modelId)
-      this._put(rec)
-      return rec
+      const inflight = this._loading.get(sessionId)
+      if (inflight) {
+        // 复用同 id 在途 build；自己的 cluster/model 语义照常落到复用的 rec 上
+        const rec = await inflight
+        rec.clusterRef.value = cluster
+        rec.lastActivity = Date.now()
+        if (modelId) await this._applyModel(rec, modelId)
+        writeMeta(sessionId, cluster)
+        return rec
+      }
+      const p = this._build(sm, sm.getSessionId(), cluster, modelId)
+        .then((rec) => {
+          this._put(rec)
+          return rec
+        })
+        .finally(() => this._loading.delete(sessionId))
+      this._loading.set(sessionId, p)
+      return p
     }
 
     const sm = SessionManager.create(config.workspaceDir, config.sessionDir)

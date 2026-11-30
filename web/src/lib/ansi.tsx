@@ -14,7 +14,9 @@ export function hasAnsi(s: string): boolean {
 /** 剥除 ANSI/控制字符：过滤匹配、下载 .log、复制都用纯文本 */
 export function stripAnsi(s: string): string {
   if (!hasAnsi(s)) return s
-  return s.replace(ANSI_RE, '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '')
+  // \x0d 必须剥（F2Web P3）：hasAnsi 判 \r 为 ANSI、头注声明剔除，屏显阶段有独立 \r
+  // 处理，但下载 .log/复制文本曾残留进度条覆写符
+  return s.replace(ANSI_RE, '').replace(/[\x00-\x08\x0b-\x1f]/g, '')
 }
 
 // SGR → Tailwind 类；色板对齐终端默认色，light/dark 双档各自可读。
@@ -63,7 +65,9 @@ const sext = (v: number) => Math.min(5, Math.max(0, Math.round(v * 5)))
 /** 256 色索引 → 最接近的 16 色 Tailwind 类（0-15 直映射、16-231 立方体、232-255 灰阶） */
 function approx256(n: number, fg: boolean): string {
   if (n < 8) return (fg ? FG[30 + n] : BG[40 + n])!
-  if (n < 16) return (fg ? FG[90 + n - 8] : BG[100 + n - 8])!
+  // BG 表只有 40..47（:39 定义），亮背景 100-107 必须折回 40+n-8——曾写 100+n-8
+  // 索引 100..107 恒 undefined，非空断言掩盖，整类亮背景静默丢失（F2Web P3）
+  if (n < 16) return (fg ? FG[90 + n - 8] : BG[40 + n - 8])!
   if (n >= 232) {
     const t = (n - 232) / 23
     return t < 0.5 ? (fg ? FG[30]! : BG[40]!) : t < 0.85 ? (fg ? FG[37]! : BG[47]!) : (fg ? FG[97]! : BG[47]!)

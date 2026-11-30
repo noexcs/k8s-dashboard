@@ -249,10 +249,11 @@ export function CreateResourceDialog({
 
   const submit = async () => {
     setBusy(true)
+    // 声明在 try 外：catch 分支要报已建条数（作用域必须覆盖）
+    let createdN = 0
     try {
       const docs = parseDocs(text)
       let firstHref: string | null = null
-      let createdN = 0
       let updatedN = 0
       for (const doc of docs) {
         const def = allDefs[doc.kind]
@@ -278,7 +279,10 @@ export function CreateResourceDialog({
       onOpenChange(false)
       if (firstHref) navigate(firstHref)
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e))
+      const msg = e instanceof Error ? e.message : String(e)
+      // 中途失败不许谎报「整批未建」（F2Web P3）：前面成功的文档已落地，只报最后一条错误
+      // 会让用户以为零副作用而直接重跑→409；如实报已建条数（drainPartial 同款口径）
+      toast.error(createdN > 0 ? tf('res:createPartialFail', { n: createdN, msg }) : msg)
     } finally {
       setBusy(false)
     }

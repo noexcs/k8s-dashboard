@@ -255,6 +255,11 @@ export class UIMessageStreamAdapter {
           if (stopReason === 'error') {
             this._pendingError =
               ev.message.errorMessage || `模型请求失败（${ev.message.rawStopReason ?? 'unknown'}）`
+          } else if (stopReason && stopReason !== 'pending') {
+            // 成功收尾的消息必须清 pending（F2-P2）：pi 重试默认开（maxRetries:3），
+            // 429/超时后同 settle 周期 continue() 成功——旧 error 不清则 agent_settled
+            // 仍发 error 终态帧，整份已流出的答案被客户端标成失败
+            this._pendingError = null
           }
         }
         return

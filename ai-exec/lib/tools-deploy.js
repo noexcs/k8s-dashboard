@@ -6,7 +6,7 @@ import { Type } from 'typebox'
 import { parse as yamlParse } from 'yaml'
 import { list, get, request } from './k8s.js'
 import { listControllerRevisions, cleanCrTemplate, currentCrRevision } from './workloads.js'
-import { result, MAX_ITEMS, resolveResource, resourcePath, revisionOf, rollbackTemplate, templateImages, matchLabelsToSelector, listOwnedReplicaSets, cap, splitYamlDocs, safe, pageParams, pageResult } from './tools-helpers.js'
+import { result, MAX_ITEMS, resolveResource, resourcePath, revisionOf, rollbackTemplate, templateImages, matchLabelsToSelector, listOwnedReplicaSets, cap, splitYamlDocs, safe, pageParams, pageResult, sleep } from './tools-helpers.js'
 
 /** @typedef {import('./tools-helpers.js').Pod} Pod */
 /** @typedef {import('./tools-helpers.js').Node} Node */
@@ -135,7 +135,7 @@ export function buildDeployTools(clusterRef) {
       parameters: Type.Object({
         apiVersion: Type.String({ description: '如 v1 / apps/v1 / {crd group}/{version}' }),
         kind: Type.String({ description: '如 ConfigMap / Deployment' }),
-        ns: Type.Optional(Type.String({ description: '命名空间，缺省 default（仅 namespaced 资源）' })),
+        ns: Type.Optional(Type.String({ description: '命名空间（namespaced 资源删除必填，不给 default 兜底——删错 ns 是事故）' })),
         name: Type.Optional(Type.String({ description: '资源名（与 labelSelector 二选一）' })),
         labelSelector: Type.Optional(Type.String({ description: '按 label 批量删除（≤20，与 name 二选一）' })),
         dryRun: Type.Optional(Type.Boolean({ description: 'true = dryRun=All 预览，不生效' })),
@@ -324,7 +324,8 @@ export function buildDeployTools(clusterRef) {
               }
             // 前 10 拍 3s 快采样,之后 8s 退避:600s 上限下对 apiserver 约 70 次而非 200 次
             ticks++
-            await new Promise((res) => setTimeout(res, ticks < 10 ? 3000 : 8000))
+            // 用可 abort 的 sleep（F2-P3）：裸 setTimeout 让「停止」最长迟滞 8s
+            await sleep(ticks < 10 ? 3000 : 8000, signal)
           }
         })
         return result(data)
@@ -645,7 +646,11 @@ export function buildDeployTools(clusterRef) {
         kind: Type.String({ description: '如 Node / Deployment' }),
         ns: Type.Optional(Type.String({ description: '命名空间，缺省 default（仅 namespaced 资源）' })),
         name: Type.String(),
-        patch: Type.Object({}, { description: '补丁内容（JSON）；json 类型为操作数组' }),
+        // pi 在 execute 前按 schema 校验且 isObject 显式排除数组——曾写 Type.Object 时
+        // patchType=json 的操作数组必被拒（F2-P2：描述教模型传数组，每次 Validation failed）
+        patch: Type.Union([Type.Object({}), Type.Array(Type.Object({}, {}))], {
+          description: '补丁内容（JSON）；patchType=json 时为操作数组 [{op,path,value}]',
+        }),
         patchType: Type.Optional(
           Type.Union([Type.Literal('strategic'), Type.Literal('merge'), Type.Literal('json')], {
             description: '缺省 strategic（strategic merge patch）',

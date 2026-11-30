@@ -192,9 +192,10 @@ export function InstallChartDialog({
         return
       }
       toast.error(
+        // 模板是「{name} 安装/升级失败：{msg}」，曾漏传 name → 上屏裸 {name}（F2Web P3）
         it
-          ? tf('helm:installFailed', { msg: s.message ?? t('sys:unknownError') })
-          : tf('helm:upgradeFailed', { msg: s.message ?? t('sys:unknownError') }),
+          ? tf('helm:installFailed', { name: release, msg: s.message ?? t('sys:unknownError') })
+          : tf('helm:upgradeFailed', { name: release, msg: s.message ?? t('sys:unknownError') }),
       )
       setRunning(false)
     } catch (e) {

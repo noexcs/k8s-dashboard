@@ -5,7 +5,7 @@ import type { ReactNode } from 'react'
 import { AlertTriangle, Check, ChevronRight, Copy, Loader2, MessageSquareText, MoreHorizontal, PencilLine, RotateCcw, Trash2, Undo2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Navigate, NavLink, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { useQueries, useQuery } from '@tanstack/react-query'
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { parse } from 'yaml'
 import { toast } from 'sonner'
 import { ApiError, deleteObject, get, list } from '@/api/client'
@@ -155,6 +155,7 @@ function DetailBody({
   initialTab: DetailTab
 }) {
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
   const path = itemPath(def, ns, name)
   const t = useT()
   // RBAC：编辑 YAML/Apply 需 update；删除需 delete（cluster-scoped 不带 namespace）
@@ -243,6 +244,9 @@ function DetailBody({
     setDeleting(true)
     try {
       await deleteObject(cluster, path, `UI 删除 ${def.kind}`)
+      // 失效详情/yaml 缓存（F2Web P3）：不失效则 staleTime 内返回列表再进详情，
+      // 缓存直接命中已删对象、零报错（YamlTab 的 Apply 路径有失效，删除路径此前独漏）
+      queryClient.invalidateQueries({ queryKey: ['yaml', cluster, path] })
       setDeleted(true)
       // NS 删除 200 ≠ 消失：级联回收前对象一直 Terminating，toast 只承诺「已发起」，
       // 终态跟随列表如实收敛（行消失 = 真删完），不说谎
@@ -259,7 +263,7 @@ function DetailBody({
     } finally {
       setDeleting(false)
     }
-  }, [cluster, path, def, name, navigate])
+  }, [cluster, path, def, name, navigate, queryClient])
 
   // YAML 解析结果按文本缓存（此前每 render 2-3 次 parse）
   // 注意：本 useMemo 必须位于所有早退分支之前——isLoading 早退若排在它前面，

@@ -103,18 +103,21 @@ export function InspectPage() {
   const { cluster } = useParams()
   // 巡检是昂贵动作：不自动跑，首屏空态按「开始巡检」；rerun 换 nonce
   const [sp, setSp] = useSearchParams()
-  // 切集群 = 回到「未开始」：巡检昂贵是本页自设前提，路由原地换 cluster 不得静默触发新集群全量扫描
+  // 切集群 = 回到「未开始」：巡检昂贵是本页自设前提，路由原地换 cluster 不得静默触发新集群全量扫描。
+  // started/viewOld 必须渲染期按集群派生（F2Web P2）：复位 effect 在 commit 之后才跑，
+  // 同帧 useQuery 已用旧 started=true + 新 cluster key 发出全量扫描，setStarted(false) 收不回在途请求
   useEffect(() => {
-    setStarted(false)
-    setViewOld(null)
     setRecurOnly(false)
     setHideAcked(false)
     setNotePrompt(null)
   }, [cluster])
   const [nonce, setNonce] = useState(0)
-  const [started, setStarted] = useState(false)
-  // 历史下拉选中的旧报告（null = 显示本次运行结果；diff 只属于最新一档）
-  const [viewOld, setViewOld] = useState<Report | null>(null)
+  const [startedFor, setStartedFor] = useState<string | null>(null)
+  const started = startedFor === (cluster ?? '')
+  // 历史下拉选中的旧报告（null = 显示本次运行结果；diff 只属于最新一档）；随集群派生
+  const [viewOldFor, setViewOldFor] = useState<{ c: string; r: Report } | null>(null)
+  const viewOld = viewOldFor && viewOldFor.c === (cluster ?? '') ? viewOldFor.r : null
+  const setViewOld = (r: Report | null) => setViewOldFor(r ? { c: cluster ?? '', r } : null)
   // 「已处置/忽略」默认仍显示（灰显）——它们是需要偶尔复查的对象，不是要消失的噪声
   const [hideAcked, setHideAcked] = useState(false)
   const [recurOnly, setRecurOnly] = useState(false)
@@ -202,8 +205,10 @@ export function InspectPage() {
   const inflight = useRef({ n: 0, failed: 0 })
   const mark = (key: string, state: DispState | 'none', note?: string) => {
     // 乐观改本地缓存：处置是小写高频动作，等 RTT 会连点错位
-    queryClient.setQueryData<{ items: { key: string; state: DispState; note?: string }[] }>(['dispositions', cluster], (old) => ({
-      items: state === 'none' ? (old?.items ?? []).filter((i) => i.key !== key) : [...(old?.items ?? []).filter((i) => i.key !== key), { key, state, note }],
+    queryClient.setQueryData<{ items: { key: string; state: DispState; note?: string; ts?: string }[] }>(['dispositions', cluster], (old) => ({
+      // ts 必须带上（F2Web P3）：dispTsMap/复发判定读 d.ts 比对报告时间，乐观项缺 ts
+      // 徽章时间丢失且「处置后又被扫出⇒复发」恒不触发，成功路径无 invalidate、错态持续到下次进页
+      items: state === 'none' ? (old?.items ?? []).filter((i) => i.key !== key) : [...(old?.items ?? []).filter((i) => i.key !== key), { key, state, note, ts: new Date().toISOString() }],
     }))
     inflight.current.n += 1
     void fetch('/ai/disposition', {
@@ -389,7 +394,7 @@ export function InspectPage() {
   }, [history.data, started, viewOld, cluster])
 
   const run = () => {
-    setStarted(true)
+    setStartedFor(cluster ?? '')
     setViewOld(null)
     // 新扫描的 added 通常为空：筛选态不清会谎报「全部正常」
     setRecurOnly(false)
@@ -665,7 +670,7 @@ export function InspectPage() {
         // 后台定时扫描落了新报告：读档中的页面要主动告知而非静默陈旧
         <button
           className="self-start rounded-md border border-primary/40 px-2 py-0.5 text-xs text-primary hover:bg-primary/10 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-hidden"
-          onClick={() => { setViewOld(history.data?.items?.[0] ?? null); setStarted(false) }}
+          onClick={() => { setViewOld(history.data?.items?.[0] ?? null); setStartedFor(null) }}
         >
           {tf('inspect:bgNewer', { time: shortTime(bgNewerReport) })}
         </button>

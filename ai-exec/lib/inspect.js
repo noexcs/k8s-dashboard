@@ -89,8 +89,12 @@ export async function buildClusterReport(cluster, signal) {
   ])
   /** @type {string[]} */
   const notes = []
+  let dimsFailed = 0
   for (const x of [deps, sts, ds, jobs, cron, pods, nodes, events, quotas, secrets]) {
-    if (!x.ok && 'label' in x) notes.push(`${x.label}: ${'error' in x ? x.error : '?'}`)
+    if (!x.ok && 'label' in x) {
+      notes.push(`${x.label}: ${'error' in x ? x.error : '?'}`)
+      dimsFailed++
+    }
   }
   for (const t of listAllTruncated) {
     notes.push(`${t}: 超过 ${80 * 500} 对象上限，仅扫描前部分`)
@@ -292,7 +296,7 @@ export async function buildClusterReport(cluster, signal) {
   for (const f of findings) {
     for (const e of f.entries) e.key = findingKey(f, e)
   }
-  return { generatedAt: new Date().toISOString(), cluster, findings, notes, truncatedSections }
+  return { generatedAt: new Date().toISOString(), cluster, findings, notes, truncatedSections, dimsFailed }
 }
 
 /**
@@ -342,6 +346,13 @@ function diffWithLast(/** @type {any} */ report) {
  */
 export async function inspectCluster(cluster, signal) {
   const report = await buildClusterReport(cluster, signal)
+  // 残缺报告不许落盘/diff（F2-P2）：attempt() 把 AbortError 也只记进 notes——90s 超时或
+  // 发起方 abort 后各维度退化全空，空报告以「最新一份」落盘会把存量异常说成「已恢复」，
+  // 下轮成功扫描再把全部存量计为 added 向值班 webhook 假告警。全维失败同理（集群不可达
+  // ≠ 集群干净）。抛错让 /inspect 走 502，存量报告保持上一份。
+  if (signal?.aborted || report.dimsFailed >= 10) {
+    throw new Error(signal?.aborted ? '巡检被中止（超时或发起方断连），残缺报告不落盘' : '巡检所有维度读取失败，集群不可达而非无异常')
+  }
   const diff = diffWithLast(report)
   // diff 随报告落盘：inspect_report 透传给 AI、首页读最新份即可显示「上次巡检 +N」
   const persisted = /** @type {any} */ (report)

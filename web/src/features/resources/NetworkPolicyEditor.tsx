@@ -327,11 +327,14 @@ function peerOf(p: Peer): Record<string, unknown> | null {
   return { namespaceSelector: selectorOf(p.nsLabels), podSelector: selectorOf(p.podLabels) }
 }
 /** 表单 → 请求体 + 校验问题（invalidPorts 为原始输入，调用方翻译） */
-function buildBody(form: FormState, ns: string): { body: Record<string, unknown>; invalidPorts: string[] } {
+function buildBody(form: FormState, ns: string): { body: Record<string, unknown>; invalidPorts: string[]; invalidCidr: boolean } {
   const spec: Record<string, unknown> = {}
   if (form.policyTypes.length) spec.policyTypes = [...form.policyTypes]
   spec.podSelector = form.podAll ? {} : selectorOf(form.podLabels)
   const invalidPorts: string[] = []
+  // ipBlock 空 CIDR（F2Web P2）：peerOf 会静默丢该来源→from 整段省略=放行所有来源，
+  // 安全语义反转；必须进 errors 拦保存，不许悄悄写成 allow-all
+  let invalidCidr = false
   for (const pt of POLICY_TYPES) {
     if (!form.policyTypes.includes(pt)) continue
     const dir: Direction = pt === 'Ingress' ? 'from' : 'to'
@@ -343,6 +346,7 @@ function buildBody(form: FormState, ns: string): { body: Record<string, unknown>
       // 「全部来源」在 K8s 里的合法表达是整段省略 from/to——写出空 peer {} 会被 API 判
       // "must specify a peer"(422);其余来源逐条生成,全被过滤掉时同样省略该段
       const hasAll = r.peers.some(p => p.kind === 'all')
+      if (r.peers.some(p => p.kind === 'ipBlock' && !p.cidr.trim())) invalidCidr = true
       const peers = hasAll
         ? []
         : r.peers.map(peerOf).filter((p): p is Record<string, unknown> => p !== null)
@@ -358,6 +362,7 @@ function buildBody(form: FormState, ns: string): { body: Record<string, unknown>
       spec,
     },
     invalidPorts,
+    invalidCidr,
   }
 }
 
@@ -646,7 +651,7 @@ export function NetworkPolicyEditor({
     setOpen(true)
   }
 
-  const { body, invalidPorts } = useMemo(() => buildBody(form, ns), [form, ns])
+  const { body, invalidPorts, invalidCidr } = useMemo(() => buildBody(form, ns), [form, ns])
   const yamlText = useMemo(() => {
     const { inline, block } = dumpNode(body, '')
     return [...(inline ? [inline] : []), ...block].join('\n') + '\n'
@@ -659,7 +664,7 @@ export function NetworkPolicyEditor({
   // 名称错误显示在名称框正下方（见表单区），不进右侧错误块；保存拦截仍用完整 errors
   const showNameError = !isEdit && !!nameError && (nameDirty || submitAttempted)
   const portErrors = invalidPorts.map(v => tf('np:invalidPort', { value: v }))
-  const errors = [...(nameError ? [nameError] : []), ...portErrors]
+  const errors = [...(nameError ? [nameError] : []), ...portErrors, ...(invalidCidr ? [t('np:cidrRequired')] : [])]
   const path = itemPath(NP_DEF, ns, form.name.trim() || '-')
 
   // 预设都只改 podSelector + policyTypes + ingress，命名空间/名称留给用户

@@ -113,7 +113,9 @@ export function CronJobActions({ cluster, ns, name, suspend, allowed }: CronJobA
   const doSuspend = async () => {
     setSuspendBusy(true)
     try {
-      await patchObject(cluster, cronjobPath, { spec: { suspend: !suspend } }, suspend ? '暂停调度（spec.suspend=true）' : '恢复调度')
+      // note 极性跟随实际执行的动作（F2Web P2）：suspend=true 时本按钮执行的是「恢复」，
+      // 曾记成「暂停调度（spec.suspend=true）」——变更留痕里方向与 patch 载荷自相矛盾
+      await patchObject(cluster, cronjobPath, { spec: { suspend: !suspend } }, suspend ? '恢复调度（spec.suspend=false）' : '暂停调度（spec.suspend=true）')
       invalidate()
       toast.success(t(suspend ? 'cron:resumeDone' : 'cron:suspendDone'))
       setConfirmSuspend(false)

@@ -220,6 +220,13 @@ export function AIServiceCard() {
   const [provBusy, setProvBusy] = useState(false)
   // 每 provider 一格测试结果（id→态）：全局单态会把 A 的「可用」串显示在 B 行上
   const [pTests, setPTests] = useState<Record<string, { state: 'busy' | 'ok' | 'fail'; err?: string; models?: ProvModel[] }>>({})
+  // 「新增」表单的测试结果槽跨表单残留（F2Web P3）：取消/保存不清，重开空白表单
+  // 顶着上次网关的「可用 · N 个模型」——那是另一个 baseUrl 的探测结论
+  const clearNewProbe = () => setPTests(m => {
+    if (!m.new) return m
+    const { new: _omit, ...rest } = m
+    return rest
+  })
   const [confirmDel, setConfirmDel] = useState('')
   // 二段确认 3s 自动回退（与 prom 卡清空同款）：armed 态不能无限期挂着——
   // 用户看别的卡回来随手一点就删配置；失焦同样回退
@@ -365,6 +372,7 @@ export function AIServiceCard() {
         return
       }
       setProvForm(null)
+      clearNewProbe()
       afterProvChange()
     } catch (e) {
       // 失败必须可见（Q1#4）：只 try/finally 时网络断=unhandled rejection，UI 零反馈
@@ -832,7 +840,7 @@ export function AIServiceCard() {
               {provBusy ? <Spinner /> : <Check />}
               {t('settings:cfgSave')}
             </Button>
-            <Button size="sm" variant="outline" onClick={() => { setProvForm(null); setProvErr(''); setModelDraft(''); setModelErr('') }}>
+            <Button size="sm" variant="outline" onClick={() => { setProvForm(null); clearNewProbe(); setProvErr(''); setModelDraft(''); setModelErr('') }}>
               {t('settings:cfgCancel')}
             </Button>
           </div>

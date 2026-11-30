@@ -455,12 +455,17 @@ export function buildNodeTools(clusterRef) {
           /** @type {Array<{ pod: string; pdb?: string; reason: string }>} */ const blocked = []
           /** @type {Array<{ pod: string; reason: string }>} */ const failed = []
           for (const p of targets) {
+            // 逐 Pod Eviction 必须 per-pod 容错（F2-P2）：cordon 已落地，中途网络错/取消
+            // 若裸逃到 safe()，evicted/blocked/failed 全清单丢失、审计 changed 判 false——
+            // 已 cordon + 已驱逐若干 Pod 却零条目，AI 转述「drain 失败」
+            if (signal?.aborted) break
             const pod = `${p.metadata.namespace}/${p.metadata.name}`
             const b = blockingPdb(p)
             if (b) {
               blocked.push({ pod, pdb: `${p.metadata.namespace}/${b.name}`, reason: `disruptionsAllowed=${b.allowed}` })
               continue
             }
+            try {
             // 宽限期走 Eviction.deleteOptions（k8s Eviction 契约），不是 query
             const { status, body } = await request(
               cluster(),
@@ -486,6 +491,11 @@ export function buildNodeTools(clusterRef) {
             else {
               const msg = body && typeof body === 'object' ? /** @type {{ message?: string }} */ (body).message : undefined
               failed.push({ pod, reason: typeof msg === 'string' ? msg.slice(0, 200) : `HTTP ${status}` })
+            }
+            } catch (e) {
+              // 网络错/5xx 抛异常：记该 Pod 失败继续下一个；abort 则带已完成清单出循环
+              if (signal?.aborted) break
+              failed.push({ pod, reason: e instanceof Error ? e.message.slice(0, 200) : String(e) })
             }
           }
 

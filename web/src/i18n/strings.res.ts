@@ -366,6 +366,8 @@ export const STRINGS_RES: Record<string, Entry> = {
   'res:scaleSuccess2': { zh: '{kind} {name} 副本数 {from} → {to}', en: '{kind} {name} replicas {from} → {to}' },
   'res:restartTitle': { zh: '重启工作负载', en: 'Restart workload' },
   'res:restartRolloutDesc': { zh: '将触发滚动重启：控制器按滚动策略逐个替换现有 {n} 个 Pod（restartedAt 注解，同 kubectl rollout restart）。', en: 'Triggers a rollout restart: the controller replaces the current {n} pods one by one (restartedAt annotation, same as kubectl rollout restart).' },
+  'res:restartRolloutDescUnknown': { zh: '将触发滚动重启：控制器按滚动策略逐个替换现有 Pod（restartedAt 注解，同 kubectl rollout restart）。当前 Pod 列表读取失败，数量暂不可知，不影响重启本身。', en: 'Triggers a rollout restart: the controller replaces the current pods one by one (restartedAt annotation, same as kubectl rollout restart). The pod list failed to load, so the count is unknown — this does not affect the restart itself.' },
+  'res:createPartialFail': { zh: '前 {n} 个文档已创建，之后失败：{msg}（整批并未回滚，重试将遇到 409/覆盖）', en: '{n} document(s) were already created before the failure: {msg} (the batch is not rolled back; retrying hits 409/overwrite)' },
   'res:restartRolloutBtn': { zh: '滚动重启', en: 'Rollout restart' },
   'res:restartRolloutDone': { zh: '已触发滚动重启', en: 'Rollout restart triggered' },
   'res:hpaScaleWarn': { zh: '该负载由 HPA「{hpa}」托管（{min}–{max}）：直接改副本会被控制器按区间调回，应改该 HPA 的 min/max。', en: 'HPA "{hpa}" owns this workload ({min}-{max}): replica edits get reconciled away; change the HPA min/max instead.' },

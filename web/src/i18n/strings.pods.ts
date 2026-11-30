@@ -77,6 +77,7 @@ export const STRINGS_PODS: Record<string, Entry> = {
   'pods:debugCopyDesc': { zh: '无 shell / 持续崩溃的容器取证：debug 容器挂载目标容器的文件系统副本，原容器不受影响', en: 'Forensics for shell-less/crashing containers: the debug container gets a copy of the target filesystem; the original is untouched' },
   'pods:debugStart': { zh: '启动', en: 'Start' },
   'pods:debugStarted': { zh: '调试容器 {name} 已注入', en: 'Debug container {name} injected' },
+  'pods:debugReusedCopy': { zh: '复用了已存在的调试容器 {name}：其目标容器与本次选择可能不同，未复制文件系统；需要 rootfs 请先在 Pod 删除该调试容器后重新发起', en: 'Reusing existing debug container {name}: it may target a different container and does NOT carry the filesystem copy you requested; to get rootfs access, remove the debug container from the Pod first and re-start' },
   'pods:debugAttachHint': { zh: '首次启动需拉取镜像，可能需数十秒；终端里如提示容器未就绪，稍候重连', en: 'First start pulls the image and may take tens of seconds; reconnect the terminal if the container is not ready yet' },
   'pods:createdAt': { zh: '创建时间', en: 'Created' },
   'pods:containersWord': { zh: '容器状态', en: 'Containers' },

@@ -205,6 +205,9 @@ async function handleChat(req, res) {
     rec.permRef.mode = /** @type {'readonly' | 'confirm' | 'full'} */ (permission)
   }
 
+  // 冷加载（_build 最慢数百 ms）期间客户端已走（F2-P3）：'close' 不重放，writeHead 之后
+  // 才注册的监听器对早到的断连永不触发——不起 run，否则无消费者跑完整轮、写工具照执行
+  if (res.destroyed) return
   // SSE 响应头（Go 反代侧逐帧 flush，这里 Node 端 res.write 即发出）
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
@@ -393,7 +396,11 @@ async function handleApprovalContinuation(res, write, finishResponse, rec, appro
   }
 
   for (const a of approvals) {
-    // 先放行门（false = 门已裁决/已失效/归属不符：忽略，run 已自行推进）
+    // 先放行门（false = 门已裁决/已超时/归属不符：忽略，run 已自行推进）——
+    // 审计与回帧都必须以放行结果为准（F2-P3）：旧卡重复点「拒绝」或自动拒后再按，
+    // decideApproval 已返回 false 却先写了 deny 账，账面出现没发生过的「人拒绝了」
+    const decided = decideApproval(a.toolCallId, a.approved, rec.id, typeof a.note === 'string' ? a.note.slice(0, 200) : undefined)
+    if (!decided) continue
     if (!a.approved) {
       // 否决 AI 建议=值班决策：进审计（含理由），与「忽略一条巡检」同等待遇
       const metaItem = pendingItems().find((it) => it.toolCallId === a.toolCallId)
@@ -406,7 +413,6 @@ async function handleApprovalContinuation(res, write, finishResponse, rec, appro
         ...(typeof a.note === 'string' && a.note ? { summary: a.note.slice(0, 200) } : {}),
       })
     }
-    decideApproval(a.toolCallId, a.approved, rec.id, typeof a.note === 'string' ? a.note.slice(0, 200) : undefined)
     // 裁决同步帧：客户端本地已置 approval-responded，此帧对齐状态（幂等）
     write({ type: 'tool-approval-response', approvalId: a.toolCallId, approved: a.approved })
     if (!a.approved) {
@@ -616,13 +622,11 @@ try {
 async function handleInspect(req, url, res) {
   const cluster = url.searchParams.get('cluster') ?? 'default'
   touchRecentCluster(cluster)
-  // 90s 超时驱动中止。刻意不接 req.signal：run 是 per-cluster 共享的，
-  // 发起方 reload/关页若连坐 abort，会让并发等待者集体收到 AbortError
-  const ac = new AbortController()
-  const timer = setTimeout(() => ac.abort(), 90_000)
+  // 共享 run 的超时用独立信号（F2-P3）：曾挂在发起方请求级 ac 上——注释说不让 reload
+  // 连坐，却堵不住同一个 ac 的 90s 定时器：扫描已跑 80s 时他人加入，10s 后全体 502
   try {
     if (!inspectInflight.has(cluster)) {
-      const run = inspectCluster(cluster, ac.signal).finally(() => inspectInflight.delete(cluster))
+      const run = inspectCluster(cluster, AbortSignal.timeout(90_000)).finally(() => inspectInflight.delete(cluster))
       run.catch(() => {})
       inspectInflight.set(cluster, run)
     }
@@ -630,8 +634,6 @@ async function handleInspect(req, url, res) {
     sendJson(res, 200, out)
   } catch (e) {
     sendJson(res, 502, { error: e instanceof Error ? e.message : String(e) })
-  } finally {
-    clearTimeout(timer)
   }
 }
 

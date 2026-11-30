@@ -12,7 +12,8 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-process.env.PI_DATA_DIR = mkdtempSync(join(tmpdir(), 'kcts-model-'))
+const dataDir = mkdtempSync(join(tmpdir(), 'kcts-model-'))
+process.env.PI_DATA_DIR = dataDir
 const { writeOverrides } = await import('./overrides.js')
 const { providerSpecs } = await import('./model.js')
 
@@ -37,7 +38,7 @@ test('provider 列表照常进 specs，且无 baseUrl 的条目被滤除（脏�
   ] }).ok, true)
   // 空 baseUrl 条目 writeOverrides 校验层就拒（validateProvider），这里绕校验直注脏盘数据，
   // 验 providerSpecs 自身的读取侧过滤（配置盘可能被旧版本/手改写成这样）
-  const file = join(process.env.PI_DATA_DIR, 'config-override.json')
+  const file = join(dataDir, 'config-override.json')
   const o = JSON.parse(readFileSync(file, 'utf8'))
   o.llmProviders.push({ id: 'p2', name: 'P2', baseUrl: '', api: 'openai-completions', apiKey: '', models: [] })
   writeFileSync(file, JSON.stringify(o))

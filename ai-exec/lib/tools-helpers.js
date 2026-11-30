@@ -453,11 +453,18 @@ export function helmValuesB64(values) {
 /** @param {number} ms @param {AbortSignal | undefined} signal @returns {Promise<void>} */
 export function sleep(ms, signal) {
   return new Promise((resolve) => {
-    const t = setTimeout(() => resolve(undefined), ms)
-    signal?.addEventListener('abort', () => {
+    // 正常唤醒也摘 abort 监听（F2-P3）：{once:true} 只在事件真触发时自摘，实测 60 次
+    // sleep 后 signal 上滞留 60 个监听器；drain 等待循环（600s 上限 ≈ 1200 次/轮）
+    // 与 helmActionStatus 每轮 5 次全在泄漏，连同闭包驻留到 run 结束
+    /** @type {ReturnType<typeof setTimeout>} */
+    let t
+    const done = () => {
       clearTimeout(t)
+      signal?.removeEventListener('abort', done)
       resolve(undefined)
-    }, { once: true })
+    }
+    t = setTimeout(done, ms)
+    signal?.addEventListener('abort', done, { once: true })
   })
 }
 

@@ -182,7 +182,9 @@ export function PodsListPage() {
     bump(t => t + 1)
   }
 
-  const { items, lastSync, reconnecting, error } = useWatch<Pod>({
+  // forbidden 必须消费（F2Web P2，同 EventsPage）：有 list 无 watch 时 watch 被 403 停重连，
+  // 不显示停更标记则静止的「同步于」伪装活数据
+  const { items, lastSync, reconnecting, forbidden, error } = useWatch<Pod>({
     cluster: cluster!,
     path,
     onEvent,
@@ -397,6 +399,7 @@ export function PodsListPage() {
               {t('pods:reconnecting')}
             </span>
           )}
+          {forbidden && !reconnecting && <span className="whitespace-nowrap text-xs text-muted-foreground">{t('sys:watchStopped')}</span>}
           {lastSync != null && failedCount > 0 && (
             <button
               type="button"
