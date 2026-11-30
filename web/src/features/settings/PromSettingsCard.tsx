@@ -11,7 +11,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { FADE, INSET, SectionCard, SettingTile } from './parts'
-import { PROM_LS_PREFIX, readPromConfig, usePrometheus, writePromConfig, type PromConfig } from '@/hooks/usePrometheus'
+import { promConfigKey, readPromConfig, usePrometheus, writePromConfig, type PromConfig } from '@/hooks/usePrometheus'
 import { tf, useT } from '@/i18n'
 import { cn } from '@/lib/utils'
 
@@ -84,7 +84,9 @@ export function PromSettingsCard({ id }: { id?: string }) {
   useEffect(() => {
     if (!cluster) return
     const onStorage = (e: StorageEvent) => {
-      if (e.key !== null && !e.key.startsWith(PROM_LS_PREFIX)) return
+      // V-1:只认本集群键——前缀过滤会让「B 集群 tab 保存」误报成 A 集群被覆写,
+      // 唯一的解除动作还会用盘值吞掉 A 的在途编辑;e.key===null(全站 clear)保留宽路径
+      if (e.key !== null && e.key !== promConfigKey(cluster)) return
       const remote = toForm(readPromConfig(cluster))
       setSaved(!!readPromConfig(cluster))
       if (sameForm(cfgRef.current, baselineRef.current)) {
@@ -271,7 +273,7 @@ export function PromSettingsCard({ id }: { id?: string }) {
       <div className="mt-4 flex items-center justify-between gap-2 border-t pt-3">
         <div className="min-w-0">
           {saved && (
-            <Button size="sm" variant={confirmClear ? 'destructive' : 'outline'} className="min-w-[6.5rem] justify-center" onClick={onClearClick}>
+            <Button size="sm" variant={confirmClear ? 'destructive' : 'outline'} className="min-w-[6.5rem] justify-center" disabled={remoteChanged} onClick={onClearClick}>
               <Trash2 className="size-3.5" />
               {confirmClear ? t('settings:promClearConfirm') : t('settings:promClear')}
             </Button>
