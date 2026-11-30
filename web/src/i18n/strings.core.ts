@@ -14,6 +14,7 @@ export const STRINGS_CORE: Record<string, Entry> = {
   'core:reload': { zh: '重新加载', en: 'Reload' },
   'core:refresh': { zh: '刷新', en: 'Refresh' },
   'core:selectCluster': { zh: '选择集群', en: 'Select cluster' },
+  'core:clusterListStale': { zh: '刷新失败,展示上次名单', en: 'Refresh failed, showing last known list' },
   'core:clusterConnectError': {
     zh: '无法连接 headlamp-server（{err}）',
     en: 'Cannot connect to headlamp-server ({err})',

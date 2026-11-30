@@ -64,3 +64,27 @@ describe('podHealth', () => {
     expect(podHealth(pod('Running', running()))).toEqual({ key: 'running', label: 'Running', dot: 'bg-positive' })
   })
 })
+
+// F41 回归闸:资源表 quantity 排序(F40-F1 的数值化 + F41-F1 的缺值垫底/双值串)。
+// 旧实现 `?? -Infinity` 缺值首击(asc)置顶与注释相反;「10Gi → 20Gi」整串判不可解析
+// 让 PVC 扩容页该列恒序(原始 string.localeCompare 断言即红)。
+describe('compareQuantity / quantityValue(F41)', () => {
+  it('核数按数值排:8 < 10 < 64(字典序会 10 < 64 < 8)', () => {
+    expect(['64', '8', '10'].sort(compareQuantity)).toEqual(['8', '10', '64'])
+  })
+  it('缺值/坏串升序垫底,不冒充最小值', () => {
+    expect(['-', undefined, '8'].sort(compareQuantity)).toEqual(['8', '-', undefined])
+    expect(compareQuantity(null, undefined)).toBe(0)
+  })
+  it('PVC 扩容双值串按首个可解析段排', () => {
+    expect(quantityValue('10Gi → 20Gi')).toBe(10 * 1024 ** 3)
+    expect(['10Gi → 20Gi', '1Gi → 2Gi', '512Mi'].sort(compareQuantity)).toEqual([
+      '512Mi',
+      '1Gi → 2Gi',
+      '10Gi → 20Gi',
+    ])
+  })
+  it('内存 Mi/Gi 归一字节:512Mi < 1Gi', () => {
+    expect(['1Gi', '512Mi'].sort(compareQuantity)).toEqual(['512Mi', '1Gi'])
+  })
+})

@@ -24,7 +24,9 @@ export function ClusterSwitcher() {
   }
 
   if (loading) return <div className="h-8 rounded-md bg-muted" />
-  if (error) {
+  // F41-P3:useClusters 恢复聚焦刷新后,「瞬时失败+缓存名单在手」成常态——
+  // 整块红框顶掉可用名单是误伤;红框只留「无名单」场景,有缓存改下拉内淡字提示
+  if (error && clusters.length === 0) {
     return (
       <div className="rounded-md border border-destructive/40 bg-destructive/10 p-2 text-xs leading-4 text-destructive">
         {tf('core:clusterConnectError', { err: error })}
@@ -44,6 +46,9 @@ export function ClusterSwitcher() {
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-56">
+        {error && clusters.length > 0 && (
+          <div className="px-2 py-1 text-[11px] text-caution">{t('core:clusterListStale')}</div>
+        )}
         {clusters.map(c => (
           <DropdownMenuItem key={c.name} onClick={() => switchTo(c.name)}>
             <div className="flex flex-col">

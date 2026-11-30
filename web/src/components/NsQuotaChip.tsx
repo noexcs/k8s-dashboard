@@ -194,7 +194,9 @@ export function NsQuotaChip() {
         </span>
       )}
 
-      {!isPending && bars.length > 0 && (
+      {/* F41-F2:v5 的 error reducer 保留上次 data——「先成功后重取失败」isError 与 bars
+          同真,旧写法既显「-」又把旧水位当现值挂着。三态互斥:NsStatsCell:119 同口径 */}
+      {!isPending && !isError && bars.length > 0 && (
         <Link
           to={`/c/${encodeURIComponent(cluster)}/r/ResourceQuota/${encodeURIComponent(ns)}`}
           className="flex items-center gap-2 rounded px-1 py-0.5 transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"

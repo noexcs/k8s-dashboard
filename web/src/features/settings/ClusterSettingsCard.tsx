@@ -120,12 +120,17 @@ export function ClusterSettingsCard({ id }: { id?: string }) {
             <div className="h-14 animate-pulse rounded-lg border bg-muted/40" />
             <div className="h-14 animate-pulse rounded-lg border bg-muted/40" />
           </>
-        ) : error ? (
+        ) : error && clusters.length === 0 ? (
+          // F41-P3:同 ClusterSwitcher——聚焦重取瞬时失败但有缓存时不整卡换红框
           <div className="text-xs text-destructive">{tf('settings:clusterLoadError', { err: error })}</div>
         ) : clusters.length === 0 ? (
           <p className="py-2 text-xs text-muted-foreground">{t('settings:clusterEmpty')}</p>
         ) : (
-          clusters.map(c => {
+          <>
+          {error && (
+            <div className="text-xs text-caution">{t('core:clusterListStale')}</div>
+          )}
+          {clusters.map(c => {
             const isDyn = c.meta_data?.source === DYN
             return (
               <div key={c.name} data-flash={fresh.has(c.name) || undefined} className={cn(FADE, 'flex items-center gap-2.5 rounded-lg border px-3 py-2.5')}>
@@ -165,9 +170,10 @@ export function ClusterSettingsCard({ id }: { id?: string }) {
                 )}
               </div>
             )
-          })
+          })}
+          </>
         )}
-        {!dynamicEnabled && !loading && !error && (
+        {!dynamicEnabled && !loading && !(error && clusters.length === 0) && (
           <p className="text-xs text-muted-foreground">{t('settings:clusterDynDisabled')}</p>
         )}
 

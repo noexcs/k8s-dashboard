@@ -105,6 +105,32 @@ const QTY_MULT: Record<string, number> = {
   Ki: 1024, Mi: 1024 ** 2, Gi: 1024 ** 3, Ti: 1024 ** 4, Pi: 1024 ** 5, Ei: 1024 ** 6,
 }
 
+/** 资源表 quantity 列排序值(F41-F1/F2,ResourceDataTable 共用):
+ *  数字直取;串走 parseQty;扩容在途双值串「10Gi → 20Gi」(registry pvcCapText
+ *  自述常态)按首个可解析段取,整串判不可解析会让该表整列恒序。解析不出返回 null。 */
+export function quantityValue(v: unknown): number | null {
+  if (typeof v === 'number') return v
+  if (typeof v !== 'string') return null
+  const direct = parseQty(v)
+  if (direct != null) return direct
+  for (const tk of v.split(/\s+/)) {
+    const q = parseQty(tk)
+    if (q != null) return q
+  }
+  return null
+}
+
+/** quantity 升序比较器:缺值/坏串垫底(升序),不冒充可比数字。
+ *  旧实现 `?? -Infinity` 让缺值首击(asc)置顶,与「沉底」注释相反。 */
+export function compareQuantity(a: unknown, b: unknown): number {
+  const x = quantityValue(a)
+  const y = quantityValue(b)
+  if (x == null && y == null) return 0
+  if (x == null) return 1
+  if (y == null) return -1
+  return x - y
+}
+
 /** k8s quantity → 数值（cpu 毫核归一为核，内存归一为字节）；无法解析 → null */
 export function parseQty(v: string | undefined): number | null {
   if (!v) return null

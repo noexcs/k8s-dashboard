@@ -11,7 +11,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { FADE, INSET, SectionCard, SettingTile } from './parts'
-import { readPromConfig, usePrometheus, writePromConfig, type PromConfig } from '@/hooks/usePrometheus'
+import { PROM_LS_PREFIX, readPromConfig, usePrometheus, writePromConfig, type PromConfig } from '@/hooks/usePrometheus'
 import { tf, useT } from '@/i18n'
 import { cn } from '@/lib/utils'
 
@@ -67,6 +67,18 @@ export function PromSettingsCard({ id }: { id?: string }) {
     setNoStore(false)
   }
   useEffect(() => () => clearTimeout(clearTimer.current), [])
+  // F41-P3:LS 整键覆写 + 无监听——他 tab 保存后本卡 saved/dirty 不刷新(「清除」钮
+  // 不出现、保存成盲覆写却演「已保存」),useFavorites/useNavPrefs F38-P3 同型收口:
+  // storage 事件(仅其他 tab 触发)只回读 saved 基线;表单在途编辑不覆盖,
+  // stored 渲染现读 → dirty 随之诚实
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== null && !e.key.startsWith(PROM_LS_PREFIX)) return
+      setSaved(!!readPromConfig(cluster))
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [cluster])
   const { reachable, checking } = usePrometheus(saved ? cluster : undefined)
 
   if (!cluster) return null

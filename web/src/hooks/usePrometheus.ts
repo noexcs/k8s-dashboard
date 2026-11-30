@@ -14,7 +14,9 @@ export interface PromConfig {
   port?: string
 }
 
-const KEY = (cluster: string) => `k8s.prom.${cluster}`
+/** F41-P3:前缀导出给设置页 storage 监听用(仅其他 tab 写会触发事件) */
+export const PROM_LS_PREFIX = 'k8s.prom.'
+const KEY = (cluster: string) => `${PROM_LS_PREFIX}${cluster}`
 
 export function readPromConfig(cluster: string | undefined): PromConfig | null {
   if (!cluster) return null

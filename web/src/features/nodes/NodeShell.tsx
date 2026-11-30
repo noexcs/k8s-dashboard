@@ -74,7 +74,7 @@ export function NodeShell({
   const [confirmDestroy, setConfirmDestroy] = useState(false)
   const [destroying, setDestroying] = useState(false)
 
-  const { data: nsData } = useQuery({
+  const { data: nsData, isError: nsListFailed } = useQuery({
     queryKey: ['namespaces', cluster],
     queryFn: () => list<K8sObject>(cluster, namespacesPath),
     staleTime: 60_000,
@@ -197,6 +197,11 @@ export function NodeShell({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
+              {/* F41-P3:ns 清单 403/5xx 此前全吞——下拉静默只剩硬编码 default,
+                  用户以为集群没别的 ns;失败必须可见 */}
+              {nsListFailed && (
+                <div className="px-2 py-1.5 text-xs text-caution">{t('shell:nsListFailed')}</div>
+              )}
               <SelectItem value="default">default</SelectItem>
               {namespaces
                 .filter(n => n !== 'default')

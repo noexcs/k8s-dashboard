@@ -255,6 +255,19 @@ function resetCustom(): void {
   withVT(apply)
 }
 
+// F41-P3:persistCustomSoon 整键覆写且无监听——两 tab 各拖滑杆,后写者静默吞掉
+// 对方整份 custom(F38-P3 同型)。storage 事件(仅其他 tab 触发)回读重 apply;
+// 本 tab 150ms 防抖未落盘时让位——半途回读会吞自己未 flush 的拖动
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', e => {
+    if (e.key !== null && e.key !== KEY_CUSTOM) return
+    if (customPersistT !== undefined) return
+    state = { ...state, custom: readStoredCustom() }
+    apply()
+    listeners.forEach(l => l())
+  })
+}
+
 export function useTheme(): {
   theme: Theme
   resolved: ResolvedTheme
