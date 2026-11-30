@@ -98,9 +98,12 @@ async function readJsonBody(req) {
 /** 面向 UI 的错误文案（SSE error part 用） */
 /** @param {unknown} e @returns {string} */
 function friendlyError(e) {
+  // F16-P2:route 级 HttpError 最先透传原文——交接 409/参数 400/404 是 LLM 无关
+  // 功能,旧判序在网关未配窗口把「该班已由 bob 接下」改写为「AI 未配置」,
+  // 首配期恰是排障高峰,谎报病因误导方向
+  if (e instanceof HttpError) return e.message
   const llm = activeLlm()
   if (!llm.baseUrl) return 'AI 未配置：请在「设置 → AI 服务」添加模型 Provider，或注入环境变量 LLM_GATEWAY_BASE'
-  if (e instanceof HttpError) return e.message
   const msg = e instanceof Error ? e.message : String(e)
   if (/api key|authentication|auth/i.test(msg)) return `LLM 凭据未配置或失效（${llm.label}）：${msg}`
   if (/fetch failed|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|timeout/i.test(msg)) {

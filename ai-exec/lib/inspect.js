@@ -320,8 +320,10 @@ export function findingKey(/** @type {{id:string}} */ f, /** @type {{ns?:string,
 
 /** 读上一份报告（最后一条），算新增/恢复 */
 function diffWithLast(/** @type {any} */ report) {
-  if (!existsSync(REPORT_FILE)) return { added: [], resolved: [], hasPrev: false, prevGeneratedAt: null }
-  const lines = readFileSync(REPORT_FILE, 'utf8').split('\n').filter(Boolean)
+  // F16-P3:文件缺失=空文件同路径（lines=[]→hasPrev:false、added=全部）——旧早退
+  // 返回 added:[] 与「文件存在但无本集群条目」的 fall-through（added=全部）口径
+  // 相反,同一「首巡」状态两答案:recordDaily 首日并集一空一满、AI 拿到的 diff 自相矛盾
+  const lines = existsSync(REPORT_FILE) ? readFileSync(REPORT_FILE, 'utf8').split('\n').filter(Boolean) : []
   /** @type {Set<string>} */
   let prevKeys = new Set()
   let hasPrev = false

@@ -151,8 +151,10 @@ export function writeOverrides(patch) {
       // 空串 Number('')=0 会静默关扫描：显式拒绝，0 得明明白白地填
       if (String(v).trim() === '') return { ok: false, error: '巡检间隔不能为空，填 0-1440（0=关闭）' }
       const n = Number(v)
-      if (!Number.isFinite(n) || n < 0 || n > 1440) return { ok: false, error: '巡检间隔须为 0-1440 分钟（0=关闭）' }
-      o.inspectIntervalMin = Math.round(n)
+      // F16-P3:同 bug 类的小数等价类——Math.round(0.3)=0 曾静默关扫描还回 ok:true;
+      // 收紧整数,round 删除（非整数没有「四舍五入后意图」可言）
+      if (!Number.isInteger(n) || n < 0 || n > 1440) return { ok: false, error: '巡检间隔须为 0-1440 的整数分钟（0=关闭）' }
+      o.inspectIntervalMin = n
     } else if (k === 'notifyWebhookUrl' || k === 'panelBaseUrl' || k === 'llmGatewayBase') {
       const sv = String(v ?? '').trim()
       if (sv && !/^https?:\/\//.test(sv)) return { ok: false, error: `${k} 须为 http(s) 地址或留空` }
