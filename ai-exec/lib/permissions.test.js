@@ -305,6 +305,17 @@ test('autoAllow：授权后同名工具免批，他名仍走门；档位清空',
   assert.equal(readOnlySubAction('patch_resource', { kind: 'Deployment', ns: 'prod', name: 'web', dryRun: true }), 'dryRun')
   assert.equal(decideApproval('g1', false, 'saa'), true) // 他名仍进待批准队列
   assert.equal((await pg).ok, false)
+  // F14-P2:免询名单入路同样不得放行 /helm——smart 门（isAutoAllowedGenericRead）
+  // 拦下后落 gate，autoAllow 逐次复查曾不含 /helm，PoC 实跑把 release values/config
+  // 明文免批复活（「敏感面永不进名单」契约违背）。独立会话 id：不污染 saa 名单断言
+  allowToolForSession('helm-gate', 'k8s_get')
+  const helmList = gateWriteTool('k8s_get', {
+    mode: 'confirm', sessionId: 'helm-gate', toolCallId: 'g-helm', input: { apiPath: '/helm/releases?name=web&namespace=prod' }, signal: undefined,
+    notify: () => {}, onPause: undefined,
+  })
+  assert.equal(decideApproval('g-helm', false, 'helm-gate'), true)
+  assert.equal((await helmList).ok, false)
+  clearAutoAllowForSession('helm-gate')
   // readonly 档不受 autoAllow 影响
   const ro = await gateWriteTool('scale', {
     mode: 'readonly', sessionId: 'saa', toolCallId: 'g3', input: {}, signal: undefined,

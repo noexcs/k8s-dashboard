@@ -81,12 +81,24 @@ export function isAutoAllowedGenericRead(name, params) {
   // `GET /helm/releases?name=&namespace=` 返回 release 全量 values/config(明文凭据
   // 常见);专用 helm_releases 只回摘要不构成此面,泛型读是该泄漏的唯一通道。
   const wirePath = (name === 'k8s_get' ? k8sGetFinalPath(params) : p.apiPath).split('?')[0] ?? ''
-  if (wirePath === '/helm' || wirePath.startsWith('/helm/')) return false
+  if (hitsHelmPath(wirePath)) return false
   if (name === 'k8s_request' && p.method !== 'GET') return false
   if (p.decodeSecret === true) return false
   // F9-P1:k8s_get 判最终路径（name/ns 是 execute 才拼的,旧判定看不见）;
   // k8s_request 无拼装段,apiPath 即上线路径
   return !hitsSecretsSegment(wirePath)
+}
+
+/**
+ * /helm 透传面敏感判据(F13-P2/F14-P2 共用单一实现):release 的 values/config 是
+ * 明文凭据常见载体,泛型读与免询名单两条入路都必须走门——两抄判据曾只进 smart 门,
+ * autoAllow 入路把该面原样复活(F14 实跑)。
+ * @param {string} path 上线最终路径(可含 query,自行剥)
+ * @returns {boolean}
+ */
+function hitsHelmPath(path) {
+  const p0 = (path ?? '').split('?')[0] ?? ''
+  return p0 === '/helm' || p0.startsWith('/helm/')
 }
 
 /**
@@ -319,7 +331,8 @@ export function gateWriteTool(toolName, ctx) {
     const ap = toolName === 'k8s_get' ? k8sGetFinalPath(p) : typeof p.apiPath === 'string' ? p.apiPath : ''
     // F10/F11:secrets 判据与工具类型解耦,且按工具真实参数形态判（apiPath/kind/
     // yaml 三分,见 hitsSecretsTarget）——只看 apiPath 对 kind 型写工具恒不命中
-    const sensitive = hitsSecretsTarget({ ...p, apiPath: ap }) || p.decodeSecret === true
+    // F14-P2:/helm 与 smart 门同口径进复查——免询名单不得成为 release 明文旁路
+    const sensitive = hitsSecretsTarget({ ...p, apiPath: ap }) || hitsHelmPath(ap) || p.decodeSecret === true
       || (toolName === 'k8s_request' && String(p.method ?? 'GET').toUpperCase() !== 'GET')
     if (!sensitive) return Promise.resolve({ ok: true })
   }
