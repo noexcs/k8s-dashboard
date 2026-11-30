@@ -1034,7 +1034,9 @@ function DiffList({ keys, cluster, audit, generatedAt, prevGeneratedAt, dispKeys
         {keys.map((k) => {
           const route = diffKeyRoute(k, cluster)
           const [section, ns, kind, ...rest] = k.split('/')
-          const name = rest.join('/')
+          // F42-P2:归因 join 用对象名,与路由同源剥 |reason——audit.name 不含 reason,
+          // 原样比对时 warning-events 行「疑似关联变更」永远 join 不上(恢复事件归因缺失)
+          const name = section === 'warning-events' ? rest.join('/').split('|')[0] : rest.join('/')
           const kKind = kind || SECTIONS[section]?.kind
           // 归因过滤：同集群 + 变更时间早于报告时间——他集群同名对象/恢复之后的操作不是原因
           // 归因窗口双向界定：只有两次巡检之间的同集群写才可能是恢复原因
