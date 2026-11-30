@@ -4,7 +4,8 @@
  * 面板内一切（收件箱/审计/会话）都是深链，唯独交接要离开网络。
  * 落盘后交班 MD 有了 URL，接班确认可以进审计账（责任闭环缺的「交接发生过」凭证）。
  */
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+import { writeAtomic } from './atomic.js'
 import { join } from 'node:path'
 import { config } from './config.js'
 
@@ -24,7 +25,7 @@ export function save(h) {
   // 定条数轮换（MD 单份几 KB，50 份足够覆盖多集群数周的班次）
   if (existsSync(FILE)) {
     const lines = readFileSync(FILE, 'utf8').trim().split('\n')
-    if (lines.length > MAX_RECORDS) writeFileSync(FILE, lines.slice(-MAX_RECORDS).join('\n') + '\n')
+    if (lines.length > MAX_RECORDS) writeAtomic(FILE, lines.slice(-MAX_RECORDS).join('\n') + '\n')
   }
   return { id }
 }
@@ -63,7 +64,7 @@ export function markAcked(id, actor, ackedTs) {
       return l
     }
   })
-  if (hit) writeFileSync(FILE, out.join('\n'))
+  if (hit) writeAtomic(FILE, out.join('\n'))
   return hit
 }
 

@@ -4,7 +4,8 @@
  * 「回看一周」在任何界面都拼不出来。每天一行 JSONL（异常计数+added/resolved 键并集），
  * 周视图读 7 行即可。只增不改，14 天封顶。
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
+import { writeAtomic } from './atomic.js'
 import { join } from 'node:path'
 import { config } from './config.js'
 
@@ -58,7 +59,7 @@ export function recordDaily(report, diff) {
       resolved: [...new Set([...(prev?.resolved ?? []), ...(diff?.resolved ?? [])])].slice(0, 500),
     })
     const kept = [...byDay.values()].sort((a, b) => a.date.localeCompare(b.date)).slice(-KEEP_DAYS * 8)
-    writeFileSync(FILE, kept.map(o => JSON.stringify(o)).join('\n') + '\n')
+    writeAtomic(FILE, kept.map(o => JSON.stringify(o)).join('\n') + '\n')
   } catch { /* 只读挂载不拦扫描 */ }
 }
 

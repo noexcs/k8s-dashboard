@@ -340,7 +340,24 @@ export function buildDeployTools(clusterRef) {
                 hint: `等待预算已耗尽(${cap}s 上限),不再另起一轮(末次快照见上)`,
               }
             const tickSig = signal ? AbortSignal.any([signal, AbortSignal.timeout(remain)]) : AbortSignal.timeout(remain)
-            const o = /** @type {any} */ (await get(cluster(), path, tickSig))
+            /** @type {any} */
+            let o
+            try {
+              o = await get(cluster(), path, tickSig)
+            } catch (e) {
+              // F41-5:tick 级超时(黑洞/网络)抛错不得直落 safe() 折成裸 error——
+              // F35-P3 的 exhausted 返回(converged:false+末次快照)恰在此场景不可达，
+              // 模型看不出「黑洞」与「后端 5xx」之别，丢末次快照反复空转。
+              // 已有快照按未收敛收口；首拍即挂无快照可报，rethrow 保持诚实
+              if (signal?.aborted) throw e
+              if (!last) throw e
+              return {
+                ...last,
+                converged: false,
+                waitedSec: cap,
+                hint: `末次探测超时(黑洞/网络故障),按未收敛处理(末次快照见上);稍后重试或检查 apiserver 可达性`,
+              }
+            }
             const ready = kind === 'DaemonSet' ? o.status?.numberReady : o.status?.readyReplicas
             const updated = kind === 'DaemonSet' ? o.status?.updatedNumberScheduled : o.status?.updatedReplicas
             const desired = kind === 'DaemonSet' ? o.status?.desiredNumberScheduled : o.spec?.replicas

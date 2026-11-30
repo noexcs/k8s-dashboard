@@ -46,3 +46,12 @@ test('provider 列表照常进 specs，且无 baseUrl 的条目被滤除（脏�
   assert.ok(ids.includes('P1'))
   assert.ok(!ids.includes('P2'))
 })
+
+// F41-4 静态闸：模型运行时缓存的拒绝必须清零自愈（insight.js「部分失败不缓存为
+// 已完成」同口径）。行为级需真起 pi ModelRuntime（外部依赖、非确定性），
+// 退而静态钉两处守卫在场——删任一处，计数 <2 即红。
+test('F41-4: modelRuntime/refreshLlmRuntime 两处均有拒绝清零守卫', () => {
+  const src = readFileSync(new URL('./model.js', import.meta.url), 'utf8')
+  const n = (src.match(/if \(runtimePromise === p\) runtimePromise = null/g) ?? []).length
+  assert.equal(n, 2, `拒绝清零守卫出现 ${n} 处，应为 2（modelRuntime/refreshLlmRuntime）`)
+})

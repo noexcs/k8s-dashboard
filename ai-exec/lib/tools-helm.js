@@ -3,7 +3,7 @@
  * tools 域：helm_releases / install / upgrade / uninstall / rollback（自 tools.js buildTools 拆出；聚合注册见 tools.js）。
  */
 import { Type } from 'typebox'
-import { list, get, request, listReleases } from './k8s.js'
+import { list, get, request, listReleases, writeSignal } from './k8s.js'
 import {
   result,
   MAX_ITEMS,
@@ -233,7 +233,7 @@ export function buildHelmTools(clusterRef) {
               chart: params.chart,
               version: params.version || '*',
             },
-            signal,
+            signal: writeSignal(signal),
           })
           helmTriggered(status, body)
           const actionStatus = await helmActionStatus(cluster(), params.name, 'install', ns, signal)
@@ -285,7 +285,7 @@ export function buildHelmTools(clusterRef) {
               chart,
               version,
             },
-            signal,
+            signal: writeSignal(signal),
           })
           helmTriggered(status, body)
           const actionStatus = await helmActionStatus(cluster(), params.name, 'upgrade', params.ns, signal)
@@ -308,7 +308,7 @@ export function buildHelmTools(clusterRef) {
         const data = await safe(async () => {
           const { status, body } = await request(cluster(), 'DELETE', '/helm/releases/uninstall', {
             params: { name: params.name, namespace: params.ns },
-            signal,
+            signal: writeSignal(signal),
           })
           helmTriggered(status, body)
           const actionStatus = await helmActionStatus(cluster(), params.name, 'uninstall', params.ns, signal)
@@ -332,7 +332,7 @@ export function buildHelmTools(clusterRef) {
         const data = await safe(async () => {
           const { status, body } = await request(cluster(), 'PUT', '/helm/releases/rollback', {
             body: { name: params.name, namespace: params.ns, revision: params.toRevision },
-            signal,
+            signal: writeSignal(signal),
           })
           helmTriggered(status, body)
           const actionStatus = await helmActionStatus(cluster(), params.name, 'rollback', params.ns, signal)

@@ -5,7 +5,7 @@
  * 导出 committedByNode 供 capacity.js/tools-overview.js 在 metrics-server 缺失时退化用（F13-P3 改正：原注谎报 tools.js）。
  */
 import { Type } from 'typebox'
-import { list, get, request, listAllPaged, BackendError } from './k8s.js'
+import { list, get, request, listAllPaged, BackendError, writeSignal } from './k8s.js'
 import { result, safe, parseQty, sleep } from './tools-helpers.js'
 
 /** @param {number | null} v @returns {string} */
@@ -535,7 +535,7 @@ export function buildNodeTools(clusterRef) {
           const { status: cordonStatus, body: cordonBody } = await request(cluster(), 'PATCH', `/api/v1/nodes/${encodeURIComponent(params.node)}`, {
             body: { spec: { unschedulable: true } },
             contentType: 'application/merge-patch+json',
-            signal,
+            signal: writeSignal(signal),
           })
           if (cordonStatus >= 300) {
             const b = cordonBody && typeof cordonBody === 'object' ? /** @type {{ message?: string }} */ (cordonBody) : {}
@@ -546,12 +546,20 @@ export function buildNodeTools(clusterRef) {
           /** @type {Array<{ pod: string; pdb?: string; reason: string }>} */ const blocked = []
           /** @type {Array<{ pod: string; reason: string }>} */ const failed = []
           let abortedInFlight = false
+          // F41-6:驱逐阶段总预算 5min——单发 Eviction POST 已由 writeSignal 夹到
+          // ≤30s,但黑洞后端 × Pod 数串行仍会数十分钟结果不可见(节点已 cordon)。
+          // 预算耗尽的 Pod 记 failed 并注明「未发出」——不冒充 blocked、不静默跳过
+          const evictPhaseDeadline = Date.now() + 300_000
           for (const p of targets) {
             // 逐 Pod Eviction 必须 per-pod 容错（F2-P2）：cordon 已落地，中途网络错/取消
             // 若裸逃到 safe()，evicted/blocked/failed 全清单丢失、审计 changed 判 false——
             // 已 cordon + 已驱逐若干 Pod 却零条目，AI 转述「drain 失败」
             if (signal?.aborted) break
             const pod = `${p.metadata.namespace}/${p.metadata.name}`
+            if (Date.now() > evictPhaseDeadline) {
+              failed.push({ pod, reason: '驱逐阶段预算（300s）耗尽，未发出 Eviction' })
+              continue
+            }
             const b = blockingPdb(p)
             if (b) {
               blocked.push({ pod, pdb: `${p.metadata.namespace}/${b.name}`, reason: `disruptionsAllowed=${b.allowed}` })
@@ -572,7 +580,7 @@ export function buildNodeTools(clusterRef) {
                     ? { deleteOptions: { gracePeriodSeconds: params.gracePeriodSeconds } }
                     : {}),
                 },
-                signal,
+                signal: writeSignal(signal),
               },
             )
             if (status < 300) evicted.push(pod)

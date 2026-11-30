@@ -7,7 +7,8 @@
 import { X509Certificate } from 'node:crypto'
 import { recordDaily } from './daily.js'
 import { clusterCapacity } from './capacity.js'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
+import { writeAtomic } from './atomic.js'
 import { join } from 'node:path'
 import { list } from './k8s.js'
 import { config } from './config.js'
@@ -491,7 +492,9 @@ export async function inspectCluster(cluster, signal) {
       } catch { /* 半行丢弃 */ }
     }
     const kept = [...perCluster.values()].map((v) => v.slice(-REPORT_CAP)).flat()
-    writeFileSync(REPORT_FILE, kept.join('\n') + '\n')
+    // F41-3:整档重写必须原子——裸 'w' 截断窗口撞上崩溃/ENOSPC 会毁掉全部集群
+    // 全部报告历史，重启后 diff 无基线把存量异常全计 added 触发 webhook 假叫修
+    writeAtomic(REPORT_FILE, kept.join('\n') + '\n')
     lastMemoryReport.set(report.cluster, report)
     delete persisted.persistError
   } catch (e) {

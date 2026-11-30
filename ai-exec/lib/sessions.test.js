@@ -8,7 +8,7 @@ import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { SessionRegistry, readMeta, writeMeta } from './sessions.js'
+import { SessionRegistry, readMeta, writeMeta, boundCluster } from './sessions.js'
 import { config } from './config.js'
 
 /** 假记录：只需 isStreaming / dispose / lastActivity 三个闸读得的字段（形状不符
@@ -78,6 +78,30 @@ test('插入侧逐出选最旧的旧 idle，而不是新插入的更“旧”缺
   assert.equal(olds[0].session.disposed, true, '逐出的是最旧旧记录')
   assert.equal(fresh.session.disposed, false, '新插入的永不被逐出')
   assert.equal(reg.records.size, max)
+})
+
+// F41-2 回归闸：boundCluster 三态+内存权威回落。未修现场：readMeta 把 EACCES/EMFILE
+// 等瞬时读故障与真坏档同判 undefined → server 闸 403「元数据损坏」，常驻会话
+// （registry.clusterRef 才是权威绑定）被谎报损坏，且闸在 acquire 前，永无自愈机会。
+test('boundCluster: 好档用盘值;缺档 null;坏档先回落内存绑定;两头皆无才 undefined', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kcts-bound-'))
+  const orig = config.metaDir
+  config.metaDir = dir
+  try {
+    const reg = {
+      peek: (/** @type {string} */ id) => (id === 's1' ? { clusterRef: { value: 'c-mem' } } : undefined),
+    }
+    writeMeta('s0', 'c-disk')
+    assert.equal(boundCluster('s0', reg), 'c-disk', '好档以盘为准')
+    assert.equal(boundCluster('brand-new', reg), null, '缺档=新会话语义不变')
+    writeFileSync(join(dir, 's1.json'), '{trunc')
+    assert.equal(boundCluster('s1', reg), 'c-mem', '坏档+内存有记录=回落权威绑定，不再谎报损坏')
+    writeFileSync(join(dir, 's2.json'), '{trunc')
+    assert.equal(boundCluster('s2', reg), undefined, '坏档+内存也无记录=维持 fail-closed')
+  } finally {
+    config.metaDir = orig
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 // F40-P2 回归闸：侧车 meta 三态 + 原子写。未修现场：writeMeta 裸 writeFileSync

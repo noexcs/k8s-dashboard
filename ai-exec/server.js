@@ -29,7 +29,7 @@ import { SessionManager } from '@earendil-works/pi-coding-agent'
 import { UIMessageStreamAdapter } from './lib/adapter.js'
 import { config } from './lib/config.js'
 import { listModels, modelRuntime, providerSpecs, refreshLlmRuntime, resolveModel, runtimeBaseUrl } from './lib/model.js'
-import { SessionRegistry, readMeta } from './lib/sessions.js'
+import { SessionRegistry, readMeta, boundCluster } from './lib/sessions.js'
 import { toUIMessages } from './lib/ui-message.js'
 import { PERMISSION_MODES, decideApproval, pendingToolCallIds, pendingItems, allowToolForSession, autoAllowedTools, clearAutoAllowForSession, noteApprovalOwner, approvalOwnerOf } from './lib/permissions.js'
 import { record as auditRecord, list as auditList } from './lib/audit.js'
@@ -184,7 +184,9 @@ async function handleChat(req, res) {
   // 并用 bound 覆盖续流的 acquire 入参（合法用户挂起期间切 UI 集群再批准，同样
   // 静默写错集群——不止攻击者）。
   const isApprovalContinuation = approvals.length > 0
-  const bound = sessionId ? readMeta(sessionId) : null
+  // F41-2:盘 bound=undefined 先回落 registry 内存权威绑定（瞬时读故障≠元数据损坏，
+  // 常驻会话不再被谎报损坏 403 且永无自愈机会）；内存也没有才 fail-closed
+  const bound = sessionId ? boundCluster(sessionId, registry) : null
   // F40-P2:undefined=meta 存在但读不到/坏档（半截 JSON 等）。旧判据 `bound && bound !== cluster`
   // 把坏档当「无绑定」整条短路——带 sessionId 换集群静默改绑，挂起审批卡批的是旧集群
   // 语境、写打新集群、审计记新集群，原卡还从此 403 无法裁决。闸 fail-closed：
@@ -1055,6 +1057,7 @@ async function route(req, res) {
     // 旧值在写前取：配置改动是全产品此前唯一绕账的变更通道，「谁改了节奏/通知指到哪」必须答得出
     const before = { ...readOverrides() }
     const r = writeOverrides(patch)
+    let runtimeRebuildError
     if (r.ok) {
       const after = readOverrides()
       const fmt = (/** @type {string} */ k, /** @type {any} */ v) => {
@@ -1093,11 +1096,17 @@ async function route(req, res) {
         })
       }
       if (['llmGatewayBase', 'llmApiKey', 'llmModel', 'llmProviders', 'llmActiveProvider'].some(k => k in patch)) {
-        // 热重建模型目录+运行时；失败不吞 200（配置已落盘，下次请求自然报错可见）
-        await refreshLlmRuntime().catch(() => {})
+        // 热重建模型目录+运行时；F41-4:失败不再吞 200——配置已落盘没错，但运行时
+        // 没换成功必须让设置页看见（旧 .catch(()=>{}) 是全仓唯一感知点，被吞后
+        // PUT 回 200 而 AI 面继续用旧/坏运行时，用户无从知道要再存一次）
+        try {
+          await refreshLlmRuntime()
+        } catch (e) {
+          runtimeRebuildError = e instanceof Error ? e.message : String(e)
+        }
       }
     }
-    sendJson(res, r.ok ? 200 : 400, r)
+    sendJson(res, r.ok ? 200 : 400, runtimeRebuildError ? { ...r, runtimeRebuildError } : r)
     return
   }
   if (req.method === 'POST' && p === '/audit') return await handleAudit(req, res)

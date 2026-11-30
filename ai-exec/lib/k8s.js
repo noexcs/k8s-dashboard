@@ -171,6 +171,17 @@ export async function request(cluster, method, path, opts = {}) {
   return doFetch(`${config.backendBase}/clusters/${encodeURIComponent(cluster)}${path}${q ? `?${q}` : ''}`, method, opts, opts.signal)
 }
 
+/** 写动作单发自持超时预算（F41-6）：写副作用已落服务端而客户端在 undici 分钟级
+ *  headers/bodyTimeout 上数十分钟不可见，是唯一出口只剩人工「停止」的病灶。
+ *  不在 doFetch 中心化加默认——listReleases 120s/streamLogs 90s/inspect 90s
+ *  各有长预算，中心化 30s 缺省会误伤大集群分页（评审定稿：逐写点夹逼） */
+export const WRITE_TIMEOUT_MS = 30_000
+/** @param {AbortSignal | undefined} signal @param {number} [timeoutMs] */
+export function writeSignal(signal, timeoutMs = WRITE_TIMEOUT_MS) {
+  const t = AbortSignal.timeout(timeoutMs)
+  return signal ? AbortSignal.any([signal, t]) : t
+}
+
 /**
  * POST JSON 到后端顶层端点（不在 /clusters/{c} 透传下，如 /exec）。
  * 非 2xx 不抛错，同 request() 返回 { status, body }。

@@ -6,7 +6,8 @@
  * 一个会话 = 一条 pi 会话（JSONL）+ 一个可变 clusterRef（工具执行时读取当前集群）。
  * 业务字段（cluster）pi 会话格式不承载 → 侧车 meta 文件（metaDir/<id>.json）。
  */
-import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, rmSync } from 'node:fs'
+import { writeAtomic } from './atomic.js'
 import { join } from 'node:path'
 import { createAgentSession, DefaultResourceLoader, SessionManager } from '@earendil-works/pi-coding-agent'
 import { config } from './config.js'
@@ -44,6 +45,21 @@ export function readMeta(sessionId) {
   }
 }
 
+/** 集群闸取绑定（F41-2）：readMeta 三态之上加内存权威回落。
+ *  EINTR/EMFILE/EACCES 等瞬时读故障与真坏档同落 undefined——常驻会话的
+ *  registry.clusterRef 本就是权威绑定，旧写法把它一并谎报「元数据损坏」403，
+ *  且闸在 acquire 之前，坏档永无被重写自愈的机会。内存也查不到才维持 fail-closed。
+ *  @param {string} sessionId @param {{ peek: (id: string) => unknown }} registry
+ *  @returns {string | null | undefined} */
+export function boundCluster(sessionId, registry) {
+  const bound = readMeta(sessionId)
+  if (bound !== undefined) return bound
+  const mem = /** @type {{ clusterRef?: { value?: string } } | null | undefined} */ (
+    registry.peek(sessionId)
+  )?.clusterRef?.value
+  return typeof mem === 'string' && mem ? mem : undefined
+}
+
 /** 写会话侧车元数据 */
 /** @param {string} sessionId @param {string} cluster */
 export function writeMeta(sessionId, cluster) {
@@ -52,9 +68,8 @@ export function writeMeta(sessionId, cluster) {
   // server.js 两道换集群 403 闸（判据 bound && …）整体短路，已挂起审批卡的会话
   // 被静默改绑到别的集群
   const file = join(config.metaDir, `${sessionId}.json`)
-  const tmp = `${file}.tmp-${process.pid}`
-  writeFileSync(tmp, JSON.stringify({ cluster }, null, 0))
-  renameSync(tmp, file)
+  // F41-1:委托 writeAtomic——写中途失败（ENOSPC/EACCES）自动清 tmp 残档
+  writeAtomic(file, JSON.stringify({ cluster }, null, 0))
 }
 
 export class SessionRegistry {

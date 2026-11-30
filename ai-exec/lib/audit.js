@@ -4,7 +4,8 @@
  * 单文件 JSONL 追加（ai-exec 写工具 + 前端 UI 写操作都汇入这里——UI 经 POST /audit 上报）；
  * 上限 2MB，超限截半轮换。审计丢条绝不阻断操作执行（record 全吞错）。
  */
-import { appendFileSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, statSync } from 'node:fs'
+import { writeAtomic } from './atomic.js'
 import { join } from 'node:path'
 import { config } from './config.js'
 
@@ -20,7 +21,7 @@ export function record(entry) {
       let tail = buf.subarray(Math.max(0, buf.length - Math.floor(MAX_BYTES / 2)))
       const nl = tail.indexOf(0x0a)
       if (nl >= 0) tail = tail.subarray(nl + 1)
-      writeFileSync(FILE, tail)
+      writeAtomic(FILE, tail)
     }
     appendFileSync(FILE, JSON.stringify({ ts: new Date().toISOString(), ...entry }) + '\n')
   } catch {

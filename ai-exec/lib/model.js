@@ -152,7 +152,14 @@ function createRuntime() {
 export function modelRuntime() {
   if (!runtimePromise) {
     writeModelsJson()
-    runtimePromise = createRuntime()
+    const p = createRuntime()
+    runtimePromise = p
+    // F41-4:拒绝不缓存（insight.js「部分失败不缓存为已完成」同口径）——
+    // rejected promise 永久驻留会把每条 /chat、/models 打死在同一条陈旧拒绝上，
+    // 而出口只剩「再存一次设置」或重启
+    p.catch(() => {
+      if (runtimePromise === p) runtimePromise = null
+    })
   }
   return runtimePromise
 }
@@ -164,8 +171,13 @@ export function modelRuntime() {
  */
 export async function refreshLlmRuntime() {
   writeModelsJson()
-  runtimePromise = createRuntime()
-  await runtimePromise
+  const p = createRuntime()
+  runtimePromise = p
+  // F41-4:同 modelRuntime——重建失败不许把拒绝留在缓存里
+  p.catch(() => {
+    if (runtimePromise === p) runtimePromise = null
+  })
+  await p
 }
 
 /** 按 id 解析模型：带前缀精确路由；裸 id 跨 provider 查找（先 active 后其余） */

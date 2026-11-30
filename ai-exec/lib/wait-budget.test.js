@@ -45,3 +45,24 @@ test('F36-P3:drain 同型夹逼在场（两处同意图不许单侧漂移）', (
   assert.ok(/Math\.min\(500, Math\.max\(50, deadline - Date\.now\(\)\)\)/.test(nodes),
     'drain 轮询 sleep 夹逼被删——与 wait_rollout 同型修法必须同批在场')
 })
+
+// F41-5 回归闸（运行级）：末拍黑洞按 exhausted 收口。未修现场：tick 级
+// AbortSignal.timeout 到点抛错直落 safe() 折成裸 error——F35-P3 的
+// converged:false+末次快照恰在黑洞场景不可达，模型反复空转重调。
+// 桩:首拍 200（拿到快照），此后 fetch 永挂只随 signal 拒绝。
+test('F41-5: 末拍探测黑洞 → exhausted+末次快照收口，不折裸 error（~7s）', async () => {
+  let n = 0
+  globalThis.fetch = async (_u, opts) => {
+    n++
+    if (n === 1) return new Response(JSON.stringify(dep), { status: 200 })
+    const sig = opts?.signal
+    return new Promise((_, rej) => sig?.addEventListener('abort', () => rej(sig.reason)))
+  }
+  const t0 = Date.now()
+  const r = await buildDeployTools({ value: 'c1' }).wait_rollout
+    .execute('x', { ns: 'default', name: 'web', timeoutSec: 10 }, undefined)
+  const d = /** @type {any} */ (r.details ?? r)
+  assert.equal(d.converged, false, `黑洞末拍必须按未收敛收口而非 error 形:${JSON.stringify(r).slice(0, 140)}`)
+  assert.match(String(d.hint), /末次探测超时/)
+  assert.ok(Date.now() - t0 < 11_000, '预算纪律不得被 catch 分支击穿')
+})
