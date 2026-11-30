@@ -256,7 +256,12 @@ function DetailBody({
   // F27-P3 守卫对:挂载旗 + 渲染期同步的资源身份。DELETE/prompt 类慢写完成时两者
   // 任一不匹配 = 用户已离开或换看别的对象,异步收尾不得再动本组件状态与路由
   const aliveRef = useRef(true)
-  useEffect(() => () => { aliveRef.current = false }, [])
+  // setup 复位 true:dev 全程 StrictMode 双挂载,cleanup 跑一次后不复位会把守卫
+  // 终身钉 false——正常删除只出 toast 永不回列表(InstallChartDialog F1Web P3 同坑)
+  useEffect(() => {
+    aliveRef.current = true
+    return () => { aliveRef.current = false }
+  }, [])
   const identRef = useRef(`${cluster}|${path}`)
   identRef.current = `${cluster}|${path}`
 

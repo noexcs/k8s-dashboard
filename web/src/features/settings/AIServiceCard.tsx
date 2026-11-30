@@ -167,6 +167,9 @@ export function AIServiceCard() {
         return { ...old, [key]: { ...old[key], value: key === 'inspectIntervalMin' ? Number(draft) : draft, overridden: true } }
       })
       // 测试按钮/提示跨配置存活=说谎：换了 webhook 还挂着上一条送达结论
+      // F28-P3:必须同步作废在途测试(注释先于代码存在的空洞,本轮补实)——
+      // 慢 webhook 测试在途时保存,旧在途 resolve 会盖回「发送成功」
+      testGenRef.current += 1
       setTestState('idle')
       setTestError('')
       setTestNote('')

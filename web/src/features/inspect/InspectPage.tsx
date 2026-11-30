@@ -143,8 +143,12 @@ export function InspectPage() {
     // 必 stale,无任何点击重发全量扫描(锁定版 query-core 5.108.4 复刻页面 options
     // 实测返簇 1→2 次)。曾考虑 cluster effect 里 setStartedFor(null)——F2Web P2
     // 已证伪:effect 晚于同帧 observer.setOptions,收不回在途请求。改 gcTime:Infinity
-    // 让本档永不回收:条目+数据长存 ⇒ shouldFetchOptionally 恒 false,闭环。
-    // 代价=每集群一份报告驻留内存(仅显式跑过的集群,数 KB/份,可接受)
+    // 让本档永不回收:条目+数据长存 ⇒ shouldFetchOptionally 恒 false。
+    // 代价=每集群一份报告驻留内存(仅显式跑过的集群,数 KB/份,可接受)。
+    // F28-P3 残余如实标注(锁版实跑):首跑【失败】的档 dataUpdatedAt=0 恒 stale,
+    // 拦不住返簇自动重发(1→2 次)——语义等同「失败扫描的自动重试」,且仅限该簇
+    // 从未成功的窗口;options 层无解(错误支 shouldFetchOptionally 不看 staleTime),
+    // 不再宣称全闭环
     staleTime: Infinity,
     gcTime: Infinity,
     refetchOnMount: false,

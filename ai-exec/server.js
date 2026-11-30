@@ -470,6 +470,13 @@ async function handleApprovalContinuation(res, write, finishResponse, rec, appro
   // 继续挂着会以 observer 身份转发当前任意在飞 run——前端把另一轮的回答并进旧气泡，
   // 空闲时会话还平白多一个占审批位的死订阅。
   if (!anyDecided) {
+    // F28-P2:收尾前必须给每张陈旧卡补终态帧——客户端点击时已本地把 part 置成
+    // approval-responded,只 fail 不回帧则该 part 永冻:web transport 从全部消息
+    // 重组 approvals,此后任何新消息都被按陈旧续流优先路由、用户文本整体丢弃
+    // (锁版 @ai-sdk/react 实跑:新文本连 user 气泡都不生成、0 次抵达模型),
+    // 刷新前会话不可用。denied 终态让 SDK 回退 part;代价=他页已批准执行的场景
+    // 本页显示「已拒绝」,比永久瘫痪诚实
+    for (const a of approvals) write({ type: 'tool-output-denied', toolCallId: a.toolCallId })
     adapter.fail('审批已失效或此前已裁决，本续流没有可接管的事件')
     return
   }
