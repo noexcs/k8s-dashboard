@@ -106,8 +106,12 @@ export function ChangeLogPage() {
     retry: 0,
   })
   const [filter, setFilter] = useState('')
+  // F25-P2:UI 侧 helm verb 曾上报连字符形(helm-uninstall),字典/破坏性表登记的
+  // 是 AI 侧下划线形 → chip 分裂,选「Helm 卸载」漏掉全部 UI 侧账,卸载不按破坏性
+  // 上色。写侧已统一( helm.ts ),读侧对历史连字符账同样归一
+  const normVerb = (v?: string) => (v && v.startsWith('helm-') ? v.replace(/-/g, '_') : v)
   const rows = useMemo(() => {
-    let items = q.data ?? []
+    let items = (q.data ?? []).map((e) => { const v = normVerb(e.verb); return v !== e.verb ? { ...e, verb: v } : e })
     if (clusterOnly && cluster) items = items.filter((e) => e.cluster === cluster)
     if (srcFilter !== 'all') items = items.filter((e) => e.source === srcFilter)
     if (verbFilter) items = items.filter((e) => e.verb === verbFilter)
@@ -119,7 +123,7 @@ export function ChangeLogPage() {
   }, [q.data, clusterOnly, cluster, srcFilter, verbFilter, filter])
   // chip 截断不得静默丢关键账目 verb：deny/acked/ignored/expired 永远保留名额，其余按出现序补足
   const verbs = useMemo(() => {
-    const all = [...new Set((q.data ?? []).map((e) => e.verb ?? ''))].filter(Boolean)
+    const all = [...new Set((q.data ?? []).map((e) => normVerb(e.verb) ?? ''))].filter(Boolean)
     const keep = ['deny', 'expired', 'acked', 'ignored', 'unack'].filter(v => all.includes(v))
     const list = [...keep, ...all.filter(v => !keep.includes(v)).slice(0, 12 - keep.length)].slice(0, 12)
     return { list, hidden: all.length - list.length }
@@ -137,7 +141,9 @@ export function ChangeLogPage() {
         <span className="whitespace-nowrap text-[13px] tabular-nums text-muted-foreground">
           {/* F5-P3:服务端 300 条窗口打满时页头不得把窗口下限报成账面全量
               (同页 verb 截断有「+N」明示,条数独漏) */}
-          {tf('audit:metaCount', { n: rows.length >= 300 ? `${rows.length}+` : rows.length })}
+          {/* F25-P3:「+」判据必须是服务端窗口(q.data),过滤后的 rows 打不满
+              300 却把子集报成账面全量——正是 F5-P3 注释要消灭的口径 */}
+          {tf('audit:metaCount', { n: (q.data?.length ?? 0) >= 300 ? `${rows.length}+` : rows.length })}
           {' · '}
           {/* F9-P3:首载失败时 dataUpdatedAt=0,|| Date.now() 把「从没成功过」演成
               「刚刚更新」——没有时间就明说 */}

@@ -18,7 +18,8 @@ interface ApiGroupList {
   groups: {
     name: string
     preferredVersion?: { groupVersion: string; version: string }
-    versions: { groupVersion: string; version: string }[]
+    // F25-P3:发现要遍历全部 served 版本(served=false 的跳过),类型补 API 实有键
+    versions: { groupVersion: string; version: string; served?: boolean }[]
   }[]
 }
 
@@ -92,13 +93,18 @@ async function discoverCrds(cluster: string): Promise<{ defs: ResourceDef<K8sObj
   const c = encodeURIComponent(cluster)
   const ext = await fetchJson<ApiGroupList>(`/clusters/${c}/apis`)
 
-  // 每组只取一份资源清单：优先 preferredVersion（≈ storage），否则取第一个 served（versions 降序）
+  // F25-P3:曾每组只取 preferredVersion 一份清单——同组其它 served 版本独服的
+  // kind（Gateway API 型：preferred=v1、ReferenceGrant 只在 v1alpha2）永久漏发现,
+  // 且这种不完整被登记 lastGood 当完整成功。现拉组内全部 served 版本清单,
+  // preferred 排最前,kind 按「先到即优」去重
   const seen = new Set<string>()
   const groupVersions = (ext.groups ?? []).flatMap(g => {
     if (g.name === '' || BUILTIN_GROUPS[g.name] || seen.has(g.name)) return []
     seen.add(g.name)
-    const gv = g.preferredVersion?.groupVersion ?? g.versions?.[0]?.groupVersion
-    return gv ? [{ gv }] : []
+    const served = (g.versions ?? []).filter(v => v.served !== false).map(v => v.groupVersion)
+    const preferred = g.preferredVersion?.groupVersion
+    const ordered = preferred ? [preferred, ...served.filter(x => x !== preferred)] : served
+    return ordered.map(gv => ({ gv }))
   })
 
   // F20-P2:单 group 拉取失败（tailnet 抖动 / 502）不拖垮整个发现,但也不许当
@@ -109,7 +115,7 @@ async function discoverCrds(cluster: string): Promise<{ defs: ResourceDef<K8sObj
   const lists = settled.flatMap(r => (r.status === 'fulfilled' ? [r.value] : []))
   const failedGroups = settled.length - lists.length
   if (settled.length > 0 && lists.length === 0) {
-    throw new Error(`CRD discovery failed for all ${failedGroups} API groups`)
+    throw new Error(`CRD discovery failed for all ${failedGroups} group/version lists`)
   }
 
   // 实测（k3s 1.36）：resources[] 只带 name/kind/namespaced，**不带** group/version，

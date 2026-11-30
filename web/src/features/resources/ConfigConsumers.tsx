@@ -25,8 +25,8 @@ export const CONFIG_CONSUMER_KINDS: Record<string, true> = {
 }
 
 /** 引用方式徽章：env / envFrom / 卷（volume）。SA 消费者无方式概念（methods 为空） */
-type ConsumeMethod = 'env' | 'envFrom' | 'volume'
-const METHOD_ORDER: ConsumeMethod[] = ['env', 'envFrom', 'volume']
+type ConsumeMethod = 'env' | 'envFrom' | 'volume' | 'imagePull'
+const METHOD_ORDER: ConsumeMethod[] = ['env', 'envFrom', 'imagePull', 'volume']
 
 /** env/envFrom 是 k8s 字段名不翻译；volume 走 res 字典 */
 export const methodLabel = (m: ConsumeMethod, t: (key: string) => string) =>
@@ -63,9 +63,13 @@ interface ConsumerPod extends K8sObject {
     serviceAccountName?: string
     containers?: ConsumerContainer[]
     initContainers?: ConsumerContainer[]
+    // F25-P3:imagePullSecrets 曾不扫——regcred 显示「0 个工作负载引用」,删除确认
+    // 据假空放行,删后同 ns 新调度 Pod ImagePullBackOff;csi 盘 nodePublishSecretRef 同漏
+    imagePullSecrets?: { name?: string }[]
     volumes?: {
       configMap?: { name?: string }
       secret?: { secretName?: string }
+      csi?: { nodePublishSecretRef?: { name?: string } }
       projected?: { sources?: { configMap?: { name?: string }; secret?: { secretName?: string } }[] }
     }[]
   }
@@ -108,9 +112,11 @@ function scanPod(pod: ConsumerPod, kind: string, name: string): ConsumeMethod[] 
       if (v.projected?.sources?.some(s => s.configMap?.name === name)) m.add('volume')
     } else {
       if (v.secret?.secretName === name) m.add('volume')
+      if (v.csi?.nodePublishSecretRef?.name === name) m.add('volume')
       if (v.projected?.sources?.some(s => s.secret?.secretName === name)) m.add('volume')
     }
   }
+  if (kind === 'Secret' && (spec.imagePullSecrets ?? []).some(s => s.name === name)) m.add('imagePull')
   return m.size > 0 ? METHOD_ORDER.filter(x => m.has(x)) : undefined
 }
 

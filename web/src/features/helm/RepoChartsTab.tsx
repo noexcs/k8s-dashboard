@@ -121,7 +121,10 @@ export function ChartsTab({
     mode: 'install',
     repo,
     name: g.name,
-    versions: g.versions.map(v => v.version),
+    // F25-P3:repo 在打开瞬间冻结(pickRepo=该版本来源仓库),版本下拉却是同名
+    // chart 的跨仓库并集——双仓镜像并列时选到只属另一仓库的版本必 LocateChart
+    // 失败且对话框内无处修正;下拉限定冻结仓库真实提供的版本集
+    versions: g.versions.filter(v => v.repos.includes(repo)).map(v => v.version),
     version,
   })
 
@@ -359,16 +362,22 @@ export function RepositoriesTab({ cluster }: { cluster: string }) {
       <div className="rounded-lg border bg-card p-3">
         <div className="mb-2 text-[13px] font-medium">{t('helm:addRepo')}</div>
         <div className="flex flex-wrap items-start gap-2">
+          {/* F25-P3:add 同步下载索引最长 120s,pending 期输入框/复选框不禁用+
+              onSuccess 读最新 render 闭包——慢仓库等待期敲下一个仓库名,toast 报的
+              是此刻正在敲的名字(谎报成功对象),未提交输入还被清空;同文件
+              refreshIndex/remove 的 pending 期都有 UI 约束,本表单独漏 */}
           <Input
             value={name}
             onChange={e => setName(e.target.value)}
             placeholder={t('helm:repoNamePlaceholder')}
+            disabled={add.isPending}
             className="w-40 font-mono"
           />
           <Input
             value={url}
             onChange={e => setUrl(e.target.value)}
             placeholder={t('helm:repoUrlPlaceholder')}
+            disabled={add.isPending}
             className="min-w-0 flex-1 font-mono @sm/main:w-80 @sm/main:flex-none"
           />
           <Button variant="outline" onClick={() => void refetch()} disabled={isFetching}>
@@ -381,7 +390,7 @@ export function RepositoriesTab({ cluster }: { cluster: string }) {
           </Button>
         </div>
         <label className="mt-2 flex items-start gap-2 text-[13px]">
-          <Checkbox checked={insecure} onCheckedChange={v => setInsecure(v === true)} className="mt-0.5" />
+          <Checkbox checked={insecure} onCheckedChange={v => setInsecure(v === true)} disabled={add.isPending} className="mt-0.5" />
           <span>
             <span className="font-medium">{t('helm:repoInsecure')}</span>
             <span className="block text-muted-foreground">{t('helm:repoInsecureHint')}</span>

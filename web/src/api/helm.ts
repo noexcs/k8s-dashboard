@@ -178,7 +178,7 @@ export function getReleaseHistory(cluster: string, namespace: string, name: stri
 /** 卸载（异步：202 秒回，后续轮询 actionStatus）。 */
 export function uninstallRelease(cluster: string, namespace: string, name: string): Promise<{ message: string }> {
   return req<{ message: string }>(cluster, `/releases/uninstall${qs({ name, namespace })}`, { method: 'DELETE' }).then(r => {
-    auditExtra(cluster, 'helm-uninstall', `${namespace}/${name}`, 'Helm 卸载（异步受理）', 'HelmRelease')
+    auditExtra(cluster, 'helm_uninstall', `${namespace}/${name}`, 'Helm 卸载（异步受理）', 'HelmRelease')
     return r
   })
 }
@@ -194,7 +194,7 @@ export function rollbackRelease(
     method: 'PUT',
     body: JSON.stringify({ name, namespace, revision }),
   }).then(r => {
-    auditExtra(cluster, 'helm-rollback', `${namespace}/${name}`, `Helm 回滚到 revision ${revision}（异步受理）`, 'HelmRelease')
+    auditExtra(cluster, 'helm_rollback', `${namespace}/${name}`, `Helm 回滚到 revision ${revision}（异步受理）`, 'HelmRelease')
     return r
   })
 }
@@ -229,7 +229,7 @@ export function upgradeRelease(
       values: encodeValues(body.values),
     }),
   }).then(r => {
-    auditExtra(cluster, 'helm-upgrade', `${body.namespace}/${body.name}`, `Helm 升级 ${body.chart}@${body.version}（异步受理）`, 'HelmRelease')
+    auditExtra(cluster, 'helm_upgrade', `${body.namespace}/${body.name}`, `Helm 升级 ${body.chart}@${body.version}（异步受理）`, 'HelmRelease')
     return r
   })
 }
@@ -261,7 +261,7 @@ export function installRelease(
       values: encodeValues(body.values),
     }),
   }).then(r => {
-    auditExtra(cluster, 'helm-install', `${body.namespace}/${body.name}`, `Helm 安装 ${body.chart}（异步受理）`, 'HelmRelease')
+    auditExtra(cluster, 'helm_install', `${body.namespace}/${body.name}`, `Helm 安装 ${body.chart}（异步受理）`, 'HelmRelease')
     return r
   })
 }
@@ -312,7 +312,7 @@ export function listRepos(cluster: string): Promise<{ repositories: HelmReposito
  */
 export function addRepo(cluster: string, body: HelmRepoRequest): Promise<{ message: string }> {
   return req<{ message: string }>(cluster, '/repositories', { method: 'POST', body: JSON.stringify(body) }).then(r => {
-    auditExtra(cluster, 'helm-repo-add', body.name, 'Helm 仓库条目新增/替换', 'HelmRepository')
+    auditExtra(cluster, 'helm_repo_add', body.name, 'Helm 仓库条目新增/替换', 'HelmRepository')
     return r
   })
 }
@@ -320,7 +320,7 @@ export function addRepo(cluster: string, body: HelmRepoRequest): Promise<{ messa
 /** 删除仓库（仅删配置条目，不动已装 release）。不存在 → HelmHttpError(404)。 */
 export function removeRepo(cluster: string, name: string): Promise<void> {
   return req<void>(cluster, `/repositories/remove${qs({ name })}`, { method: 'DELETE' }).then(r => {
-    auditExtra(cluster, 'helm-repo-remove', name, 'Helm 仓库条目删除', 'HelmRepository')
+    auditExtra(cluster, 'helm_repo_remove', name, 'Helm 仓库条目删除', 'HelmRepository')
     return r
   })
 }

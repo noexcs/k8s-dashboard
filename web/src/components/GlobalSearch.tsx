@@ -133,9 +133,12 @@ export function GlobalSearch() {
   const labelSel = minLen ? labelSelectorOf(parseQuery(q).term) : null
   const { data, isLoading } = useQuery({
     queryKey: ['global-search', cluster, labelSel],
-    queryFn: async (): Promise<KindResult[]> => {
+    // F25-P2:接注入 signal 并透传给 list——此前 12 kind × 500 的扇出对
+    // labelSel 每个按键全量重发且一个不取消,HTTP/1.1 同源 6 连接被积压吃满,
+    // 界面假死数秒(连本搜索自己的新请求都排在自己旧请求后面)
+    queryFn: async ({ signal }): Promise<KindResult[]> => {
       const settled = await Promise.allSettled(
-        defs.map(def => list<K8sObject>(cluster!, listPath(def), { limit: '500', ...(labelSel ? { labelSelector: labelSel } : {}) })),
+        defs.map(def => list<K8sObject>(cluster!, listPath(def), { limit: '500', ...(labelSel ? { labelSelector: labelSel } : {}) }, signal)),
       )
       return settled.map((r, i) => ({
         def: defs[i],

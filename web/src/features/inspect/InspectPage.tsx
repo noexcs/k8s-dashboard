@@ -4,7 +4,7 @@
 // 交接班要回答「哪些异常是已认领的」，没有这一层恢复名单跑完下一轮就永久消失。
 import { useEffect, useRef, useState } from 'react'
 import { NavLink, useParams, useSearchParams } from 'react-router-dom'
-import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { BadgeCheck, Ban, CalendarClock, CheckCheck, Download, History, Link2, Loader2, MessageSquareText, Radar, X } from 'lucide-react'
 import { tf, useT } from '@/i18n'
 import { clipboardWrite } from '@/lib/clipboard'
@@ -132,8 +132,16 @@ export function InspectPage() {
     queryFn: () => aiGet<ReportResp>('/inspect', { cluster: cluster ?? '' }),
     enabled: started,
     retry: 0,
-    // rerun 换 key 时保留旧报告占位：否则「巡检中」这段最长等待恰恰全白
-    placeholderData: keepPreviousData,
+    // rerun 换 key 时保留旧报告占位：否则「巡检中」这段最长等待恰恰全白。
+    // F25-P2:占位只许在同簇 nonce 档之间继承——keepPreviousData 无差别保留
+    // 让切到 B 屏整幅显示 A 的报告,exportMd 内容 A 文件名 B,saveHandover 更把
+    // A 的结论 POST 成 B 名下台账(审计/深链全污染)
+    placeholderData: (prev, prevQ) => (prevQ?.queryKey[1] === cluster ? prev : undefined),
+    // F25-P2:扫描只由显式 run()/新 nonce key 触发。全局 staleTime 30s + 默认
+    // refetchOnMount 让「A 跑完→B 停留 >30s→切回 A」未经点击就重发全量扫描,
+    // reports.jsonl 被无感刷厚、diff 基线漂到用户没发起的运行
+    refetchOnMount: false,
+    refetchOnReconnect: false,
   })
   // 历史报告：reports.jsonl 已有数据才有意义，页面一开就拉（纯读、体量小）
   const history = useQuery({

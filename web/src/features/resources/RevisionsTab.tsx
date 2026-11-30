@@ -267,9 +267,13 @@ export function RevisionsTab({
     setBusy(true)
     try {
       // SS/DS 的 CR 模板快照带 controller-revision-hash 标签，原样写回会让
-      // controller 把新 Pod 归到旧修订（ai-exec workloads.js 同口径剥离）
+      // controller 把新 Pod 归到旧修订（ai-exec workloads.js 同口径剥离）。
+      // F25-P3:Deployment 回滚源是 ReplicaSet,template 必带 pod-template-hash——
+      // 该键属 RS 运行时,写进 Deployment.spec.template.labels 即把 controller
+      // 专有标签永久固化进用户 spec（kubectl rollout undo 显式删它,原清单再
+      // apply 出假 diff/假字段收回）
       const tpl = confirmRev.data.template as { metadata?: { labels?: Record<string, string> } } | undefined
-      const { 'controller-revision-hash': _drop, ...labels } = tpl?.metadata?.labels ?? {}
+      const { 'controller-revision-hash': _drop, 'pod-template-hash': _drop2, ...labels } = tpl?.metadata?.labels ?? {}
       const cleanTemplate = tpl?.metadata?.labels
         ? { ...tpl, metadata: { ...tpl.metadata, labels } }
         : confirmRev.data.template
