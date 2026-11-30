@@ -361,10 +361,19 @@ export function buildDeployTools(clusterRef) {
             // 曾返回 converged:true + stuck:[DeploymentPaused]，两头都能引）
             if (converged(o)) {
               const { stuck: _sk, ...restLast } = last
+              // F31-P2:partition==replicas 时 want≤0，三项 ≥ 判定真空成立——updated:0 也报
+              // converged:true。判定保留（kubectl 语义：无副本参与即无待滚），但口径必须显式，
+              // 否则模型把「updated 0」转述成发布成功
+              const stsVacuous =
+                kind === 'StatefulSet' &&
+                (o.spec?.replicas ?? 0) - (o.spec?.updateStrategy?.rollingUpdate?.partition ?? 0) <= 0
               return {
                 ...restLast,
                 converged: true,
                 waitedSec: Math.round((Date.now() - started) / 1000),
+                ...(stsVacuous
+                  ? { note: 'partition=replicas：无副本参与本次滚动，收敛判定真空成立——这不是「新版本已就绪」，确认滚动进度需下调 partition' }
+                  : {}),
                 // F30-P2:OnDelete 口径显式声明，模型不许把「updated 没动」当异常转述
                 ...(kind === 'DaemonSet' && (o.spec?.updateStrategy?.type ?? '') === 'OnDelete'
                   ? { note: 'OnDelete 更新策略：updated 计数只在手动删除 Pod 后追平，本判定只核就绪数达标' }

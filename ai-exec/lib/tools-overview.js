@@ -27,6 +27,7 @@ export function buildOverviewTools(clusterRef, sessionId, permRef) {
       parameters: Type.Object({}),
       /** @param {string} _toolCallId @param {Record<string, never>} _params @param {AbortSignal | undefined} signal */
       async execute(_toolCallId, _params, signal) {
+        let metricsErr = ''
         const data = await safe(async () => {
           const [nodes, pods, deps, nss, metrics] = await Promise.all([
             // 分页拉全量（F4-P3）：无界 list 在数千 Pod 集群是数百 MB 瞬时响应
@@ -34,7 +35,13 @@ export function buildOverviewTools(clusterRef, sessionId, permRef) {
             listAllPaged(cluster(), '/api/v1/pods', {}, signal),
             listAllPaged(cluster(), '/apis/apps/v1/deployments', {}, signal),
             listAllPaged(cluster(), '/api/v1/namespaces', {}, signal),
-            listNodeMetrics(cluster(), signal),
+            // F31-P2:listNodeMetrics 新契约非 404 上抛——本工具是「集群整体状况」首选，
+            // metrics 一次 403 不许把 nodes/pods/deployments/namespaces 四项一起炸掉
+            listNodeMetrics(cluster(), signal).catch((e) => {
+              if (signal?.aborted) throw e
+              metricsErr = e instanceof Error ? e.message : String(e)
+              return null
+            }),
           ])
           /** @type {Record<string, number>} */
           const phases = {}
@@ -51,7 +58,14 @@ export function buildOverviewTools(clusterRef, sessionId, permRef) {
             .filter(([, r]) => r.truncated)
             .map(([k]) => k)
           return {
-            ...(trunc.length ? { note: `以下清单触分页上限（80×500），总数为下限：${trunc.join('/')}` } : {}),
+            ...(trunc.length || metricsErr
+              ? {
+                  note: [
+                    ...(trunc.length ? [`以下清单触分页上限（80×500），总数为下限：${trunc.join('/')}`] : []),
+                    ...(metricsErr ? [`metrics.k8s.io 读取失败（${metricsErr.slice(0, 100)}），节点 cpu/memory 百分比缺省——可能是 RBAC 而非未安装`] : []),
+                  ].join('；'),
+                }
+              : {}),
             nodes: {
               total: nodes.items.length,
               ready: nodes.items.filter(isReady).length,
@@ -246,8 +260,10 @@ export function buildOverviewTools(clusterRef, sessionId, permRef) {
         // F30-P3:落盘失败不许对模型报 ok——它会转述「已忽略」而处置实际没生效
         const persisted = dispRecord({ cluster: clusterRef.value, key, state: params.state, ...(note ? { note } : {}) })
         if (!persisted) {
-          // 审计也不记——不给一次没落盘的处置在「谁改了什么」流里背书
-          return { error: `处置记录落盘失败（dataDir 只读/磁盘满），${params.state} 未生效；请如实告知用户并排查服务端数据目录` }
+          // 审计也不记——不给一次没落盘的处置在「谁改了什么」流里背书。
+          // F31-P2:必须走 result()——裸 {error} 没有 content，pi 归一化成「空内容+成功」
+          // (agent-loop content ?? [])，错误文案一个字都到不了模型，谎报原地复活
+          return result({ error: `处置记录落盘失败（dataDir 只读/磁盘满），${params.state} 未生效；请如实告知用户并排查服务端数据目录` })
         }
         // 与 UI 路径同汇审计流（这里不经 /disposition 路由，须自行兼报）：
         // actor=会话（审计页据此回链对话），kind/ns/name 从处置键解析（跳详情可用）

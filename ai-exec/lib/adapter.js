@@ -180,7 +180,9 @@ export class UIMessageStreamAdapter {
    * 但 pi run 保持 parked（工具 promise 未决），等审批续流请求订阅后续事件。
    */
   finishEarly() {
-    this._finish('stop')
+    // F31-P3:审批门挂起的卡终态属于续流（tool-output-denied / 执行结果），
+    // 提前收尾若给未决工具补 output-error，批准卡当场死亡、续流无从合并
+    this._finish('stop', true)
   }
 
   /** 首帧：start（带 sessionId） */
@@ -534,13 +536,40 @@ export class UIMessageStreamAdapter {
     this._emit({ type: 'finish-step' })
   }
 
-  /** @private */
-  /** @param {FinishReason} finishReason */
-  _finish(finishReason) {
+  /**
+   * @private F31-P3:收尾关闭未闭合的工具 part（与 F5-P2 关 reasoning 同构漏网）。
+   * abort/断流时 pi 不再发 tool_execution_end：input-start/delta 已发而未 available 的
+   * part 在客户端永挂 input-streaming（已核 ai@7.0.181 finish 帧不清 partial part）。
+   * 补 input-available（参数按已收缓冲尽力解析）+ output-error 终态，卡面停在失败而非转圈。
+   * keepOpen（审批门 finishEarly）不调用——挂起卡的终态由审批续流负责。
+   */
+  _closeOpenTools() {
+    for (const state of this._toolParts.values()) {
+      if (!state.started) continue // 客户端从未见过该 part：丢弃即可
+      if (!state.inputSent) {
+        let input = state.args
+        if (input === undefined) {
+          try {
+            input = state.deltaBuffer ? JSON.parse(state.deltaBuffer) : {}
+          } catch {
+            input = { partialArgs: state.deltaBuffer.slice(0, 500) }
+          }
+        }
+        this._emit({ type: 'tool-input-available', toolCallId: state.toolCallId, toolName: state.toolName, input })
+      }
+      this._emit({ type: 'tool-output-error', toolCallId: state.toolCallId, errorText: '执行在收到结果前被中止（中断/断流），结果未确认' })
+    }
+    this._toolParts.clear()
+  }
+
+  /** @param {FinishReason} finishReason @param {boolean} [keepOpenTools] */
+  _finish(finishReason, keepOpenTools = false) {
     if (this.finished) return
     // 收尾必须 flush 未闭合的 reasoning（F5-P2）：abort/停止时 pi 不再发 thinking_end，
     // 不补 reasoning-end 帧客户端 part 永挂 streaming（「思考中」+ 永动秒表）
     this._closeOpenReasoning()
+    // F31-P3:工具 part 同理；审批提前收尾（keepOpenTools）例外
+    if (!keepOpenTools) this._closeOpenTools()
     this._closeStep()
     this._emit({ type: 'finish', finishReason })
     this.finished = true
@@ -559,6 +588,7 @@ export class UIMessageStreamAdapter {
   _fail(errorText) {
     if (this.finished) return
     this._closeOpenReasoning()
+    this._closeOpenTools() // F31-P3:error 收尾同样不许留 streaming 工具卡
     this._closeStep()
     this._emit({ type: 'error', errorText })
     this._emit({ type: 'finish', finishReason: 'error' })

@@ -391,11 +391,18 @@ function walkDiff(patch, base, path, diffs, warnings) {
       continue
     }
     // F30-P3:'500m' 与 0.5、'1Gi' 与 '1024Mi' 是同值的字符串/数字两副面孔，
-    // 严格字符串比对报假 change（模型据此告诉用户「CPU 变了」）。同维数量先归一再比
-    const q = (/** @type {unknown} */ v) => (typeof v === 'string' || typeof v === 'number' ? parseQty(String(v)) : null)
-    const bq = q(bv)
-    const pq = q(pv)
-    if (bq !== null && pq !== null && bq === pq) continue
+    // 严格字符串比对报假 change（模型据此告诉用户「CPU 变了」）。同维数量先归一再比。
+    // F31-P4:仅当至少一侧带单位后缀才归一——无单位的标量（labels "1" vs "1.0"、
+    // 端口号 "80" vs "80.0"）是文本语义，归一会吞掉真改（数量字段必带 m/Ki/Gi 等后缀）
+    const qm = (/** @type {unknown} */ v) =>
+      typeof v === 'string' || typeof v === 'number' ? /^([0-9]+(?:\.[0-9]+)?)(?:e[+-]?[0-9]+)?([A-Za-z]*)$/i.exec(String(v).trim()) : null
+    const bm = qm(bv)
+    const pm = qm(pv)
+    if (bm && pm && ((bm[2]?.length ?? 0) > 0 || (pm[2]?.length ?? 0) > 0)) {
+      const bq = parseQty(String(bv))
+      const pq = parseQty(String(pv))
+      if (bq !== null && pq !== null && bq === pq) continue
+    }
     if (bv !== pv) diffs.push({ path: p, op: 'change', from: brief(bv), to: brief(pv) })
   }
 }

@@ -179,7 +179,9 @@ export async function committedByNode(cluster, signal, notes) {
 /** @param {K8sPod[]} items */
 function committedFromPods(items) {
   /** @type {Record<string, {pods: number, requestsCpu: number, requestsMem: number, limitsCpu: number, limitsMem: number}>} */
-  const out = {}
+  // F31-P5:null 原型——节点名叫 constructor/__proto__ 时 {} 表让读取命中原型、
+  // 写入直接污染全局 Object.*（NaN 水位 + 跨请求串数据），同 parseQty 的 hasOwn 纪律
+  const out = Object.create(null)
   for (const p of items) {
     const node = p.spec?.nodeName
     if (!node) continue

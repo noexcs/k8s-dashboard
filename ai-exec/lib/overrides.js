@@ -1,7 +1,7 @@
 // 运行时配置覆盖：事故当晚最想要的动作（改扫描节奏/把通知指到新群）不该要求回命令行改 env 重启。
 // 白名单键落 JSON 文件、每次现读（体量小、无缓存失效问题）；env 仍是底座与默认来源。
 import { randomUUID } from 'node:crypto'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { config } from './config.js'
 
@@ -72,13 +72,27 @@ function cryptoRandomId() {
 
 /** @returns {Record<string, any>} 已过白名单的覆盖项（llmProviders 为数组） */
 export function readOverrides() {
+  let raw
   try {
-    const raw = JSON.parse(readFileSync(FILE, 'utf8'))
+    raw = readFileSync(FILE, 'utf8')
+  } catch {
+    return {} // 不存在/不可读：无覆盖，env 底座生效
+  }
+  try {
+    const o = JSON.parse(raw)
     /** @type {Record<string, any>} */
     const out = {}
-    for (const [k, v] of Object.entries(raw)) if (ALLOW.has(k)) out[k] = /** @type {any} */ (v)
+    for (const [k, v] of Object.entries(o)) if (ALLOW.has(k)) out[k] = /** @type {any} */ (v)
     return out
   } catch {
+    // F31-P3:解析失败与「无覆盖」不是一个病——静默回 {} 会把「配置层损坏」报成
+    // 「从未配置」（通知/LLM/巡检节奏同时失效且无人知晓）。坏文件隔离留证，
+    // 管理员可从 .bad-* 手工合并；下一次成功 PUT 才能合法重建，不再拿半截文件续命
+    if (raw.trim()) {
+      try {
+        renameSync(FILE, `${FILE}.bad-${new Date().toISOString().replace(/[:.]/g, '-')}`)
+      } catch { /* 隔离失败也照常按无覆盖走，不炸调用方 */ }
+    }
     return {}
   }
 }
@@ -170,7 +184,12 @@ export function writeOverrides(patch) {
     }
   }
   try {
-    writeFileSync(FILE, JSON.stringify(o))
+    // F31-P3:tmp+rename 原子落盘——直接 writeFileSync 被中断（进程崩/磁盘满）留半截
+    // JSON，读侧从此恒 {}，且下一次成功 PUT 会把「半截清零」固化成真配置（丢通知旁路/
+    // LLM provider 全灭）。rename 同目录原子：读者要么看到旧全量要么看到新全量
+    const tmp = `${FILE}.tmp-${process.pid}`
+    writeFileSync(tmp, JSON.stringify(o))
+    renameSync(tmp, FILE)
     return { ok: true }
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : '写入失败（dataDir 只读挂载？）' }
