@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Pod } from '@/api/types'
-import { podHealth, podWaitingReason } from './format'
+import { compareQuantity, podHealth, podWaitingReason, quantityValue } from './format'
 
 // 崩溃证据单一来源契约：podWaitingReason 是 Pods 列表状态列 / Pod 详情头 / 总览
 // WorkloadRowPods 三处共用的 SSOT，podHealth 只许消费它——同一 Pod 三屏不得两种说法。

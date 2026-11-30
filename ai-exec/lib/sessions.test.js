@@ -4,8 +4,11 @@
 // 只测容量闸的纯账目逻辑（records/_put/_evictIfFull），不构造真 AgentSession。
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
-import { SessionRegistry } from './sessions.js'
+import { SessionRegistry, readMeta, writeMeta } from './sessions.js'
 import { config } from './config.js'
 
 /** 假记录：只需 isStreaming / dispose / lastActivity 三个闸读得的字段（形状不符
