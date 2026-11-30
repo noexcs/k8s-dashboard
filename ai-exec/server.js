@@ -152,6 +152,11 @@ async function handleChat(req, res) {
         .map((a) => ({ toolCallId: a.toolCallId, approved: a.approved, ...(typeof a.note === 'string' ? { note: a.note } : {}) }))
     : []
   const messageId = typeof body.messageId === 'string' && body.messageId ? body.messageId : null
+  // F34-P2:本条 assistant 消息的真实 id=start 帧 messageId(ai@7.0.181 实测客户端
+  // 消息 id 随 start 帧)。新 prompt 请求不带 messageId,此前 begin 现铸 randomUUID、
+  // 归属账本记 null 早退——首张审批卡永不进账本,跨消息闸对最常见卡类 fail-open。
+  // 预铸一次,begin/发卡记账/续流目标三处共用同一值
+  const turnMessageId = messageId ?? randomUUID()
 
   if (!cluster) throw new HttpError(400, '缺少 cluster')
   if (approvals.length > 0) {
@@ -238,7 +243,7 @@ async function handleChat(req, res) {
     // F30-P2:发卡即记归属（toolCallId→本请求的 assistant messageId）——审批续流
     // 回写 tool-output-denied 前据此判陈卡是否属于目标消息，别消息的卡不回写
     //（SDK getToolInvocation 对陌生 id 直接 throw，会把同批活卡一起掐死）
-    if (chunk.type === 'tool-approval-request') noteApprovalOwner(String(chunk.approvalId ?? chunk.toolCallId ?? ''), messageId)
+    if (chunk.type === 'tool-approval-request') noteApprovalOwner(String(chunk.approvalId ?? chunk.toolCallId ?? ''), turnMessageId)
     res.write(`data: ${JSON.stringify(chunk)}\n\n`)
   }
 
@@ -254,7 +259,7 @@ async function handleChat(req, res) {
   // 审批续流（AI SDK 原生审批 = 请求级续流）：不是新 prompt，resolve 挂起的确认门，
   // 订阅同一 run 的后续事件续流（见 handleApprovalContinuation）
   if (isApprovalContinuation) {
-    return await handleApprovalContinuation(res, write, finishResponse, rec, approvals, messageId)
+    return await handleApprovalContinuation(res, write, finishResponse, rec, approvals, turnMessageId)
   }
 
   // pi 统一处理并发语义（spec：同 session 并发 prompt 排队 followUp）：
@@ -290,7 +295,7 @@ async function handleChat(req, res) {
     finishResponse()
   }
 
-  adapter.begin(randomUUID())
+  adapter.begin(turnMessageId) // F34-P2:与归属账本同一 id(旧 randomUUID 令首卡记账与真实消息 id 永不相交)
   // 注意：订阅要活到 adapter 收尾（onFinished）——排队请求（queued）的 prompt() 在入队后立即返回，
   // 本条消息的投递（user message_end）与后续 run 事件都在那之后才到，提前退订会永远收不到。
   const unsubscribe = rec.session.subscribe((ev) => adapter.onEvent(ev))
@@ -413,12 +418,18 @@ function sameTurnApproval(toolCallId, messageId) {
 async function handleApprovalContinuation(res, write, finishResponse, rec, approvals, messageId) {
   const existing = /** @type {Record<string, { toolName: string }>} */ ({})
   const suppressed = new Set()
+  // F34-P3:跨消息卡单独记账——归属闸此前只拦帧回写不拦裁决,伪造/错位批次
+  // (E2E 实证 message id 不在该卡归属集合的续流)能把**别条消息**挂起的写门
+  // 就地放行:后端 PATCH 真实发生、tool-approval-response 漏进错误消息、
+  // 真结果帧又被 suppress 吞光。suppressed 不可复用(它还含同消息拒绝卡)
+  const crossTurn = new Set()
   for (const a of approvals) {
     // F32-P2:跨消息陈卡一律不登记——登记(_toolParts)会让 _closeOpenTools 收尾给它
     // 补 tool-output-error,原样绕过下方 sameTurnApproval 闸,SDK getToolInvocation
-    // 照样 throw、连本条续流一起挂(实跑帧序 start→tool-output-error→error→finish)。
+    // 照样 throw、整条续流挂(实跑帧序 start→tool-output-error→error→finish)。
     // 登记为 suppress:既不发 output,收尾也不补 error
     if (!sameTurnApproval(a.toolCallId, messageId)) {
+      crossTurn.add(a.toolCallId)
       suppressed.add(a.toolCallId)
       continue
     }
@@ -476,6 +487,9 @@ async function handleApprovalContinuation(res, write, finishResponse, rec, appro
 
   let anyDecided = false
   for (const a of approvals) {
+    // F34-P3:跨消息卡连门都不开——它归属别条消息,本续流无权替那边裁决
+    // (放行=真实写执行+状态帧全线错位);留给归属页或 GET 重置
+    if (crossTurn.has(a.toolCallId)) continue
     // 先放行门（false = 门已裁决/已超时/归属不符：忽略，run 已自行推进）——
     // 审计与回帧都必须以放行结果为准（F2-P3）：旧卡重复点「拒绝」或自动拒后再按，
     // decideApproval 已返回 false 却先写了 deny 账，账面出现没发生过的「人拒绝了」
