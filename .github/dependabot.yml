@@ -34,6 +34,9 @@ updates:
     ignore:
       - dependency-name: '*'
         update-types: ['version-update:semver-major']
+      # 0.x 生态 minor 即破坏性升级（semver-major 拦不住）：cluster-inventory-api 0.1→0.2
+      # 把 BuildConfigFromCP 从 v1alpha1 迁到 v1alpha2，直接编译失败，需要人主动迁
+      - dependency-name: sigs.k8s.io/cluster-inventory-api
     groups:
       backend-deps:
         patterns:
