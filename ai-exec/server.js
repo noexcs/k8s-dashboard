@@ -589,9 +589,11 @@ const inspectInflight = new Map()
 const recentClusters = new Map()
 /** @param {string} cluster */
 function touchRecentCluster(cluster) {
-  // F7-P3:?cluster= 是任意查询串:乱码名曾直接进 LRU,8 格满员把真集群挤出后台扫描,
-  // watchdog 还去探垃圾 endpoint。kubecontext 名 = DNS label 子集,白名单外一律不进
-  if (typeof cluster !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(cluster)) return
+  // F7-P3:?cluster= 是任意查询串,乱码名进 LRU 会把真集群挤出后台扫描。
+  // F8-P3:白名单曾按 DNS label 收,严过 kubecontext 实际字符集（AKS 默认 context
+  // 名是含 / 的整条 RESOURCE ID、自建常见 user@prod）——改为「线上安全字符」下限:
+  // 非空、≤256、无控制字符/空白/%（拼 URL 与 LRU 键均安全）
+  if (typeof cluster !== 'string' || cluster.length === 0 || cluster.length > 256 || /[\x00-\x20\x7f%]/.test(cluster)) return
   recentClusters.set(cluster, Date.now())
   if (recentClusters.size > 8) {
     const oldest = [...recentClusters.entries()].sort((a, b) => a[1] - b[1])[0]
@@ -979,9 +981,10 @@ async function route(req, res) {
   if (req.method === 'GET' && p === '/pending') {
     const cluster = url.searchParams.get('cluster')
     const items = pendingItems().filter((it) => !cluster || it.cluster === cluster)
-    // F7-P3:toolCallId/sessionId 全前端无消费方（Fab 只读 cluster/kind/name/ts），
-    // 曾把服务端内部 id 广播到任意同源 GET——清单收敛到实际契约
-    return sendJson(res, 200, { items: items.map(({ toolCallId, sessionId, ...pub }) => pub) })
+    // F8-P2:字段全量下发——F7 判「前端无消费方」只查了 Fab,漏了 AiChat 乐观摘除
+    // （toolCallId 谓词）与 InspectPage 交班 MD（sessionId 深链）;两字段本就随
+    // /ai/sessions* 可见,非新增暴露面
+    return sendJson(res, 200, { items })
   }
   if (req.method === 'GET' && p === '/disposition') {
     return sendJson(res, 200, { items: dispList(url.searchParams.get('cluster') ?? 'default') })

@@ -149,6 +149,9 @@ test('isAutoAllowedGenericRead 拦 secrets 读取、明文解码与非 GET', () 
   assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/namespaces/prod/secre\nts' }), false)
   assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/namespaces/prod/sec\trets' }), false)
   assert.equal(isAutoAllowedGenericRead('k8s_request', { method: 'GET', apiPath: '/api/v1/sec%09rets' }), false)
+  // F8-P1:# 片段发送端整体丢弃——`secrets#x` 上线就是 secrets,判定先做片段归一
+  assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/namespaces/prod/secrets#x' }), false)
+  assert.equal(isAutoAllowedGenericRead('k8s_request', { method: 'GET', apiPath: '/api/v1/secrets#?limit=500' }), false)
   // 其他工具不受 smart 门影响
   assert.equal(isAutoAllowedGenericRead('delete_resource', { apiPath: '/api/v1/services' }), false)
 })

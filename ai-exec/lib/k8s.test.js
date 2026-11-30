@@ -36,6 +36,9 @@ const REJECT = [
   '/api/v1/namespaces/prod/secre\r\ns',
   '/api/v1/namespaces/prod/secrets\x00',
   '/api/v1/namespaces/prod/secret s',
+  // F8-P1:WHATWG 丢弃 # 后片段——`secrets#x` 分段不命中、上线路是 secrets 集合
+  '/api/v1/namespaces/prod/secrets#x',
+  '/api/v1/namespaces/prod/secre\nts#x',
 ]
 
 const ALLOW = [

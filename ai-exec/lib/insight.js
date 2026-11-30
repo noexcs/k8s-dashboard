@@ -615,16 +615,13 @@ export function buildInsightTools(clusterRef) {
           if (notes.length >= parts.length - 2) {
             throw new Error(`命名空间 ${ns} ${notes.length}/${parts.length} 维查询失败（检查拼写与访问权限）：${notes[0]}`)
           }
-          if (notes.length > 0) {
-            return {
-              namespace: ns,
-              abnormal: 1,
-              summary: [`命名空间 ${ns}：${notes.length}/${parts.length} 维查询失败——「未发现异常」不可信,先重试或查 RBAC`],
-              anomalies: [{ kind: 'query', name: ns, why: `${notes.length}/${parts.length} 维查询失败：${notes.slice(0, 3).join('；')}` }],
-              counts: { degraded: notes.length, total: parts.length },
-              notes,
-            }
-          }
+          // F8-P2:1-8 维失败不得整份丢弃分析（RBAC 少授 endpoints/pvcs 很常见,其余
+          // 10 维的 CrashLoop 副本分析照给）——降级行占 summary 首行 + notes 随结果
+          // 带出,与 attempt 头注/工具描述「其余维度照常出结论」的契约一致
+          const degradedLine =
+            notes.length > 0
+              ? `命名空间 ${ns}：${notes.length}/${parts.length} 维查询失败（${notes.slice(0, 2).join('；')}）,以下结论不完整`
+              : null
           if (nsMissing) {
             return {
               namespace: ns,
@@ -888,6 +885,8 @@ export function buildInsightTools(clusterRef) {
               ? `命名空间 ${ns}：未发现异常（workload ${depItems.length + ssItems.length}、pods ${podItems.length}、services ${svcItems.length}）`
               : `命名空间 ${ns}：${anomalies.length} 项异常，涉及 ${[...abnormalKinds].join('/')}`,
           )
+          // F8-P2:降级行最后 unshift=压顶,「未发现异常」永远不与失败维并排出现
+          if (degradedLine) summary.unshift(degradedLine)
 
           const counts = {
             deployments: depItems.length,
@@ -899,8 +898,10 @@ export function buildInsightTools(clusterRef) {
             horizontalpodautoscalers: hpaItems.length,
             jobs: { total: jobItems.length, failed: jobFailed },
             cronjobs: { total: cronItems.length, abnormal: cronBad },
-            // 拉取受 limit=200 截断，「total」不许冒充全量（F3-P3）：capped 明示这是下限
-            warningEvents: { total: asArr(events.data.items).length, listed: evRows.length, ...(asArr(events.data.items).length >= 200 ? { capped: true } : {}) },
+            // F8-P4:events 已轮转取全量（触顶由 paged 抛错记 note）,total 是真全量,
+            // 旧「>=200 判 capped」的 limit:200 判据随 F7 一并作废;listed=倒序窗口
+            // (EVENT_CAP=15) 展示条数,total>listed 由两字段自明,不是截断谎报
+            warningEvents: { total: asArr(events.data.items).length, listed: evRows.length },
           }
           /** @param {string[]} lines @param {number} width @returns {string[]} */
           const capped = (lines, width) => lines.map((s) => cut(s, width))

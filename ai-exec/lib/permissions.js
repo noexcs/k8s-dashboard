@@ -93,14 +93,26 @@ export function isAutoAllowedGenericRead(name, params) {
  */
 function hitsSecretsSegment(apiPath) {
   const raw = apiPath.split('?')[0] ?? ''
-  // F7-P1:URL 解析会静默删除控制字符——`secre<LF>ts` 在发送端就是 secrets 段。
-  // 判定前先剥控制字符(与 assertClusterPath 同一归一口径),同源三闸一并收紧
-  const norm = raw.replace(/[\x00-\x20\x7f]/g, '')
-  if (norm.toLowerCase().split('/').includes('secrets')) return true
-  if (raw.toLowerCase().split('/').includes('secrets')) return true
+  // F7-P1 + F8-P1:发送端（WHATWG URL）会静默删除控制字符并丢弃 # 之后的片段——
+  // `secre<LF>ts`、`secrets#x` 在上线时都是 secrets 段,判定必须做同一归一。
+  // 借 URL pathname 一步完成两类归一（与 assertClusterPath 同口径,后者已直接拒 #）
+  /** @param {string} s @returns {string | null} */
+  const wire = (s) => {
+    try {
+      // 只剥控制字符;# 交给 URL 解析截断——把 # 直接删掉会把片段内容粘回段名
+      // （secrets#x → secretsx 反而漏判）
+      return new URL(`http://k${s.replace(/[\x00-\x20\x7f]/g, '')}`).pathname
+    } catch {
+      return null
+    }
+  }
+  /** @param {string | null} s @returns {boolean} */
+  const hit = (s) => s !== null && s.toLowerCase().split('/').includes('secrets')
+  if (hit(wire(raw)) || hit(raw)) return true
   try {
-    // 解码串同样先剥控制字符(%09/%0a 解出来的 TAB/LF 也会被 URL 删掉拼段)
-    return decodeURIComponent(raw).replace(/[\x00-\x20\x7f]/g, '').toLowerCase().split('/').includes('secrets')
+    // 解码串同样剥控制字符与 #（%09/%23 解出的字符:执行端已被 % 闸拒,判定端保守
+    // 收紧只会多弹卡,与「解码失败保守走门」同向）
+    return hit(wire(decodeURIComponent(raw))) === true
   } catch {
     return true
   }

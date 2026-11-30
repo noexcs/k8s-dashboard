@@ -76,8 +76,10 @@ export function assertClusterPath(path) {
   // F7-P1:WHATWG URL 解析会静默删除 TAB/LF/CR——`secre<LF>ts` 拼段既过旧 %\ 闸,
   // 归一化复跑又正好把它抹成 secrets(绕过 smart 审批门)。控制字符/空白在
   // 合法透传路径（资源名 encodeURIComponent 后）永不调用,连同 DEL 一律拒
-  if (/[%\\\x00-\x20\x7f]/.test(clean)) {
-    throw new Error(`apiPath 含百分号编码、反斜杠、控制字符或空白（合法 k8s 路径不需要），已拒绝：${path}`)
+  // F8-P1:`#` 同理——发送端片段整体丢弃,`secrets#x` 分段不命中判据、上线路却是
+  // secrets 集合。片段在透传路径同样无合法用途,一并拒
+  if (/[%\\\x00-\x20\x7f#]/.test(clean)) {
+    throw new Error(`apiPath 含百分号编码、反斜杠、控制字符、空白或 #（合法 k8s 路径不需要），已拒绝：${path}`)
   }
   /** @param {string} p @returns {boolean} */
   const checks = (p) =>
