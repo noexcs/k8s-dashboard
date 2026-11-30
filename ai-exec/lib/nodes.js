@@ -553,7 +553,13 @@ export function buildNodeTools(clusterRef) {
             }
             } catch (e) {
               // 网络错/5xx 抛异常：记该 Pod 失败继续下一个；abort 则带已完成清单出循环
-              if (signal?.aborted) break
+              if (signal?.aborted) {
+                // F25-P3:Eviction 在途被 abort——请求早已发出（apiserver 通常已
+                // 受理），直接 break 会让该 Pod 落进 notAttempted 差集，返回体
+                // 「尚未发出驱逐、仍在运行」双重不实；单独归类，等待循环口径不变
+                failed.push({ pod, reason: '中止时驱逐请求已发出、结果未确认（apiserver 可能已受理，用 node_view 复查）' })
+                break
+              }
               failed.push({ pod, reason: e instanceof Error ? e.message.slice(0, 200) : String(e) })
             }
           }

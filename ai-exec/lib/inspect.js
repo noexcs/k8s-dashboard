@@ -11,18 +11,17 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { list } from './k8s.js'
 import { config } from './config.js'
+import { parseQty } from './tools-helpers.js'
 
 const REPORT_FILE = join(config.dataDir, 'reports.jsonl')
 const REPORT_CAP = 20
 
-/** 配额 Quantity 粗解析（K8s 数量后缀；解析失败按 0 处理不误报压力） */
+/** 配额 Quantity 解析（F25-P3:第四份同族自写解析器退役——旧语法缺科学计数/
+ * n/u/k/P/E/Pi/Ei，`memory:1e9`、`2Ei` 等合法记法静默归 0，配额高压不进巡检，
+ * 与 capacity/node_view（e25be84 已统一）同屏打架。改喂 tools-helpers.parseQty
+ * 单一口径；解析失败仍按 0 处理不误报压力 */
 function parseQtyLoose(/** @type {string | number | undefined} */ v) {
-  if (v == null) return 0
-  const m = /^([0-9.]+)(m|Ki|Mi|Gi|Ti|K|M|G|T)?$/.exec(String(v))
-  if (!m) return 0
-  const n = parseFloat(m[1] ?? '0')
-  const unit = { m: 0.001, Ki: 1024, Mi: 1024 ** 2, Gi: 1024 ** 3, Ti: 1024 ** 4, K: 1e3, M: 1e6, G: 1e9, T: 1e12 }[m[2] ?? ''] ?? 1
-  return n * unit
+  return v == null ? 0 : parseQty(String(v)) ?? 0
 }
 
 /** 出错维度不炸整份报告：记 notes，其余照常 */

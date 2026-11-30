@@ -160,6 +160,10 @@ export class SessionRegistry {
   /** @param {SessionRecord} rec */
   _put(rec) {
     this.records.set(rec.id, rec)
+    // F25-P3:容量闸只在 acquire 入口查——并发冷加载全部越过入口后 _put 无闸
+    // 无限 set（max=3 并发 6 → size 6，每个常驻 AgentSession 背着
+    // ResourceLoader+闭包）。插入侧超限即逐出最旧 idle，与入口闸同 rule
+    if (this.records.size > config.maxActiveSessions) this._evictIfFull()
   }
 
   /** @private */

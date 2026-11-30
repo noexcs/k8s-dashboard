@@ -329,6 +329,12 @@ export function buildDeployTools(clusterRef) {
               .filter((/** @type {any} */ c) => (c.type === 'ReplicaFailure' && c.status === 'True')
                 || (c.type === 'Progressing' && (c.reason === 'ProgressDeadlineExceeded' || c.reason === 'ReplicaSetCreateError')))
               .map((/** @type {any} */ c) => `${c.type}: ${c.reason || c.message || '非 True'}`)
+            // F25-P2:paused 的 Deployment 控制器不做任何扩缩(Progressing=
+            // Unknown/DeploymentPaused),人 resume 前永不收敛——不进 stuck 就
+            // 烧满窗口再谎称「仍在滚动」;同仓 restart 早已为 paused 写专门告警
+            const paused = (o.status?.conditions ?? []).some(
+              (/** @type {any} */ c) => c.type === 'Progressing' && c.reason === 'DeploymentPaused',
+            )
             last = {
               name: params.name,
               namespace: params.ns,
@@ -336,9 +342,16 @@ export function buildDeployTools(clusterRef) {
               desired: desired ?? null,
               ready: ready ?? null,
               updated: updated ?? null,
-              stuck: stuck.length ? stuck : null,
+              stuck: stuck.length || paused ? [...stuck, ...(paused ? ['Progressing: DeploymentPaused'] : [])] : null,
             }
             if (converged(o)) return { ...last, converged: true, waitedSec: Math.round((Date.now() - started) / 1000) }
+            if (paused)
+              return {
+                ...last,
+                converged: false,
+                waitedSec: Math.round((Date.now() - started) / 1000),
+                hint: '已暂停（spec.paused=true）：控制器不做任何扩缩，人 resume 前不会收敛；先 rollout resume（走审批）再等，继续等待无意义',
+              }
             if (Date.now() - started > cap * 1000)
               return {
                 ...last,
