@@ -1,7 +1,8 @@
 // 运行时配置覆盖：事故当晚最想要的动作（改扫描节奏/把通知指到新群）不该要求回命令行改 env 重启。
 // 白名单键落 JSON 文件、每次现读（体量小、无缓存失效问题）；env 仍是底座与默认来源。
 import { randomUUID } from 'node:crypto'
-import { readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { readFileSync, renameSync } from 'node:fs'
+import { writeAtomic } from './atomic.js'
 import { join } from 'node:path'
 import { config } from './config.js'
 
@@ -184,12 +185,9 @@ export function writeOverrides(patch) {
     }
   }
   try {
-    // F31-P3:tmp+rename 原子落盘——直接 writeFileSync 被中断（进程崩/磁盘满）留半截
-    // JSON，读侧从此恒 {}，且下一次成功 PUT 会把「半截清零」固化成真配置（丢通知旁路/
-    // LLM provider 全灭）。rename 同目录原子：读者要么看到旧全量要么看到新全量
-    const tmp = `${FILE}.tmp-${process.pid}`
-    writeFileSync(tmp, JSON.stringify(o))
-    renameSync(tmp, FILE)
+    // F31-P3:tmp+rename 原子落盘（G-5:委托 writeAtomic——本处是全仓最后一份手写
+    // tmp+rename 副本，无 finally 意味着 ENOSPC 中途失败留 config-override.json.tmp-<pid> 残档）
+    writeAtomic(FILE, JSON.stringify(o))
     return { ok: true }
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : '写入失败（dataDir 只读挂载？）' }

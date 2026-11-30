@@ -545,10 +545,12 @@ export function buildNodeTools(clusterRef) {
           /** @type {string[]} */ const evicted = []
           /** @type {Array<{ pod: string; pdb?: string; reason: string }>} */ const blocked = []
           /** @type {Array<{ pod: string; reason: string }>} */ const failed = []
+          // G-2:预算跳过 ≠ 尝试失败——进 failed 会被 attempted 计入，notAttempted
+          // 少报、note 落成功分支，与干净排空逐字相同（F24-P2 病灶回归形状）
+          /** @type {string[]} */ const phaseSkipped = []
           let abortedInFlight = false
           // F41-6:驱逐阶段总预算 5min——单发 Eviction POST 已由 writeSignal 夹到
           // ≤30s,但黑洞后端 × Pod 数串行仍会数十分钟结果不可见(节点已 cordon)。
-          // 预算耗尽的 Pod 记 failed 并注明「未发出」——不冒充 blocked、不静默跳过
           const evictPhaseDeadline = Date.now() + 300_000
           for (const p of targets) {
             // 逐 Pod Eviction 必须 per-pod 容错（F2-P2）：cordon 已落地，中途网络错/取消
@@ -557,7 +559,7 @@ export function buildNodeTools(clusterRef) {
             if (signal?.aborted) break
             const pod = `${p.metadata.namespace}/${p.metadata.name}`
             if (Date.now() > evictPhaseDeadline) {
-              failed.push({ pod, reason: '驱逐阶段预算（300s）耗尽，未发出 Eviction' })
+              phaseSkipped.push(pod)
               continue
             }
             const b = blockingPdb(p)
@@ -615,7 +617,18 @@ export function buildNodeTools(clusterRef) {
                 abortedInFlight = true
                 break
               }
-              failed.push({ pod, reason: e instanceof Error ? e.message.slice(0, 200) : String(e) })
+              // G-3:writeSignal 的 30s 自持超时是非用户 abort——落通用 e.message
+              // （"This operation was aborted"）丢了「请求已发出、apiserver 可能已受理」
+              // 的 F25-P3 口径，会被转述成确定的「驱逐失败」
+              const tickTimeout =
+                e && typeof e === 'object' &&
+                ['TimeoutError', 'AbortError'].includes(String(/** @type {{ name?: string }} */ (e).name))
+              failed.push({
+                pod,
+                reason: tickTimeout
+                  ? 'Eviction 请求 30s 超时中断（请求已发出、apiserver 可能已受理，用 node_view 复查）'
+                  : e instanceof Error ? e.message.slice(0, 200) : String(e),
+              })
             }
           }
 
@@ -682,7 +695,9 @@ export function buildNodeTools(clusterRef) {
                 ? `收到中止，停止等待 ${remaining.length} 个 Pod 消失（驱逐已发出，不代表驱逐失败；可稍后用 node_view 复查）`
                 : abortedEarly
                   ? '收到中止：已发出的驱逐结果未确认（见 failed 清单），节点已 cordon 但排空未完成；用 node_view 复查或重发 drain'
-                  : remaining.length > 0
+                  : phaseSkipped.length > 0
+                    ? `驱逐阶段预算（300s）耗尽：${phaseSkipped.length} 个 Pod 未发出 Eviction（见 notAttempted，节点已 cordon 且仍在运行）；重发 drain 继续排空`
+                    : remaining.length > 0
                       ? `超时（${timeoutSeconds}s）仍有 ${remaining.length} 个 Pod 未消失，可稍后用 node_view 复查`
                     : '节点已 cordon 且不会自动 uncordon（kubectl drain 语义）；恢复调度用 patch_resource Node spec.unschedulable=false',
           }

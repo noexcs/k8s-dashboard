@@ -4,7 +4,8 @@
  * append-only JSONL（与 audit 同型）；同 key 后写覆盖先写，state:'none' 为解除标记。
  * 没有这一层，「恢复」名单跑完下一轮巡检就永久消失，交接班只能靠记忆。
  */
-import { appendFileSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, statSync } from 'node:fs'
+import { writeAtomic } from './atomic.js'
 import { join } from 'node:path'
 import { config } from './config.js'
 
@@ -25,7 +26,7 @@ export function record(entry) {
       let tail = buf.subarray(Math.max(0, buf.length - Math.floor(MAX_BYTES / 2)))
       const nl = tail.indexOf(0x0a)
       if (nl >= 0) tail = tail.subarray(nl + 1)
-      writeFileSync(FILE, tail)
+      writeAtomic(FILE, tail)
     }
     appendFileSync(FILE, JSON.stringify({ ts: new Date().toISOString(), ...entry }) + '\n')
     return true

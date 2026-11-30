@@ -66,3 +66,23 @@ test('F41-5: 末拍探测黑洞 → exhausted+末次快照收口，不折裸 err
   assert.match(String(d.hint), /末次探测超时/)
   assert.ok(Date.now() - t0 < 11_000, '预算纪律不得被 catch 分支击穿')
 })
+
+// G-1 回归闸（运行级）：末拍 catch 只吞 tick 预算超时。未修现场：403 也被折成
+// 「末次探测超时(黑洞/网络故障)」+waitedSec 谎报 cap——真实病因被换掉，比修法前
+// 的诚实 {error} 更糟。桩:首拍 200、第二拍 403 forbidden。
+test('G-1: 末拍 403 → 病因如实走 error，不伪装成探测超时', async () => {
+  let n = 0
+  globalThis.fetch = async () => {
+    n++
+    if (n === 1) return new Response(JSON.stringify(dep), { status: 200 })
+    return new Response(JSON.stringify({ kind: 'Status', code: 403, message: 'forbidden by policy' }), { status: 403 })
+  }
+  const t0 = Date.now()
+  const r = /** @type {any} */ (
+    await buildDeployTools({ value: 'c1' }).wait_rollout.execute('x', { ns: 'default', name: 'web', timeoutSec: 10 }, undefined)
+  )
+  const s = JSON.stringify(r.details ?? r)
+  assert.doesNotMatch(s, /末次探测超时/, `403 被伪装成黑洞超时:${s.slice(0, 160)}`)
+  assert.match(s, /403|forbidden/, `真实病因必须可见:${s.slice(0, 160)}`)
+  assert.ok(Date.now() - t0 < 6_000, '403 当场出结论，不进下一拍')
+})

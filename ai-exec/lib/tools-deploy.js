@@ -345,16 +345,15 @@ export function buildDeployTools(clusterRef) {
             try {
               o = await get(cluster(), path, tickSig)
             } catch (e) {
-              // F41-5:tick 级超时(黑洞/网络)抛错不得直落 safe() 折成裸 error——
-              // F35-P3 的 exhausted 返回(converged:false+末次快照)恰在此场景不可达，
-              // 模型看不出「黑洞」与「后端 5xx」之别，丢末次快照反复空转。
-              // 已有快照按未收敛收口；首拍即挂无快照可报，rethrow 保持诚实
-              if (signal?.aborted) throw e
+              // F41-5+G-1:只吞 tick 预算超时(tickSig 到点且非用户取消)——403/5xx 等
+              // 真实病因必须走 safe() 的 {error} 诚实路径(首版把病因折成「末次探测
+              // 超时(黑洞/网络故障)」+waitedSec 谎报 cap,比改前更糟);首拍无快照 rethrow
+              if (signal?.aborted || !tickSig.aborted) throw e
               if (!last) throw e
               return {
                 ...last,
                 converged: false,
-                waitedSec: cap,
+                waitedSec: Math.round((Date.now() - started) / 1000),
                 hint: `末次探测超时(黑洞/网络故障),按未收敛处理(末次快照见上);稍后重试或检查 apiserver 可达性`,
               }
             }
