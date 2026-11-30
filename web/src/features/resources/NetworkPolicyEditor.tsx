@@ -54,7 +54,9 @@ import { useHighlightedCode } from '@/hooks/use-highlighted-code'
 
 type PolicyType = 'Ingress' | 'Egress'
 type Direction = 'from' | 'to'
-type Protocol = 'TCP' | 'UDP'
+// F35-1:SCTP 是 NetworkPolicyPort 的 v1 合法枚举(PortLinks.tsx:63 已承认其存在),
+// 纳入类型面,不再被回填/下拉静默改写回 TCP
+type Protocol = 'TCP' | 'UDP' | 'SCTP'
 /** 规则来源种类：全部 / 同 ns pod 标签 / 命名空间标签 / 跨 ns（ns+pod 标签）/ ipBlock */
 type PeerKind = 'all' | 'pods' | 'namespaces' | 'nsPods' | 'ipBlock'
 
@@ -190,7 +192,10 @@ function portRowsFrom(v: unknown): PortRow[] {
   return asArray(v).map(it => {
     const rec = asRecord(it) ?? {}
     const port = typeof rec.port === 'number' ? String(rec.port) : typeof rec.port === 'string' ? rec.port : ''
-    return { protocol: rec.protocol === 'UDP' ? 'UDP' : 'TCP', port }
+    // F35-1:仅认合法枚举原样回填;'SCTP' 规则不得在打开编辑器那一刻被静默改写成
+    // TCP(collectLossy 不查 protocol→无告警→PUT 落 TCP,放行语义反转)
+    const proto = rec.protocol === 'UDP' || rec.protocol === 'SCTP' ? (rec.protocol as Protocol) : 'TCP'
+    return { protocol: proto, port }
   })
 }
 /** from/to 数组条目 = NetworkPolicyPeer 本身；无法表达的部分由 collectLossy 告警 */
@@ -541,6 +546,7 @@ function PortsEditor({ rows, onChange }: { rows: PortRow[]; onChange: (next: Por
             <SelectContent>
               <SelectItem value="TCP">TCP</SelectItem>
               <SelectItem value="UDP">UDP</SelectItem>
+              <SelectItem value="SCTP">SCTP</SelectItem>
             </SelectContent>
           </Select>
           <Input

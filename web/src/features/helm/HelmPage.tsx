@@ -339,6 +339,10 @@ function HelmDetailPage({ cluster, ns, name }: { cluster: string; ns: string; na
   const mounted = useRef(true)
   // 卸载同时 abort 在途轮询本体（Q1#9）——mounted 门只拦 setState，拦不住 3s×100 的请求循环
   const waitCtl = useRef<AbortController | null>(null)
+  // F35-5(P2):mounted 布尔挡不住「同实例路由复用」——cleanup 后 setup 立刻置回 true,
+  // 旧动作续体照样过闸。身份闸记录当前 (cluster,ns,name),续体只认出生地
+  const identRef = useRef(`${cluster}|${ns}|${name}`)
+  identRef.current = `${cluster}|${ns}|${name}`
   useEffect(() => {
     // 必须每次挂载复位（F1Web P3）：StrictMode dev 双挂载走 setup→cleanup(false)→setup，
     // 只有初始 useRef(true) 则第二次 setup 后终身 false——dev 里卸载/回滚的
@@ -360,7 +364,9 @@ function HelmDetailPage({ cluster, ns, name }: { cluster: string; ns: string; na
     retry: false,
   })
 
-  const { data: historyData } = useQuery({
+  // F35-6:error 此前未解构——失败=空数组→回滚钮禁用且 title 断言「只有一个修订」、
+  // History tab 渲染空表,把「查不了」谎报成事实陈述(违背全仓「失败不是空」三态口径)
+  const { data: historyData, error: historyError } = useQuery({
     queryKey: ['helm-history', cluster, ns, name],
     queryFn: () => getReleaseHistory(cluster, ns, name),
     retry: false,
@@ -404,12 +410,18 @@ function HelmDetailPage({ cluster, ns, name }: { cluster: string; ns: string; na
   const doUninstall = async () => {
     setConfirmUninstall(false)
     setBusy(true)
+    // F35-5(P2):出生身份——对话框首行即关无模态保护,202 在途(tailnet 实测 30-65s)
+    // 切集群不重挂组件,旧续体过 mounted 门→新页面弹旧 release toast→拿新 waitCtl 的
+    // 未 abort signal 起跑 5min 孤儿轮询→navigate 用旧闭包把用户劫持回 A 列表。
+    // F9-P3 只封了轮询阶段子集,这里封全链
+    const ident = identRef.current
+    const mine = () => mounted.current && identRef.current === ident
     try {
       await uninstallRelease(cluster, ns, name)
-      if (!mounted.current) return
+      if (!mine()) return
       toast.info(tf('sys:uninstalling', { name }))
       const s = await waitForAction(cluster, name, 'uninstall', ns, 5 * 60_000, undefined, waitCtl.current?.signal)
-      if (!mounted.current) return
+      if (!mine()) return
       if (s.status === 'success') {
         toast.success(tf('sys:uninstalled', { name }))
         refreshAll()
@@ -421,10 +433,10 @@ function HelmDetailPage({ cluster, ns, name }: { cluster: string; ns: string; na
       // F9-P3 补 deps 后切集群 cleanup 会 abort 在途轮询——同实例复用时 catch 续体
       // 跑在新页面(mounted 已回 true),内部 AbortError 不得以红 toast 贴新页面
       if (e instanceof DOMException && e.name === 'AbortError') return
-      if (!mounted.current) return
+      if (!mine()) return
       toast.error(e instanceof Error ? e.message : String(e))
     } finally {
-      if (mounted.current) {
+      if (mine()) {
         setBusy(false)
         refreshAll()
       }
@@ -434,12 +446,14 @@ function HelmDetailPage({ cluster, ns, name }: { cluster: string; ns: string; na
   const doRollback = async (revision: number) => {
     setRollbackOpen(false)
     setBusy(true)
+    const ident = identRef.current // F35-5:同卸载,身份闸封全链
+    const mine = () => mounted.current && identRef.current === ident
     try {
       await rollbackRelease(cluster, ns, name, revision)
-      if (!mounted.current) return
+      if (!mine()) return
       toast.info(tf('sys:rollingBack', { name, rev: revision }))
       const s = await waitForAction(cluster, name, 'rollback', ns, 5 * 60_000, undefined, waitCtl.current?.signal)
-      if (!mounted.current) return
+      if (!mine()) return
       if (s.status === 'success') {
         toast.success(tf('sys:rolledBack', { rev: revision }))
       } else {
@@ -447,10 +461,10 @@ function HelmDetailPage({ cluster, ns, name }: { cluster: string; ns: string; na
       }
     } catch (e) {
       if (e instanceof DOMException && e.name === 'AbortError') return
-      if (!mounted.current) return
+      if (!mine()) return
       toast.error(e instanceof Error ? e.message : String(e))
     } finally {
-      if (mounted.current) {
+      if (mine()) {
         setBusy(false)
         refreshAll()
       }
@@ -479,8 +493,8 @@ function HelmDetailPage({ cluster, ns, name }: { cluster: string; ns: string; na
         <div className="ml-auto flex items-center gap-2">
           <Button
             variant="outline"
-            disabled={busy || history.length < 2}
-            title={history.length < 2 ? t('sys:onlyOneRevision') : t('sys:rollbackToHistory')}
+            disabled={busy || !!historyError || history.length < 2}
+            title={historyError ? t('sys:historyFailed') : history.length < 2 ? t('sys:onlyOneRevision') : t('sys:rollbackToHistory')}
             onClick={() => setRollbackOpen(true)}
           >
             <RotateCcw className="size-3" />
@@ -577,7 +591,9 @@ function HelmDetailPage({ cluster, ns, name }: { cluster: string; ns: string; na
                 </span>
               </div>
             ))}
-            {history.length === 0 && <div className="p-8 text-center text-[13px] text-muted-foreground">{t('sys:noHistory')}</div>}
+            {history.length === 0 && (
+              <div className="p-8 text-center text-[13px] text-muted-foreground">{historyError ? t('sys:historyFailed') : t('sys:noHistory')}</div>
+            )}
           </div>
         </TabsContent>
       </Tabs>

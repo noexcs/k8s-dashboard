@@ -108,6 +108,8 @@ export function FilesTab({
   viewPathRef.current = path
   // 上传的 exec handle 存 ref：切走页面时由 cleanup 关闭（Q1#7 exec WS 无取消路径）
   const upExecRef = useRef<ExecHandle | null>(null)
+  // F35-2:握手期取消(handle 未到手时 upExecRef 帮不上)
+  const upCtlRef = useRef<AbortController | null>(null)
   // execCapture 的取消源：导航/卸载时 abort，拔留在服务端的僵尸 exec（F3-P3）
   const execAbortRef = useRef<AbortController | null>(null)
   const mountedRef = useRef(true)
@@ -118,6 +120,8 @@ export function FilesTab({
       mountedRef.current = false
       execAbortRef.current?.abort()
       execAbortRef.current = null
+      upCtlRef.current?.abort() // F35-2:掐断 CONNECTING 中的上传拨号
+      upCtlRef.current = null
       upExecRef.current?.close()
       upExecRef.current = null
     }
@@ -230,13 +234,18 @@ export function FilesTab({
         fr.readAsDataURL(file)
       })
       const payload = b64.slice(b64.indexOf(',') + 1) // 去 data:...;base64, 前缀
+      // F35-2:signal 覆盖握手期——卸载只 close 到手的 handle,在途拨号(≤90s)曾无人掐
+      const ctl = new AbortController()
+      upCtlRef.current = ctl
       const handle = await execPod(cluster, ns, pod, container, {
         tty: false,
+        signal: ctl.signal,
         // F13-P2:发送途中关页 → WS 关 → 容器 stdin 提前 EOF,`head -c N` 截断
         // 退码仍 0、mv 照做——截断文件以真名落盘且前端 exit 0 谎报「上传成功」。
         // mv 前置字节数校验:截断/0 字节 tmp 永不得顶替目标
         command: ['sh', '-c', `head -c ${payload.length} | base64 -d > ${q(tmp)} && [ "$(wc -c < ${q(tmp)})" -eq ${payload.length} ] && mv ${q(tmp)} ${q(target)}`],
       })
+      upCtlRef.current = null // 握手完成,取消职责移交 upExecRef
       // execPod 在途时切了页：cleanup 已跑完，这里再存的 handle 没人 close、后续
       // setState 全部落空（F3-P3）——立即关闭并放弃本次上传
       if (!mountedRef.current) {

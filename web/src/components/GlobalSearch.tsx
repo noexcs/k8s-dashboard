@@ -164,7 +164,9 @@ export function GlobalSearch() {
     for (const m of favs) {
       const [kind, ns, ...rest] = m.split('/')
       const name = rest.join('/')
-      const def = RESOURCE_MAP[kind]
+      // F35-4:kind 来自 localStorage 原文,裸查命中原型成员(truthy)→渲染
+      // kindLabel=undefined 可点行→detailRoute 拼 /r/undefined 垃圾路由(同族第四次,范式同 site-header)
+      const def = Object.hasOwn(RESOURCE_MAP, kind) ? RESOURCE_MAP[kind] : undefined
       if (def) out.push({ key: m, kind, kindLabel: def.label, name, ns, def })
     }
     return out.sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name))

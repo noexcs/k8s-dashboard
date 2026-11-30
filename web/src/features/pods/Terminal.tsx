@@ -112,7 +112,10 @@ export function TerminalView(props: {
 
     setState({ status: 'connecting', exitCode: null, reason: '' })
 
-    void execPod(cluster, ns, pod, container, { command })
+    // F35-2:握手期取消——F32-P3 的 signal 能力只接了 execCapture 系,本路径在途拨号
+    // (≤90s)切页,disposed 门要等拨号完成才生效:容器里命令照起跑=幽灵 exec 会话
+    const ac = new AbortController()
+    void execPod(cluster, ns, pod, container, { command, signal: ac.signal })
       .then(h => {
         if (disposed) {
           h.close()
@@ -146,6 +149,7 @@ export function TerminalView(props: {
       })
       .catch((e: unknown) => {
         if (disposed) return
+        if (e instanceof DOMException && e.name === 'AbortError') return // 切页/改命令自 cancell,不写红字
         const msg = e instanceof Error ? e.message : String(e)
         term.write(`\x1b[31m${msg}\x1b[0m\r\n`)
         setState({ status: 'failed', exitCode: null, reason: msg })
@@ -153,6 +157,7 @@ export function TerminalView(props: {
 
     return () => {
       disposed = true
+      ac.abort() // F35-2:掐断 CONNECTING 中的拨号(handle 还没拿到,close 无从下手)
       ro.disconnect()
       handle?.close()
       handle = null

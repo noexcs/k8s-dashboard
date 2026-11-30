@@ -184,6 +184,7 @@ export const STRINGS_SYS: Record<string, Entry> = {
   'sys:emptyManifest': { zh: '#（空 manifest）', en: '# (empty manifest)' },
   'sys:currentRevision': { zh: '（当前）', en: ' (current)' },
   'sys:noHistory': { zh: '暂无历史记录', en: 'No history' },
+  'sys:historyFailed': { zh: '修订历史读取失败，无法据此回滚（重试或检查 Helm 动作状态）', en: 'Failed to load revision history; rollback unavailable (retry or check Helm action status)' },
   'sys:uninstallReleaseTitle': { zh: '卸载 release', en: 'Uninstall release' },
   'sys:uninstallWillDelete': { zh: '将删除 ', en: 'This will delete ' },
   'sys:uninstallRest': { zh: '及其资源（helm uninstall）， 该操作不可撤销。', en: ' and its resources (helm uninstall). This action is irreversible.' },

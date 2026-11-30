@@ -177,9 +177,15 @@ function JsonCode({ text, maxH, label }: { text: string; maxH?: string; label?: 
     } catch {
       /* 非 JSON → yaml 兜底 */
     }
-    void highlightCode(text, lang).then(l => {
-      if (!cancelled) setLines(l)
-    })
+    void highlightCode(text, lang)
+      .then(l => {
+        if (!cancelled) setLines(l)
+      })
+      // F35-3:F25-P3 把加载失败改为「复位+重抛」,姊妹消费方 use-highlighted-code.ts:23
+      // 有 catch,此处漏收——部署替换/弱网期每个代码块每次渲染一条 unhandledrejection
+      .catch(() => {
+        /* 高亮不可得:保持纯文本渲染,拒绝就地吞掉 */
+      })
     return () => {
       cancelled = true
     }
