@@ -51,6 +51,21 @@ export function getConfig(): Promise<ConfigResponse> {
 }
 
 /** 列出资源。`params` 原样拼 query；managedFields 已剥离。`signal` 中止在途请求（卸载/切集群）。 */
+/**
+ * F15-P2 收口闸：REST 出站路径含 `.`/`..` 段一律拒发。
+ * 手写 `${ns}` 拼接散点多处（podsPath/eventsPath/RelatedTab/详情页内联），
+ * 深链 decode 出的 `x%2F..%2F..` 不逐点堵不保完备；合法 k8s 路径永不出现
+ * 点段（RFC1123 名与资源段字符集都不含裸 `.` 段），闸对真实流量恒 no-op。
+ * 中央编码（registry itemPath/listPath、streamLogs、exec WS）是第一道，这里是兜底。
+ */
+function assertNoDotSegments(path: string): string {
+  const p0 = path.split('?')[0] ?? ''
+  if (p0.split('/').some(s => s === '.' || s === '..')) {
+    throw new Error(`api path 含点段（疑似穿越），已拒发: ${p0}`)
+  }
+  return path
+}
+
 export async function list<T extends K8sObject>(
   cluster: string,
   path: string,
@@ -58,7 +73,7 @@ export async function list<T extends K8sObject>(
   signal?: AbortSignal,
 ): Promise<ListResult<T>> {
   const qs = new URLSearchParams(params)
-  const url = `/clusters/${encodeURIComponent(cluster)}${path}${qs.size ? `?${qs}` : ''}`
+  const url = `/clusters/${encodeURIComponent(cluster)}${assertNoDotSegments(path)}${qs.size ? `?${qs}` : ''}`
   const res = await fetch(url, { headers: { Accept: 'application/json' }, signal })
   const data = await json<ListResult<T>>(res)
   for (const item of data.items) stripManagedFields(item)
@@ -70,7 +85,7 @@ export async function get<T extends K8sObject>(
   path: string,
   opts?: { keepManagedFields?: boolean },
 ): Promise<T> {
-  const res = await fetch(`/clusters/${encodeURIComponent(cluster)}${path}`, {
+  const res = await fetch(`/clusters/${encodeURIComponent(cluster)}${assertNoDotSegments(path)}`, {
     headers: { Accept: 'application/json' },
   })
   const data = await json<T>(res)
@@ -81,7 +96,7 @@ export async function get<T extends K8sObject>(
 
 export async function getAsYaml(cluster: string, path: string): Promise<string> {
   const sep = path.includes('?') ? '&' : '?'
-  const res = await fetch(`/clusters/${encodeURIComponent(cluster)}${path}${sep}showManagedFields=false`, {
+  const res = await fetch(`/clusters/${encodeURIComponent(cluster)}${assertNoDotSegments(path)}${sep}showManagedFields=false`, {
     headers: { Accept: 'application/json' },
   })
   if (!res.ok) throw await parseError(res)
@@ -108,7 +123,7 @@ export async function watchStream<T extends K8sObject>(
   signal: AbortSignal,
 ): Promise<void> {
   const qs = new URLSearchParams({ watch: '1', ...params })
-  const res = await fetch(`/clusters/${encodeURIComponent(cluster)}${path}?${qs}`, {
+  const res = await fetch(`/clusters/${encodeURIComponent(cluster)}${assertNoDotSegments(path)}?${qs}`, {
     headers: { Accept: 'application/json' },
     signal,
   })
@@ -166,7 +181,8 @@ export async function streamLogs(
   if (opts.previous) qs.set('previous', 'true')
   // timestamps = 每行前置 RFC3339 时间戳（由 containerd 落盘时间生成）
   if (opts.timestamps) qs.set('timestamps', 'true')
-  const path = `/api/v1/namespaces/${namespace}/pods/${pod}/log?${qs}`
+  // F15-P2:段级编码——同 registry itemPath 口径,深链参数不得借 `..` 归一穿越
+  const path = `/api/v1/namespaces/${encodeURIComponent(namespace)}/pods/${encodeURIComponent(pod)}/log?${qs}`
   const timeoutMs = opts.connectTimeoutMs ?? LOGS_CONNECT_TIMEOUT_MS
 
   // 嵌套 controller 中止 fetch：不能直接 abort 调用方的 signal（它可能还用于调用方的其他逻辑）
@@ -181,7 +197,7 @@ export async function streamLogs(
   }, timeoutMs)
 
   try {
-    const res = await fetch(`/clusters/${encodeURIComponent(cluster)}${path}`, { signal: ctrl.signal })
+    const res = await fetch(`/clusters/${encodeURIComponent(cluster)}${assertNoDotSegments(path)}`, { signal: ctrl.signal })
     // 响应头一到即撤定时器（F4-P2）：拨号挂死的表现是无响应头；headers 已到、
     // 首块迟迟不来是 follow 流的正常态（安静容器 90s 不产日志），旧口径把正常态
     // 掐死并谎报「连接超时」，LogsView/聚合日志对话框双双红框且流只能手动重开
@@ -213,7 +229,7 @@ export async function streamLogs(
 
 /** PUT 更新（带 resourceVersion 乐观锁）。409 抛 ApiError.isConflict。 */
 export async function putObject<T extends K8sObject>(cluster: string, path: string, obj: T, note?: string): Promise<T> {
-  const res = await fetch(`/clusters/${encodeURIComponent(cluster)}${path}`, {
+  const res = await fetch(`/clusters/${encodeURIComponent(cluster)}${assertNoDotSegments(path)}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify(obj),
@@ -225,7 +241,7 @@ export async function putObject<T extends K8sObject>(cluster: string, path: stri
 
 /** POST 创建（YAML/JSON 对象 → collection 路径）。非 2xx 抛 ApiError。 */
 export async function postObject<T extends K8sObject>(cluster: string, path: string, obj: T, note?: string): Promise<T> {
-  const res = await fetch(`/clusters/${encodeURIComponent(cluster)}${path}`, {
+  const res = await fetch(`/clusters/${encodeURIComponent(cluster)}${assertNoDotSegments(path)}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify(obj),
@@ -269,7 +285,7 @@ export function getMetrics<T extends K8sObject & MetricsUsage>(
 
 /** DELETE 删除。404 抛 ApiError。 */
 export async function deleteObject(cluster: string, path: string, note?: string): Promise<void> {
-  const res = await fetch(`/clusters/${encodeURIComponent(cluster)}${path}`, {
+  const res = await fetch(`/clusters/${encodeURIComponent(cluster)}${assertNoDotSegments(path)}`, {
     method: 'DELETE',
     headers: { Accept: 'application/json' },
   })
@@ -279,7 +295,7 @@ export async function deleteObject(cluster: string, path: string, note?: string)
 
 /** 战略合并 PATCH（cordon 等局部字段更新用；返回更新后的对象）。 */
 export async function patchObject<T extends K8sObject>(cluster: string, path: string, patch: unknown, note?: string): Promise<T> {
-  const res = await fetch(`/clusters/${encodeURIComponent(cluster)}${path}`, {
+  const res = await fetch(`/clusters/${encodeURIComponent(cluster)}${assertNoDotSegments(path)}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/strategic-merge-patch+json', Accept: 'application/json' },
     body: JSON.stringify(patch),
@@ -292,7 +308,7 @@ export async function patchObject<T extends K8sObject>(cluster: string, path: st
 /** Pod 驱逐（Eviction API，尊重 PDB）；服务端不支持 eviction 时调用方可回退 deleteObject。 */
 export async function evictPod(cluster: string, ns: string, name: string, gracePeriodSeconds = 30, note?: string): Promise<void> {
   const path = podsPath(ns) + `/${encodeURIComponent(name)}/eviction`
-  const res = await fetch(`/clusters/${encodeURIComponent(cluster)}${path}`, {
+  const res = await fetch(`/clusters/${encodeURIComponent(cluster)}${assertNoDotSegments(path)}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({

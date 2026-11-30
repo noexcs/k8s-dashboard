@@ -256,7 +256,12 @@ export function useWatch<T extends K8sObject>(opts: Opts<T>): WatchState<T> {
       // 唤醒退避等待：timer 即将被清掉，不唤醒的话 run() 会永远挂在 await promise
       resumeResolve?.()
       clearTimeout(timer)
-      if (rafRef.current != null) cancelAnimationFrame(rafRef.current)
+      // F15-P2:cancel 后必须置 null——schedule() 以句柄非空去重,残句柄让此后
+      // 所有帧永久早退,items 冻结而「同步于」照走(本仓封死的「假活数据」形态)
+      if (rafRef.current != null) {
+        cancelAnimationFrame(rafRef.current)
+        rafRef.current = null
+      }
     }
   }, [cluster, path, paramsKey, enabled]) // eslint-disable-line react-hooks/exhaustive-deps
 

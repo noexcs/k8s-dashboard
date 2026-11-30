@@ -168,7 +168,8 @@ export function execPod(
   for (const c of command) qs.append('command', c)
   const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws'
   const url = `${scheme}://${window.location.host}/clusters/${encodeURIComponent(cluster)}` +
-    `/api/v1/namespaces/${namespace}/pods/${pod}/exec?${qs}`
+    // F15-P2:段级编码,同 streamLogs/itemPath 口径
+    `/api/v1/namespaces/${encodeURIComponent(namespace)}/pods/${encodeURIComponent(pod)}/exec?${qs}`
 
   const { promise, resolve, reject } = Promise.withResolvers<ExecHandle>()
   let settled = false

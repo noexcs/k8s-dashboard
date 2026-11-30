@@ -917,17 +917,22 @@ export function apiBase(d: Pick<ResourceDef, 'group'>): string {
   return d.group ? `apis/${d.group}` : 'api'
 }
 
-/** 列表路径。ns 省略 = 全部命名空间（namespaced kind）。 */
+/** 列表路径。ns 省略 = 全部命名空间（namespaced kind）。
+ *  F15-P2:ns/name 一律段级 encodeURIComponent——react-router useParams 对路由段
+ *  decodeURIComponent,深链 `x%2F..%2F..` 裸拼后经 WHATWG URL 归一,「Deployment
+ *  详情」可实际 GET/DELETE 到归一后的任意资源(跨 ns Secret 读取/删错目标);
+ *  k8s 合法名(RFC1123)编码为 no-op,不影响真实请求。 */
 export function listPath(d: Pick<ResourceDef, 'group' | 'version' | 'resource' | 'scope'>, ns?: string): string {
   if (d.scope === 'cluster') return `/${apiBase(d)}/${d.version}/${d.resource}`
-  return ns ? `/${apiBase(d)}/${d.version}/namespaces/${ns}/${d.resource}` : `/${apiBase(d)}/${d.version}/${d.resource}`
+  return ns ? `/${apiBase(d)}/${d.version}/namespaces/${encodeURIComponent(ns)}/${d.resource}` : `/${apiBase(d)}/${d.version}/${d.resource}`
 }
 
-/** 单对象路径。cluster scope 忽略 ns（传 'cluster'）。 */
+/** 单对象路径。cluster scope 忽略 ns（传 'cluster'）。编码口径同 listPath。 */
 export function itemPath(d: Pick<ResourceDef, 'group' | 'version' | 'resource' | 'scope'>, ns: string, name: string): string {
+  const e = encodeURIComponent
   return d.scope === 'cluster'
-    ? `/${apiBase(d)}/${d.version}/${d.resource}/${name}`
-    : `/${apiBase(d)}/${d.version}/namespaces/${ns}/${d.resource}/${name}`
+    ? `/${apiBase(d)}/${d.version}/${d.resource}/${e(name)}`
+    : `/${apiBase(d)}/${d.version}/namespaces/${e(ns)}/${d.resource}/${e(name)}`
 }
 
 /** 路由：列表 */
