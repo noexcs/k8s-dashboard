@@ -337,7 +337,7 @@ export function buildDeployTools(clusterRef) {
                 ...last,
                 converged: false,
                 waitedSec: cap,
-                hint: `上一拍请求已耗尽预算,不再另起一轮(${cap}s 上限;末次快照见上)`,
+                hint: `等待预算已耗尽(${cap}s 上限),不再另起一轮(末次快照见上)`,
               }
             const tickSig = signal ? AbortSignal.any([signal, AbortSignal.timeout(remain)]) : AbortSignal.timeout(remain)
             const o = /** @type {any} */ (await get(cluster(), path, tickSig))
