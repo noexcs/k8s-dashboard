@@ -4,7 +4,7 @@ ARG IMAGE_BASE=default-image-base
 FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS default-image-base
 FROM ${IMAGE_BASE} AS image-base
 
-FROM --platform=${BUILDPLATFORM} golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e AS backend-build
+FROM --platform=${BUILDPLATFORM} golang:1.27.4@sha256:5f1b98fa02fe396ebce2a0227a0e08309e11792915b9dd2e1f71053d7e7e6666 AS backend-build
 WORKDIR /headlamp
 
 ARG TARGETOS
@@ -29,7 +29,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg/mod \
     cd ./backend && go build -o ./headlamp-server ./cmd/
 
-FROM --platform=${BUILDPLATFORM} node:22@sha256:e13726ca604184d7a91fcacab1fc09eefd642dc28e79ac34e85540dd93b78cfb AS frontend-build
+FROM --platform=${BUILDPLATFORM} node:26@sha256:f8e5d4bb28fa55c74f1345166a082a10b7c68f22304350c1ce0d18358ae94996 AS frontend-build
 
 # Keep npm install separated so source changes don't trigger install
 # web/ 构建需要 devDependencies（vite/tsc/tailwind），所以用完整 npm ci
@@ -38,7 +38,7 @@ WORKDIR /headlamp
 RUN cd ./web && npm ci
 
 # AI 执行层构建：ai-exec 纯 JS 依赖（pi SDK + typebox），npm ci 产物即运行目录
-FROM --platform=${BUILDPLATFORM} node:22@sha256:e13726ca604184d7a91fcacab1fc09eefd642dc28e79ac34e85540dd93b78cfb AS ai-exec-build
+FROM --platform=${BUILDPLATFORM} node:26@sha256:f8e5d4bb28fa55c74f1345166a082a10b7c68f22304350c1ce0d18358ae94996 AS ai-exec-build
 WORKDIR /opt/ai-exec
 COPY ai-exec/package*.json /opt/ai-exec/
 RUN npm ci --omit=dev
