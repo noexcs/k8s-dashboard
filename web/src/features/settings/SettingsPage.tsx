@@ -10,8 +10,8 @@ import { PromSettingsCard } from '@/features/settings/PromSettingsCard'
 import { ClusterSettingsCard } from '@/features/settings/ClusterSettingsCard'
 import { LANGS, tf, useLang, useT } from '@/i18n'
 import themesMeta from '@tokens/json/themes.json'
-import { THEME_OPTIONS, hexLuminance, reapplyTheme, useTheme, type ThemeId } from '@/hooks/useTheme'
-import { cssVarHex } from '@/lib/color'
+import { THEME_OPTIONS, hexLuminance, reapplyTheme, themeBasePx, useTheme, type ThemeId } from '@/hooks/useTheme'
+import { cssVarHexBase } from '@/lib/color'
 import { cn } from '@/lib/utils'
 import { WEB_VERSION } from '@/lib/version'
 import { useEffect, useRef, useState, type RefObject } from 'react'
@@ -119,9 +119,9 @@ function ColorField({ label, hint, className, presets, value, onPick, preview, d
   const { id: themeId } = useTheme()
   const ref = useRef<HTMLInputElement>(null)
   // 未覆盖时取色器底色=当前主题 primary（曾写死 #0090ff，彩色主题下错蓝）
-  useColorChannel(ref, preview, v => onPick(v), () => value ?? cssVarHex('--primary', '#0090ff'))
+  useColorChannel(ref, preview, v => onPick(v), () => value ?? cssVarHexBase('--primary', '#0090ff'))
   useEffect(() => {
-    if (ref.current) ref.current.value = value || cssVarHex('--primary', '#0090ff')
+    if (ref.current) ref.current.value = value || cssVarHexBase('--primary', '#0090ff')
   }, [value, themeId])
   return (
     <SettingTile
@@ -154,7 +154,7 @@ function ColorField({ label, hint, className, presets, value, onPick, preview, d
           <input
             ref={ref}
             type="color"
-            defaultValue={cssVarHex('--primary', '#0090ff')}
+            defaultValue={cssVarHexBase('--primary', '#0090ff')}
             aria-label={label}
             title={label}
             disabled={disabled}
@@ -176,22 +176,8 @@ function ColorField({ label, hint, className, presets, value, onPick, preview, d
 // 未自定义时滑杆停在工程默认值上（Tailwind 基准）；拖回默认 = 该项清零（交还主题）
 const RADIUS_DEFAULT = 5
 const DENSITY_DEFAULT = 4
-// 主题人格档生效像素（临时摘掉用户 inline 覆盖再读 computed，同步读写回、单线程无竞态窗口）;
-// F8-P3:曾直读 live computed——useTheme.apply 的覆盖写的正是同一变量，覆盖存在时
-// 「主题值」≡覆盖值，滑杆 onChange 的「拖回主题值即清覆盖」比较恒假，主题联动失效
-// （2026-11 修复目标名存实亡）。px/rem 自适应：dist 主题块值为 rem
-const themeBasePx = (name: string, fallback: number) => {
-  if (typeof document === 'undefined') return fallback
-  const el = document.documentElement
-  const prev = el.style.getPropertyValue(name)
-  if (prev) el.style.removeProperty(name)
-  const raw = getComputedStyle(el).getPropertyValue(name).trim()
-  if (prev) el.style.setProperty(name, prev)
-  const v = parseFloat(raw)
-  if (!Number.isFinite(v)) return fallback
-  if (!raw.endsWith('rem')) return v
-  return v * (parseFloat(getComputedStyle(el).fontSize) || 16)
-}
+// F10-P3:主题基值读取内聚进 useTheme（themeBasePx 导出）——判定基准必须与
+// apply 的覆盖写入口径同源,页面侧不再自持 livePx 读法
 const FONT_DEFAULT = 100
 
 /** 滑杆瓦片：数值回显常驻右上；覆盖态数字加粗 + 实体「跟随主题」还原钮 */

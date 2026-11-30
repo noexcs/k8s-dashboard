@@ -4,6 +4,7 @@
 // 非默认 id 写 <html data-theme=id>（dist css 的 :root[data-theme] 块生效；默认主题走 :root 基础块，删属性）。
 // 模块导入时即应用，避免首帧主题闪烁；system 档位监听系统外观。
 import { useSyncExternalStore } from 'react'
+import { themeBaseValue } from '@/lib/color'
 import { defaultThemeId, themeIds, type ThemeId } from '@tokens/typescript/tokens'
 
 export type { ThemeId }
@@ -184,24 +185,43 @@ function withVT(fn: () => void): void {
   else fn()
 }
 
+// F10-P3:读「主题层原值」=临时摘掉 inline 覆盖后读 computed、同步原样写回(实现
+// 见 lib/color themeBaseValue 注释)。覆盖与主题写同一变量（apply 的 varSet），live
+// 读法在覆盖存在时读回覆盖值本身,「拖回主题值清覆盖」比较恒假、滑杆回显谎报。
+// 本模块只在 React render 期被调用,不在 VT 回调内——无根快照冲突。
+
+/** 主题人格档生效像素（px/rem 自适应,排除 inline 覆盖） */
+/** @param {string} name @param {number} fallback */
+export function themeBasePx(name: string, fallback: number): number {
+  if (typeof document === 'undefined') return fallback
+  const raw = themeBaseValue(name)
+  const v = parseFloat(raw)
+  if (!Number.isFinite(v)) return fallback
+  if (!raw.endsWith('rem')) return v
+  return v * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16)
+}
+
 function setTheme(t: Theme): void {
   state = { ...state, theme: t, resolved: resolve(t) }
   persist(KEY, t)
+  // 亮暗档不动 data-theme,基值不随 VT 回调变——无需回调内补 notify(F9 曾在此
+  // notify:同引用快照 useSyncExternalStore 直接跳过重渲,纯 no-op)
   listeners.forEach(l => l())
-  // F9-P3:VT 回调晚一帧才换 data-theme,而 React 在离散事件末尾已同步重渲——那次
-  // 重渲读到旧主题基值（themeBasePx）,滑杆/联动停旧档。apply 落定后补 notify 一次,
-  // 订阅方以新基值重算（纯读重渲,低频可接受）
-  withVT(() => {
-    apply()
-    listeners.forEach(l => l())
-  })
+  withVT(apply)
 }
 
 function setThemeId(id: ThemeId): void {
   state = { ...state, id }
   persist(KEY_ID, id)
   listeners.forEach(l => l())
-  withVT(apply)
+  withVT(() => {
+    apply()
+    // data-theme 在回调内才换,离散事件末尾 React 已同步 flush 过一次——那时滑杆
+    // 读到的还是旧主题基值。换档落定后重建快照身份再 notify,订阅方才会真正重算
+    // (useSyncExternalStore 对同引用快照 Object.is 跳过重渲,裸 notify 无效)
+    state = { ...state }
+    listeners.forEach(l => l())
+  })
 }
 
 // 滑杆/取色器拖动逐 tick 落 store：localStorage 写防抖 150ms，apply（即时预览）不推迟

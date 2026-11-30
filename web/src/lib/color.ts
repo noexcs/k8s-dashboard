@@ -21,9 +21,14 @@ const to255 = (lin: number) => {
     .padStart(2, '0')
 }
 
-/** 同上，输出 #rrggbb：支持 hex/rgb()/oklch() 三种 computed 形态（token 体系只用这三类） */
+/** CSS 变量 → #rrggbb（live 生效值：xterm 主题这类要真实上屏色） */
 export function cssVarHex(name: string, fallback: string): string {
-  const c = cssVarColor(name)
+  return hexFromColor(cssVarColor(name), fallback)
+}
+
+/** 同上，输出 #rrggbb：hex/rgb()/oklch() → hex */
+/** @param {string} c @param {string} fallback */
+function hexFromColor(c: string, fallback: string): string {
   if (c.startsWith('#')) return c.length === 7 ? c : fallback
   const nums = c.match(/-?[\d.]+/g)?.map(Number) ?? []
   if (/^rgb/.test(c) && nums.length >= 3) {
@@ -46,4 +51,26 @@ export function cssVarHex(name: string, fallback: string): string {
     )
   }
   return fallback
+}
+
+/**
+ * CSS 变量「主题层原值」：临时摘掉 <html> 上的 inline 覆盖再读 computed、同步写回
+ * 同值。用户覆盖（useTheme apply）与主题人格档写同一变量，live 读法在覆盖存在时
+ * 读回覆盖值本身——「拖回主题值清覆盖」比较恒假、滑杆/取色器回显谎报。
+ * 只在 React render 期调用：全程不改 style 实际值，绝不可放进
+ * startViewTransition 回调（根快照期间改根 style 会 abort VT——apply 才包进 VT 的原因）。
+ */
+export function themeBaseValue(name: string): string {
+  const el = document.documentElement
+  const prev = el.style.getPropertyValue(name)
+  if (prev) el.style.removeProperty(name)
+  const raw = getComputedStyle(el).getPropertyValue(name).trim()
+  if (prev) el.style.setProperty(name, prev)
+  return raw
+}
+
+/** themeBaseValue 版 cssVarHex：取色器「主题原色」回显用（F10-P3 同根因） */
+export function cssVarHexBase(name: string, fallback: string): string {
+  const raw = typeof document === 'undefined' ? '' : themeBaseValue(name)
+  return raw ? hexFromColor(raw, fallback) : fallback
 }
