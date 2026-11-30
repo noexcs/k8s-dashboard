@@ -319,13 +319,15 @@ export function buildDeployTools(clusterRef) {
             const ready = kind === 'DaemonSet' ? o.status?.numberReady : o.status?.readyReplicas
             const updated = kind === 'DaemonSet' ? o.status?.updatedNumberScheduled : o.status?.updatedReplicas
             const desired = kind === 'DaemonSet' ? o.status?.desiredNumberScheduled : o.spec?.replicas
-            // F23-P2:Progressing 只认 ProgressDeadlineExceeded——正常在途滚动的
-            // 标准表态恰是 False/ReplicaSetUpdated(kubectl rollout status 同场景
-            // 继续等待),旧过滤把慢而健康的滚动(拉镜像慢/PDB 限速/长 preStop)
-            // 报成「已卡住…继续等待无意义」劝退回滚,违反本工具 converged≠失败契约
+            // F23-P2/F24-P2:只认「永不自愈的硬失败」——正常在途滚动不许判卡住
+            // (F23),但 F23 留的 FailedCreate 是死判据:k8s 从不把 FailedCreate
+            // 写成 condition type——RS 失败镜像为 type=ReplicaFailure(reason=
+            // FailedCreate),建不出新 RS 写 Progressing reason=ReplicaSetCreateError
+            // (quota/admission/坏模板,quota 类永不自愈)。deadline 类要等集群
+            // 600s 而本工具默认 120s,不补这两路则超时窗口内硬阻断全盲
             const stuck = (o.status?.conditions ?? [])
-              .filter((/** @type {any} */ c) => c.type === 'FailedCreate'
-                || (c.type === 'Progressing' && c.status !== 'True' && c.reason === 'ProgressDeadlineExceeded'))
+              .filter((/** @type {any} */ c) => (c.type === 'ReplicaFailure' && c.status === 'True')
+                || (c.type === 'Progressing' && (c.reason === 'ProgressDeadlineExceeded' || c.reason === 'ReplicaSetCreateError')))
               .map((/** @type {any} */ c) => `${c.type}: ${c.reason || c.message || '非 True'}`)
             last = {
               name: params.name,
@@ -344,7 +346,13 @@ export function buildDeployTools(clusterRef) {
                 waitedSec: cap,
                 hint: stuck.length
                   ? '已卡住:按 cause 修复或用 rollout undo 回滚(走审批),继续等待无意义'
-                  : '仍在滚动:可再等一次或告知用户继续观察,勿重复空转',
+                  : kind === 'Deployment'
+                    ? '仍在滚动:可再等一次或告知用户继续观察,勿重复空转'
+                    // F24-P2:DS 无 progressDeadlineSeconds/控制器不发 Progressing,
+                    // STS 的 StatefulSetProgressing 需特性门——两 kind 的 stuck
+                    // 恒空是「无信号」不是「健康」,不许断言「仍在滚动」
+                    : `已到时限但未收敛;${kind} 无 Progressing 卡住信号(stuck 恒空不代表健康),用 k8s_list Pods/events 查未就绪副本的具体病因再决定去留`,
+                  
               }
             // 前 10 拍 3s 快采样,之后 8s 退避:600s 上限下对 apiserver 约 70 次而非 200 次
             ticks++

@@ -2,27 +2,14 @@
 // 与 kubectl describe node 的 Allocated resources 同口径（requests 承诺，非实时用量）——
 // metrics-server 可缺，承诺水位永远可算，回答「还能塞多少」用的就是这个。
 import { list } from './k8s.js'
+import { parseQty as qty } from './tools-helpers.js'
 import { committedByNode } from './nodes.js'
 
 /** @param {string | number | null | undefined} v @returns {number} */
 function parseQty(v) {
-  if (v == null) return 0
-  const s = String(v)
-  const m = /^([0-9.]+)(m|Ki|Mi|Gi|Ti|K|M|G|T)?$/.exec(s)
-  if (!m) return 0
-  const n = parseFloat(m[1] ?? '0')
-  switch (m[2]) {
-    case 'm': return n / 1000
-    case 'Ki': return n * 1024
-    case 'Mi': return n * 1024 ** 2
-    case 'Gi': return n * 1024 ** 3
-    case 'Ti': return n * 1024 ** 4
-    case 'K': return n * 1e3
-    case 'M': return n * 1e6
-    case 'G': return n * 1e9
-    case 'T': return n * 1e12
-    default: return n
-  }
+  // F24-P3:第三份自写解析器(未知后缀→0、缺 n/u/k/P/E/Pi/Ei/指数)退役,
+  // 与 tools-helpers 单一口径——三份互不一致时 capacity 与 node_view 同屏打架
+  return v == null ? 0 : qty(String(v)) ?? 0
 }
 
 /**

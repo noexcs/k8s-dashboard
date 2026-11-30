@@ -23,6 +23,32 @@ import {
 
 /** @typedef {import('./tools-helpers.js').HelmRelease} HelmRelease */
 
+/**
+ * decodeSecret 共用出口（F24-P3）：name 路径与 apiPath 内嵌单对象回退路径必须
+ * 同口径——opt-in 解码，非 Secret/未开启返回 null 由调用方走普通出口。
+ * @param {unknown} obj @param {{ decodeSecret?: boolean }} params
+ */
+function decodeSecretIfNeeded(obj, params) {
+  const o = /** @type {{ kind?: string; data?: Record<string, string> }} */ (
+    obj && typeof obj === 'object' ? /** @type {unknown} */ (obj) : {}
+  )
+  if (!params.decodeSecret || o.kind !== 'Secret' || !o.data) return null
+  /** @type {Record<string, string>} */ const stringData = {}
+  /** @type {string[]} */ const undecodable = []
+  for (const [k, v] of Object.entries(o.data)) {
+    const dec = typeof v === 'string' ? decodeB64(v) : null
+    if (dec == null) {
+      undecodable.push(k)
+      stringData[k] = typeof v === 'string' ? v : String(v)
+    } else stringData[k] = dec
+  }
+  const { data: _raw, ...rest } = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (obj))
+  return {
+    data: cap({ ...rest, stringData, ...(undecodable.length ? { _undecodable: undecodable } : {}) }),
+    note: 'decodeSecret=true：stringData 为解码明文，凭据已进入上下文',
+  }
+}
+
 /** @param {{ value: string }} clusterRef @returns {Record<string, any>} */
 export function buildHelmTools(clusterRef) {
   const cluster = () => clusterRef.value
@@ -92,25 +118,8 @@ export function buildHelmTools(clusterRef) {
           if (name) {
             const obj = await get(cluster(), `${path}/${encodeURIComponent(name)}`, signal)
             // decodeSecret 仅对 Secret 生效：opt-in 解码（凭据进上下文需模型/用户知情）
-            const o = /** @type {{ kind?: string; data?: Record<string, string> }} */ (
-              obj && typeof obj === 'object' ? /** @type {unknown} */ (obj) : {}
-            )
-            if (params.decodeSecret && o.kind === 'Secret' && o.data) {
-              /** @type {Record<string, string>} */ const stringData = {}
-              /** @type {string[]} */ const undecodable = []
-              for (const [k, v] of Object.entries(o.data)) {
-                const dec = typeof v === 'string' ? decodeB64(v) : null
-                if (dec == null) {
-                  undecodable.push(k)
-                  stringData[k] = typeof v === 'string' ? v : String(v)
-                } else stringData[k] = dec
-              }
-              const { data: _raw, ...rest } = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (obj))
-              return {
-                data: cap({ ...rest, stringData, ...(undecodable.length ? { _undecodable: undecodable } : {}) }),
-                note: 'decodeSecret=true：stringData 为解码明文，凭据已进入上下文',
-              }
-            }
+            const dec = decodeSecretIfNeeded(obj, params)
+            if (dec) return dec
             return { data: cap(params.full ? obj : slimObject(obj)) }
           }
           /** @type {Record<string, string>} */
@@ -126,7 +135,14 @@ export function buildHelmTools(clusterRef) {
             const single = /** @type {Record<string, unknown> | null} */ (
               res && typeof res === 'object' && typeof (/** @type {{ kind?: unknown }} */ (res).kind) === 'string' ? res : null
             )
-            if (single) return { kind: single.kind, data: cap(params.full ? single : slimObject(single)) }
+            if (single) {
+              // F24-P3:apiPath 指到单对象(描述明文推荐该写法)时 decodeSecret
+              // 曾被静默忽略——同一 Secret 两种调用形态一个解码一个吐 base64,
+              // 模型把 base64 当密码转述;两支共用同一解码出口
+              const dec = decodeSecretIfNeeded(single, params)
+              if (dec) return dec
+              return { kind: single.kind, data: cap(params.full ? single : slimObject(single)) }
+            }
           }
           if (params.full) return { returned: page.returned, truncated: page.truncated, continueToken: page.continueToken, items: cap(page.items) }
           const slim = capList(page.items.map(slimItem))

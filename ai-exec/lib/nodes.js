@@ -586,7 +586,17 @@ export function buildNodeTools(clusterRef) {
             }
           }
           // abort 出循环 ≠ 驱逐超时：语义分开，note 不许谎报病因
-          const abortedEarly = signal?.aborted === true && remaining.length > 0
+          // F24-P2:abort 早于首个驱逐落地时 evicted=[]⇒remaining=[]——旧判据
+          // 要求 remaining>0，中止现场与「干净排空」返回体逐字相同（节点已
+          // cordon、Pod 全在、三清单全空、note 成功口径，模型只能报排空完成）。
+          // 差集=从未尝试的 targets，并入 abortedEarly 判据与返回体
+          const attempted = new Set([
+            ...evicted,
+            ...blocked.map((b) => b.pod),
+            ...failed.map((f) => f.pod),
+          ])
+          const notAttempted = targets.filter((p) => !attempted.has(`${p.metadata.namespace}/${p.metadata.name}`))
+          const abortedEarly = signal?.aborted === true && (remaining.length > 0 || notAttempted.length > 0)
           return {
             cordoned: true,
             node: params.node,
@@ -597,11 +607,15 @@ export function buildNodeTools(clusterRef) {
             remaining,
             timedOut: remaining.length > 0 && !abortedEarly,
             uncordoned: false,
-            note: abortedEarly
-              ? `收到中止，停止等待 ${remaining.length} 个 Pod 消失（驱逐已发出，不代表驱逐失败；可稍后用 node_view 复查）`
-              : remaining.length > 0
-                ? `超时（${timeoutSeconds}s）仍有 ${remaining.length} 个 Pod 未消失，可稍后用 node_view 复查`
-                : '节点已 cordon 且不会自动 uncordon（kubectl drain 语义）；恢复调度用 patch_resource Node spec.unschedulable=false',
+            // F24-P2:未发出驱逐的 Pod 必须进清单（键缺省=无此项，成功形态不变）
+            ...(notAttempted.length ? { notAttempted: notAttempted.map((p) => `${p.metadata.namespace}/${p.metadata.name}`) } : {}),
+            note: abortedEarly && notAttempted.length > 0
+              ? `收到中止：${notAttempted.length} 个 Pod 尚未发出驱逐（notAttempted，节点已 cordon 但它们仍在运行），其余见各清单；继续排空请重发 drain 或 node_view 复查`
+              : abortedEarly
+                ? `收到中止，停止等待 ${remaining.length} 个 Pod 消失（驱逐已发出，不代表驱逐失败；可稍后用 node_view 复查）`
+                : remaining.length > 0
+                  ? `超时（${timeoutSeconds}s）仍有 ${remaining.length} 个 Pod 未消失，可稍后用 node_view 复查`
+                  : '节点已 cordon 且不会自动 uncordon（kubectl drain 语义）；恢复调度用 patch_resource Node spec.unschedulable=false',
           }
         })
         return result(data)

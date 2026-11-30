@@ -535,16 +535,21 @@ export async function safe(fn) {
 /** @type {Record<string, number>} */
 export const QTY_MULT = {
   '': 1, n: 1e-9, u: 1e-6, m: 1e-3, k: 1e3, K: 1e3, M: 1e6, G: 1e9, T: 1e12, P: 1e15, E: 1e18,
-  Ki: 1024, Mi: 1024 ** 2, Gi: 1024 ** 3, Ti: 1024 ** 4, Pi: 1024 ** 5,
+  Ki: 1024, Mi: 1024 ** 2, Gi: 1024 ** 3, Ti: 1024 ** 4, Pi: 1024 ** 5, Ei: 1024 ** 6,
 }
 /** @param {string | undefined} v @returns {number | null} */
 export function parseQty(v) {
   if (!v) return null
-  const m = /^([0-9]+(?:\.[0-9]+)?)([A-Za-z]*)$/.exec(v.trim())
+  // F24-P3:与 web/src/lib/format.ts(F23-P3)同口径——补科学计数(1e9)与 Ei;
+  // 旧表漏解析时下游把 null 当「没声明该维度」,1GB 承诺从水位链静默蒸发;
+  // hasOwn 防 '1constructor' 命中原型链(同 ca9cf7f web 侧纪律)
+  const m = /^([0-9]+(?:\.[0-9]+)?)(?:e([+-]?[0-9]+))?([A-Za-z]*)$/i.exec(v.trim())
   if (!m) return null
-  const suffix = m[2]
-  const mult = suffix === undefined ? undefined : QTY_MULT[suffix]
-  return mult === undefined ? null : Number(m[1]) * mult
+  const suffix = m[3]
+  const mult = suffix !== undefined && Object.hasOwn(QTY_MULT, suffix) ? QTY_MULT[suffix] : undefined
+  if (mult === undefined) return null
+  const exp = m[2] !== undefined && m[2] !== '' ? Number(m[2]) : 0
+  return Number(m[1]) * 10 ** exp * mult
 }
 
 /**

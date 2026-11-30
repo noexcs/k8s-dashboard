@@ -974,7 +974,9 @@ async function route(req, res) {
           // webhook URL 含 token：账上只记 host，不留全文
           try { return v ? new URL(String(v)).host : '(空)' } catch { return '(非法)' }
         }
-        return String(v)
+        // F24-P3:自由串一律截 500（auto_allow/handover 同纪律）——llmGatewayBase
+        // 等无上限键 2 条 PUT 即清空 2MB 轮换窗口内全部写账
+        return String(v).slice(0, 500)
       }
       for (const k of Object.keys(patch)) {
         // 键清单从 overrides.ALLOW 派生：双手抄时新增可改键忘同步此表 = 改动静默绕账

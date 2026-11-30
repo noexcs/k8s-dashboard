@@ -175,7 +175,9 @@ export function buildOverviewTools(clusterRef, sessionId, permRef) {
             try {
               items = await listPodMetrics(cluster(), params.ns, signal)
             } catch {
-              out.pods = { total: 0, returned: 0, items: [], note: 'metrics-server 不可用，无 Pod 实时用量' }
+              // F24-P3:listPodMetrics 只回退 404,403/网络错原样抛——统一定性
+              // 「metrics-server 不可用」会在 nodes 刚返回实时值时给出错因
+              out.pods = { total: 0, returned: 0, items: [], note: 'metrics.k8s.io Pod 端点不可达或无权限（nodes 段口径不受影响），本段无实时用量' }
               return out
             }
             const rows = items

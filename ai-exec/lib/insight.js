@@ -214,6 +214,10 @@ function createResolver(cluster) {
         const gvs = await groupVersions(signal)
         // 并发拉全部 discovery 文档（本地后端，单文档很小）；个别失败不影响其余
         await Promise.all(gvs.map((gv) => loadDoc(gv, signal).catch(() => [])))
+        // F24-P2:逐文档 catch 把调用方 abort 也吞成 fulfilled——半截索引被
+        // 永久当「已完成」缓存，同会话此后所有模糊解析谎报「请核对拼写」
+        // （用户按一次「停止」即永久误诊）。中止必须走外层重置分支
+        if (signal?.aborted) throw new Error('discovery 扫描被中止')
       })().catch((e) => {
         if (gen === generation) scanPromise = null
         throw e
