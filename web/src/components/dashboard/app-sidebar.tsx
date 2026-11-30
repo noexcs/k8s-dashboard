@@ -116,7 +116,9 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         // 上一版只放开构造端,NavGroup 的 items.length===0 守卫让修复成了 no-op——
         // 现空组带 emptyNote 走渲染端
         return crds.length > 0 || crdsPartial
-          ? [{ key: 'crd', label: crdsPartial ? 'ui:crdsPartial' : 'ui:customResources', items: crds.map(def => ({ to: listRoute(def, c), Icon: kindIconFor(def), label: def.label, hidden: nav.hidden.has(def.kind) })), ...(crdsPartial && crds.length === 0 ? [{ emptyNote: 'ui:crdsPartialEmpty' }] : []) }]
+          // F23-P3:上一版在对象字面量里 ...[{emptyNote}] 展开成 "0" 数字键,
+          // emptyNote 永远 undefined——二次 no-op;直接条件属性
+          ? [{ key: 'crd', label: crdsPartial ? 'ui:crdsPartial' : 'ui:customResources', items: crds.map(def => ({ to: listRoute(def, c), Icon: kindIconFor(def), label: def.label, hidden: nav.hidden.has(def.kind) })), emptyNote: crdsPartial && crds.length === 0 ? 'ui:crdsPartialEmpty' : undefined }]
           : []
       const items: NavRow[] = sectionItems(section).map(def => ({
         to: def.dedicated ? `/c/${encodeURIComponent(c)}/${def.dedicated}` : listRoute(def, c),

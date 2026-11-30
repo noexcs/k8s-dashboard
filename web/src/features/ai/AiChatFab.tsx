@@ -124,6 +124,14 @@ export function AiChatFab({ cluster }: { cluster: string }) {
   // r6 L6：pendingQ 错态三分（retry:0 下 isError=服务不可达）——谎报 0 / 冻旧值都不行：
   // 曾有成功帧→角标灰显旧数（数字仅供参考，title 说明不可信）；从未成功→中性占位「—」
   const pendingError = pendingQ.isError
+
+  // F23-P3:收件箱 Popover 随 !open/无挂起条件卸载,inbox 态却滞留 true
+  // (Radix 卸载不回调 onOpenChange)——弹层失去渲染条件即复位,
+  // 否则下次挂起出现时重挂 open=true 无交互自发弹出
+  useEffect(() => {
+    if (!inbox) return
+    if (open || (pendingCount === 0 && !pendingError)) setInbox(false)
+  }, [open, pendingCount, pendingError, inbox])
   const hadPendingData = pendingQ.data !== undefined
   const dockRef = useRef<HTMLDivElement>(null)
   const fabRef = useRef<HTMLButtonElement>(null)
@@ -263,6 +271,8 @@ export function AiChatFab({ cluster }: { cluster: string }) {
           <span title={t('ai:running')} className="absolute -left-0.5 top-1 size-2 rounded-full bg-positive ring-2 ring-background" />
         )}
         {!open && (pendingCount > 0 || pendingError) && (
+          // F23-P3:条件卸载不收尾 inbox 态(Radix 不在卸载时回调 onOpenChange),
+          // 滞留 true 会让下次挂起出现时弹层无交互自发弹出——失配即复位
           <Popover
             open={inbox}
             onOpenChange={(v) => {

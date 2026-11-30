@@ -146,8 +146,16 @@ function parseObj(kind: 'ConfigMap' | 'Secret', obj: Record<string, unknown>): {
     return { key, raw, bytes }
   })
   if (kind === 'ConfigMap') {
-    // ConfigMap data 即明文，全部可编辑
-    return { rows: strMap(obj.data).map(([key, value]) => newRow(key, value)), roData: [], roBinary: binary }
+    // F23-P3:含 CR 的值转只读行——textarea 值净化把 CRLF 归一成 LF,编辑后
+    // 保存静默抹掉 \r(Windows 作者配置常见);口径同 Secret 路径 F6-P2,
+    // raw=明文原样带回(buildBody 合回 data)
+    const rows: KvRow[] = []
+    const roData: RoRow[] = []
+    for (const [key, value] of strMap(obj.data)) {
+      if (value.includes('\r')) roData.push({ key, raw: value, bytes: new TextEncoder().encode(value).length })
+      else rows.push(newRow(key, value))
+    }
+    return { rows, roData, roBinary: binary }
   }
   const rows: KvRow[] = []
   const roData: RoRow[] = []
@@ -181,7 +189,9 @@ function buildBody(
   for (const r of editable) data[r.key] = r.value
   if (kind === 'ConfigMap') {
     // data 由表单完全表达：有行或原本就有 data（表达「清空」意图）才写；stringData 从不写
-    if (editable.length > 0 || base.data !== undefined) body.data = data
+    // F23-P3:只读的 CR 值原样合回(键不覆盖用户编辑行),否则编辑保存即丢行
+    for (const r of roData) if (!(r.key in data)) data[r.key] = r.raw
+    if (editable.length > 0 || base.data !== undefined || roData.length > 0) body.data = data
     else delete body.data
     delete body.stringData
   } else {

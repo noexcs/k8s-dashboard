@@ -506,6 +506,22 @@ export function ResourceDataTable<T extends K8sObject>({
     [rows],
   )
 
+  // F23-P3:值类型签名——rowsSig 只串键,可空数字列(updated 对 0 省略字段)值后到
+  // 时键不变 defs 不重建,sortFn 永钉首帧判定 → 数字按串排「10」<「9」。
+  // 仅类型真正翻转(全 none→number 等)才触发 defs 重建,单元格重挂代价可接受
+  const typeSig = React.useMemo(
+    () =>
+      columns
+        .map(c => {
+          if (!c.value) return ''
+          const s = rows.find(r => c.value!(r) != null)
+          return s === undefined ? '' : typeof c.value!(s)
+        })
+        .join('|'),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rows, columns],
+  )
+
   // askRow 同理是内联箭头：每次 render 换引用会把整个 defs 打碎重建（cell 全重挂）
   const askRowRef = React.useRef(askRow)
   askRowRef.current = askRow
@@ -569,7 +585,7 @@ export function ResourceDataTable<T extends K8sObject>({
       : []
     return [...(hasSelect ? [selectDef] : []), ...colDefs, ...askDefs]
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [columns, rowsSig, hasAsk, hasSelect])
+  }, [columns, rowsSig, typeSig, hasAsk, hasSelect])
 
   // 页码来源二选一：URL 模式（pageIndex prop）下点击/钳位走 onPageIndexChange 写回 URL，
   // innerPagination 只兜 pageSize（含 setPageSize 的“保持首行可见”换算）；内部模式原样。
@@ -685,7 +701,9 @@ export function ResourceDataTable<T extends K8sObject>({
     ro.observe(probe)
     ro.observe(tableRef.current)
     return () => ro.disconnect()
-  }, [])
+    // F23-P3:hOverflow 翻转换父级重挂 table(旧节点脱离文档)——[] 依赖让 RO
+    // 永远观察死节点,重叠探测失明;随翻转重绑当前节点
+  }, [hOverflow])
 
   const tableEl = (
     <table ref={tableRef} className="w-full caption-bottom text-sm">

@@ -300,6 +300,9 @@ export function SettingsPage() {
   useEffect(() => () => {
     clearTimeout(flashT.current)
     cancelAnimationFrame(flashRaf.current)
+    // F23-P3:jump 的 wheel/pointerdown/keydown 挂在全局滚动口,仅下次 jump 才
+    // abort——锁定窗内切走路由,三监听与闭包(持 setActiveSec)滞留全局元素
+    spyAbort.current?.abort()
   }, [])
   const jump = (sid: string) => {
     const el = document.getElementById(sid)

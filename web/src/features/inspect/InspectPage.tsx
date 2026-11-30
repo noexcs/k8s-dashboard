@@ -413,8 +413,9 @@ export function InspectPage() {
     setHideAcked(false)
     setNonce((n) => n + 1)
   }
-  // 首页「去巡检处置 →」带 ?run=1：意图就是扫一遍，落地不再手点第二次
   // 落地参数统一消费（两个 effect 各删各的会基于同一旧 sp 互相覆盖）：
+  // (F23-P3:曾消费 ?run=1 并注释称首页 CTA 携带——全仓零生产者,首页决策是
+  // 读档不强制重扫(DashboardPage :743);死分支与谎言注释一并删)
   // ?view=latest=读最近落盘报告（读档不是扫描）；?focus=<处置键>=摊开该行备注（复发直达「当初为什么」）
   useEffect(() => {
     if (!sp.has('view') && !sp.has('focus')) return
@@ -440,17 +441,7 @@ export function InspectPage() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [history.data, report, viewOld])
-  useEffect(() => {
-    if (sp.get('run') === '1') {
-      run()
-      // 消费即清除：留着的话回退/刷新/转发链接都会再触发全集群扫描
-      const next = new URLSearchParams(sp)
-      next.delete('run')
-      setSp(next, { replace: true })
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-
+ 
   // 巡检中且无占位数据（首跑）：六卡骨架，不留大片空白
   const showSkeleton = started && !report && q.isFetching
 

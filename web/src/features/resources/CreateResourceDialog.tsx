@@ -100,10 +100,30 @@ const JOB_SYSTEM_LABELS = ['controller-uid', 'job-name', 'batch.kubernetes.io/co
 export function stripForClone(obj: Record<string, unknown>, newName?: string): string {
   const o: Record<string, unknown> = { ...obj }
   delete o.status
-  const spec = o.spec as {
+  // F23-P3:曾对 o.spec(与 obj 同一对象)原地 delete 注解——穿改调用方持有的
+  // react-query 缓存本体,且 cloneYaml 在详情页渲染期 eager 执行,打开详情即
+  // 污染缓存。spec/template/metadata/annotations 链逐级浅拷再删,
+  // 与下方 Job 分支「绝不改调用方源对象」同款纪律
+  type SpecShape = {
     template?: { metadata?: { annotations?: Record<string, unknown>; labels?: Record<string, unknown> } }
     selector?: { matchLabels?: Record<string, unknown> }
-  } | undefined
+  }
+  const srcSpec = o.spec as SpecShape | undefined
+  let spec = srcSpec
+  if (srcSpec) {
+    spec = { ...srcSpec }
+    o.spec = spec
+    const srcT = srcSpec.template
+    if (srcT) {
+      const t = { ...srcT }
+      spec.template = t
+      if (srcT.metadata) {
+        const md = { ...srcT.metadata }
+        t.metadata = md
+        if (srcT.metadata.annotations) md.annotations = { ...srcT.metadata.annotations }
+      }
+    }
+  }
   delete spec?.template?.metadata?.annotations?.['kubectl.kubernetes.io/last-applied-configuration']
   const m = { ...(o.metadata as Record<string, unknown>) }
   for (const k of ['uid', 'resourceVersion', 'creationTimestamp', 'deletionTimestamp', 'deletionGracePeriodSeconds', 'managedFields', 'ownerReferences', 'generateName', 'generation']) delete m[k]
@@ -193,7 +213,9 @@ export function CreateResourceDialog({
   const dialogTitle = cloneSource
     ? tf('res:cloneTitle', { ref: `${cloneSource.kind}/${cloneSource.name}` })
     : t('res:createTitle')
-  const [text, setText] = useState(initialText ?? BUILTIN_TEMPLATES.ConfigMap)
+  // F23-P3:曾对无模板 kind(CRD 全部/EndpointSlice)回落 ConfigMap 预填——
+  // 编辑器谎称 kind: ConfigMap,「存为模板」也归错类;空编辑器才是诚实态
+  const [text, setText] = useState(initialText ?? '')
   const [busy, setBusy] = useState(false)
   // 自定义模板（localStorage）：打开时重读，跨标签页/多次打开保持一致
   const [userTmpl, setUserTmpl] = useState<UserTemplates>({})
@@ -203,7 +225,8 @@ export function CreateResourceDialog({
   const [pendingDelete, setPendingDelete] = useState<{ kind: string; name: string } | null>(null)
   // 克隆：每次打开都用最新源对象 YAML 覆盖（同页克隆不同资源时 text 不残留）
   useEffect(() => {
-    if (open && initialText) setText(initialText)
+    // 打开即对齐传入值:undefined(无模板 kind)也要清空——留着是上个 kind 的草稿
+    if (open) setText(initialText ?? '')
   }, [open, initialText])
   useEffect(() => {
     if (!open) return

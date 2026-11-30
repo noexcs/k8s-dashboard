@@ -763,7 +763,7 @@ function ListBody({
         cluster={cluster}
         ns={ns}
         allDefs={defMap}
-        initialText={clone?.text ?? BUILTIN_TEMPLATES[def.kind]}
+        initialText={clone?.text ?? BUILTIN_TEMPLATES[def.kind] ?? ''}
         cloneSource={clone ? { kind: clone.kind, name: clone.name } : null}
       />
       {/* 行级删除确认：形态/文案同通用详情页（res:deleteTitle/deleteDesc）；

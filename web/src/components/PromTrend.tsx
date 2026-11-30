@@ -81,7 +81,9 @@ export function PromTrend({
         <ChartTooltip
           content={
             <ChartTooltipContent
-              formatter={(value, name) => [valueFmt ? valueFmt(Number(value ?? 0)) : `${value ?? 0}${unit}`, name]}
+              // F23-P3:formatter 先于 itemConfig.label 分支短路,name=消毒键原样
+              // 回吐——图例显正名 tooltip 显残键,同卡两名;与图例同走 label 通道
+              formatter={(value, name) => [valueFmt ? valueFmt(Number(value ?? 0)) : `${value ?? 0}${unit}`, config[name as string]?.label ?? name]}
             />
           }
         />

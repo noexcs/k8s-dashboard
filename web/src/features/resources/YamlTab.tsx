@@ -49,8 +49,12 @@ export function useYamlEdit({ cluster, path }: { cluster: string; path: string }
   }
 
   const startEdit = useCallback(() => {
+    // F23-P2:GET 未落定时 startEdit 快照 '' 且永不再回放——空编辑器挂着,
+    // Apply 报假 yamlMissingKind;手贴清单则 PUT 无 resourceVersion 旁路
+    // 乐观锁。未落定不进编辑态(本按钮与详情页头部按钮共用此口)
+    if (yamlText == null) return
     setEditing(true)
-    setDraft(yamlText ?? '')
+    setDraft(yamlText)
   }, [yamlText])
 
   const discard = useCallback(() => {

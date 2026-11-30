@@ -1,4 +1,5 @@
-// 内置 kind 起始模板库：覆盖 registry.tsx 全部 31 个内置 kind（顺序与 RESOURCES 一致，
+// 内置 kind 起始模板库：覆盖 registry.tsx 全部内置 kind（顺序与 RESOURCES 一致，
+// 新增 kind 未配模板时创建对话框给空编辑器（诚实态），不再回落 ConfigMap——F23-P3。
 // 下拉直接按 Object.keys 顺序渲染）。每份示例都带占位名 my-xxx，解析即可直接 apply；
 // Node/Event/Lease 等手工创建无真实意义的 kind 只给最小合法示例。
 // 自定义模板存 localStorage（键 k8s-templates，{kind: [{name, yaml}]}）：
@@ -281,6 +282,21 @@ subsets:
       - ip: 10.244.0.10
     ports:
       - port: 80
+`,
+  EndpointSlice: `apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: my-endpointslice
+  labels:
+    kubernetes.io/service-name: my-service
+addressType: IPv4
+endpoints:
+  - addresses:
+      - 10.244.0.5
+ports:
+  - name: http
+    protocol: TCP
+    port: 80
 `,
   PersistentVolumeClaim: `apiVersion: v1
 kind: PersistentVolumeClaim

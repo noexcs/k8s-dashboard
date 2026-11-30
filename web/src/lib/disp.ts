@@ -5,5 +5,10 @@
  */
 export function dispStale(dispTs?: string, lastTransition?: string): boolean {
   if (!dispTs || !lastTransition) return false
-  return dispTs < lastTransition
+  // F23-P3:两串精度不同(dispTs=浏览器毫秒 ISO,转态= k8s 秒精度)——字典序
+  // 让同秒认领 '…30.456Z' < '…30Z' 恒真,永久谎报复发;按时间戳比,解析失败保守维持
+  const a = Date.parse(dispTs)
+  const b = Date.parse(lastTransition)
+  if (Number.isNaN(a) || Number.isNaN(b)) return false
+  return a < b
 }
