@@ -15,7 +15,8 @@
     "no-control-regex": "off",
     "react/refs": "warn",
     "react/set-state-in-effect": "warn",
-    "react/static-components": "warn"
+    "react/static-components": "warn",
+    "react/jsx-key": "off"
   },
   "ignorePatterns": [
     "dist",

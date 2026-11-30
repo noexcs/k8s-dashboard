@@ -59,7 +59,9 @@ export function EventsPage() {
         const hay = `${e.involvedObject.kind}/${e.involvedObject.name} ${e.reason ?? ''} ${e.message ?? ''}`.toLowerCase()
         if (!hay.includes(filter.toLowerCase())) continue
       }
-      const key = `${e.involvedObject.namespace}/${e.involvedObject.name}|${e.reason}|${(e.message ?? '').slice(0, 64)}`
+      // F42-P3:键自陈「同对象」但缺 kind——同 ns 同名不同 kind(Service/Endpoints
+      // 常同名)同 reason 同前缀会误并,count 虚高、行点击跳错对象
+      const key = `${e.involvedObject.namespace}/${e.involvedObject.kind}/${e.involvedObject.name}|${e.reason}|${(e.message ?? '').slice(0, 64)}`
       const g = groups.get(key)
       if (g) {
         g.total += e.count ?? 1

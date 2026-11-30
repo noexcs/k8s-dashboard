@@ -163,6 +163,16 @@ export function useConfigConsumers(cluster: string, ns: string, kind: string, na
     path: `/apis/apps/v1/namespaces/${encodeURIComponent(ns)}/replicasets`,
     enabled: tracked && needRs,
   })
+  // F42-P3:Secret 面 SA 一跳——Pod 不写 imagePullSecrets 而是挂 SA 时,regcred 卡片
+  // 显示「无工作负载引用」(同 F25-P3 假空族):删除确认据假空放行,删后该 SA 驱动的
+  // 全部新调度 ImagePullBackOff。只扫 spec SA 的 pull secrets,SA 自身 env 引用
+  // (kind==='ServiceAccount' 目标)不适用本卡 kind 域
+  const saWatch = useWatch<K8sObject>({
+    cluster,
+    path: `/api/v1/namespaces/${encodeURIComponent(ns)}/serviceaccounts`,
+    // 仅 Secret 卡且 Pod 直扫未命中 imagePull 时才扫(常见路径零额外 watch)
+    enabled: tracked && kind === 'Secret',
+  })
 
   const { workloads, pods } = useMemo(() => {
     const rsOwner = rsOwnerMap(rsWatch.items)
@@ -189,15 +199,29 @@ export function useConfigConsumers(cluster: string, ns: string, kind: string, na
         push(`Pod/${podName}`, { kind: 'Pod', name: podName, ns: podNs, methods: [] }, h.methods)
       }
     }
+    if (kind === 'Secret' && saWatch.lastSync !== null) {
+      const saHits = (saWatch.items as K8sObject[]).filter(
+        sa => (((sa as unknown as { imagePullSecrets?: { name?: string }[] }).imagePullSecrets) ?? []).some(s => s.name === name),
+      )
+      // 逐个 SA 成行;不发明聚合行——RESOURCE_MAP 无 'Kind' 条目,detailRoute 会挂,
+      // 「引用方」列表只列真实对象(消费方删除确认看的是逐行证据)
+      for (const sa of saHits) push(`ServiceAccount/${sa.metadata.name}`, { kind: 'ServiceAccount', name: sa.metadata.name, ns, methods: [] }, ['imagePull'])
+    }
     const sorted = [...wl.values()].sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name))
     return { workloads: sorted, pods: podRows }
-  }, [hits, rsWatch.items, ns])
+  }, [hits, rsWatch.items, saWatch.items, kind, name, ns])
 
   // 首帧判定用 lastSync（watch 语义：null=全量 list 未落定）；RS 链在途也计入，
   // 免得卡片先闪 ReplicaSet 行再换成 Deployment 行
   const neverSynced = podWatch.lastSync === null
   const loading =
-    tracked && podWatch.error == null && (neverSynced || (needRs && rsWatch.lastSync === null && rsWatch.error == null))
+    tracked &&
+    podWatch.error == null &&
+    (neverSynced ||
+      (needRs && rsWatch.lastSync === null && rsWatch.error == null) ||
+      // F42-P3:SA 链在途同 RS 口径计入——否则卡片先闪「无工作负载引用」再长 SA 行,
+      // 一闪而过的假空正落在删除确认的读取窗口里
+      (kind === 'Secret' && saWatch.lastSync === null && saWatch.error == null))
   // F39-P2:error 不得只在首帧未同步时暴露——同步后 watch 断流(403 永久停/代理长断)
   // error 常挂而旧门归 null,陈旧快照冒充「确证 0 引用」喂进删除确认框。
   // 错误门只看 tracked:失败即如实外带,卡片落报错条,引用数三态通道转「失败沉默」

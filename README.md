@@ -51,9 +51,13 @@ docker run -d --name k8s-dashboard -p 4467:4467 \
   -e LLM_API_KEY=your-key \
   -e LLM_MODEL=your-model \
   -v k8s-dash-data:/data/ai \
-  -v ~/.kube/config:/home/headlamp/.kube/config:ro \
+  -v ~/.kube:/home/headlamp/.kube:ro \
+  -e KUBECONFIG=/home/headlamp/.kube/config \
   k8s-dashboard
 # 打开 http://localhost:4467
+# 注意（F42）：目录整挂 + 显式 KUBECONFIG——文件名不是 config 时必须设该变量；
+# 离线镜像（Dockerfile.local，USER node）内 HOME=/home/node，挂载目标要换成
+# /home/node/.kube，否则 backend 静默 0 集群（只有一行日志）
 ```
 
 `LLM_*` 三项可由 env 注入（`docker run -e` / k8s env）作为底座，也可在「设置 → AI 服务」
@@ -72,7 +76,7 @@ cd ai-exec && npm ci && node server.js   # AI 执行层（env: LLM_GATEWAY_BASE 
 检查命令：
 
 ```bash
-cd web && npx tsc --noEmit && npx vitest run && npm run build
+cd web && npm run tokens:build && npx tsc --noEmit && npx vitest run && npm run build   # tokens:build=生成 gitignored 的 @tokens 产物，干净克隆必需
 cd ai-exec && node --test lib/*.test.js
 ./qa/demo-fixture.sh up              # demo 命名空间夹具（本地/测试集群专用）
 ```

@@ -639,7 +639,9 @@ export function IngressEditor({
   })
   const serviceQuery = useQuery({
     queryKey: ['ing-editor-services', cluster, ns],
-    queryFn: () => list<K8sObject>(cluster, '/api/v1/services'),
+    // F42-P3:曾用集群全域 LIST 再客户端滤 ns——ns 级 RBAC 账号(本仓 HpaEditor
+    // 头注释自认常见)恒 403,端口下拉永久退化手输;与 HpaEditor/RelatedTab 同用 namespaced
+    queryFn: () => list<K8sObject>(cluster, `/api/v1/namespaces/${encodeURIComponent(ns)}/services`),
     enabled: open,
     staleTime: 60_000,
     retry: 1,

@@ -34,6 +34,7 @@ export const STRINGS_INSPECT: Record<string, Entry> = {
   'inspect:handoverAckedAnon': { zh: '未署名值班人', en: 'an on-call (unsigned)' },
   'inspect:handoverAckShort': { zh: '已接班', en: 'Accepted' },
   'inspect:handoverPendingAck': { zh: '待接班', en: 'Awaiting' },
+  'inspect:handoverAckUnknown': { zh: '该档早于接班回写上线，无证据判断是否已接班', en: 'Predates ack write-back; unknown whether acknowledged' },
   'inspect:handoverAckedBy': { zh: '{actor} 已于 {time} 接班', en: '{actor} accepted at {time}' },
   'inspect:handoverDown': { zh: '交班文档暂时读不到（AI 服务不可达），可稍后重试', en: 'Handover temporarily unreadable (AI service unreachable); retry later' },
   'inspect:handoverRecent': { zh: '最近交接', en: 'Recent handovers' },

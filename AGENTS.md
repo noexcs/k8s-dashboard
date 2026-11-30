@@ -10,7 +10,7 @@
 改动后的最小检查（跑所触领域对应项）：
 
 ```bash
-cd web && npx tsc --noEmit && npx vitest run      # 前端
+cd web && npm run tokens:build && npx tsc --noEmit && npx vitest run   # 前端；tokens:build 生成 gitignored 的 @tokens 产物，干净克隆必需
 cd web && npm run build                            # 发布前
 cd ai-exec && node --test lib/*.test.js            # AI 层
 cd backend && go build ./cmd                       # 后端

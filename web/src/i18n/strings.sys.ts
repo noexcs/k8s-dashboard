@@ -61,6 +61,7 @@ export const STRINGS_SYS: Record<string, Entry> = {
   'sys:promConfigHint': { zh: '配置每集群 Prometheus 后，节点/Pod 详情页展示历史趋势（CPU、内存、网络）', en: 'Configure a per-cluster Prometheus to see CPU, memory and network history on node/pod pages' },
   'sys:promGoSettings': { zh: '前往设置 →', en: 'Open Settings →' },
   'sys:promUnreachable': { zh: 'Prometheus 不可达：检查命名空间/服务名或 URL', en: 'Prometheus unreachable: check namespace/service name or URL' },
+  'sys:promChecking': { zh: '监控探测中…', en: 'Probing metrics…' },
   'sys:promCpu': { zh: 'CPU 使用率', en: 'CPU usage' },
   'sys:promMem': { zh: '内存使用率', en: 'Memory usage' },
   'sys:promNet': { zh: '网络吞吐', en: 'Network throughput' },

@@ -141,7 +141,7 @@ export function InstallChartDialog({
     if (version !== '' && versionChoices.length > 0 && !versionChoices.includes(version)) setVersion(versionChoices[0]!)
   }, [ut, it, version, versionChoices])
 
-  const { data: nsData } = useQuery({
+  const { data: nsData, isError: nsListFailed } = useQuery({
     queryKey: ['namespaces', cluster],
     queryFn: () => list<K8sObject>(cluster, namespacesPath),
     staleTime: 60_000,
@@ -258,6 +258,11 @@ export function InstallChartDialog({
                     <SelectValue placeholder={t('helm:chooseNamespace')} />
                   </SelectTrigger>
                   <SelectContent>
+                    {/* F42-P3:ns 清单失败此前全吞——下拉静默空列表,用户以为集群没
+                        ns 或装不了;失败可见(NodeShell 同款) */}
+                    {nsListFailed && (
+                      <div className="px-2 py-1.5 text-xs text-caution">{t('shell:nsListFailed')}</div>
+                    )}
                     {namespaces.map(n => (
                       <SelectItem key={n} value={n}>
                         {n}

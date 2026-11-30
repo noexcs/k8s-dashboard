@@ -192,6 +192,7 @@ export function YamlEditor({ value, onChange, title, filename, className, hideTi
       const taTop = ta.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop
       const yTop = taTop + line * lh
       const yBot = yTop + lh
+      // eslint-disable-next-line react/immutability -- scroller 是 DOM 节点，写 scrollTop 是 DOM API 非 React 值修改（oxlint 对 while 再赋值的误报）
       if (yTop < scroller.scrollTop) scroller.scrollTop = yTop
       else if (yBot > scroller.scrollTop + scroller.clientHeight) scroller.scrollTop = yBot - scroller.clientHeight
     }

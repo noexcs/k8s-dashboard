@@ -167,10 +167,17 @@ export function NodeDetailPage() {
     try {
       await evictPod(clusterName, p.metadata.namespace ?? 'default', p.metadata.name, grace, `驱逐（排水节点 ${nodeName}）`)
     } catch (err) {
-      if (err instanceof ApiError && (err.status === 404 || err.status === 405))
+      if (err instanceof ApiError && (err.status === 404 || err.status === 405)) {
         // 回退直删同样要留痕：排水是最危险的人为批量动作，账上不能只剩 verb
-        await deleteObject(clusterName, `${podsPath(p.metadata.namespace ?? 'default')}/${p.metadata.name}`, `驱逐回退直删（排水节点 ${nodeName}，eviction 端点缺失）`)
-      else throw err
+        try {
+          await deleteObject(clusterName, `${podsPath(p.metadata.namespace ?? 'default')}/${p.metadata.name}`, `驱逐回退直删（排水节点 ${nodeName}，eviction 端点缺失）`)
+        } catch (err2) {
+          // F42-P3:回退 DELETE 撞 404 = Pod 本就已移除（kubectl NotFound=成功口径）——
+          // 旧写法让「Pod 恰好消失」中断整批排水且不可重试
+          if (err2 instanceof ApiError && err2.status === 404) return
+          throw err2
+        }
+      } else throw err
     }
   }
   /** 驱逐目标过滤（预览与执行共用口径）：完成/失败 Pod、static pod 永不入选；
@@ -618,7 +625,7 @@ export function NodeDetailPage() {
 /** 监控 tab：Prometheus 区间趋势（CPU%/内存%/网络收发）。未配置/不可达 → 引导空态。 */
 function NodeMonitor({ cluster, nodeName }: { cluster: string; nodeName: string }) {
   const t = useT()
-  const { cfg, reachable } = usePrometheus(cluster)
+  const { cfg, reachable, checking } = usePrometheus(cluster)
   const RANGE = 3600
   const cpu = usePromRange(cluster, reachable ? cfg : null, reachable ? Q.nodeCpuPct(nodeName) : null, RANGE)
   const mem = usePromRange(cluster, reachable ? cfg : null, reachable ? Q.nodeMemPct(nodeName) : null, RANGE)
@@ -639,6 +646,9 @@ function NodeMonitor({ cluster, nodeName }: { cluster: string; nodeName: string 
       </Empty>
     )
   }
+  // F42-P3:探测在途不得喊「不可达」——checking 分支先行(PromSettingsCard:174 同口径),
+  // 首访/缓存过期秒级窗口内整 tab 谎报病因
+  if (checking) return <div className="px-2 py-6 text-center text-[13px] text-muted-foreground">{t('sys:promChecking')}</div>
   if (!reachable) return <div className="px-2 py-6 text-center text-[13px] text-muted-foreground">{t('sys:promUnreachable')}</div>
   const netFmt = (v: number) => `${(v / 1048576).toFixed(1)} MB/s`
   // r6 L3：单侧查询失败点名哪侧（旧判据 rx&&tx 让坏一侧静默——图上少条线没人说）；

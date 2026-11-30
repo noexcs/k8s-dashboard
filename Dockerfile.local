@@ -3,6 +3,9 @@
 #  网络恢复后仍用主 Dockerfile 的 digest 锁定版本)。
 FROM alpine:3.20 AS image-base
 
+# F42-P3:版本口径=与 backend/go.mod(go 1.26.0/toolchain 1.26.10)及 backend.yml
+# (go 1.26.*)同 minor 族——本文件是「本地可用 tag」离线变体,钉 patch 会破坏本意;
+# 发布 Dockerfile 的 golang:1.27.3 为向后兼容上界(可构建 1.26.x 模块)
 FROM golang:1.26 AS backend-build
 WORKDIR /headlamp
 
@@ -36,6 +39,8 @@ WORKDIR /opt/ai-exec
 COPY ai-exec/package*.json /opt/ai-exec/
 RUN npm ci --omit=dev
 COPY ai-exec/ /opt/ai-exec/
+# F42-P3:测试文件不进镜像（.dockerignore 未排除 lib/*.test.js，此前镜像里 14 个 test 文件白占）
+RUN rm -f /opt/ai-exec/lib/*.test.js /opt/ai-exec/*.test.js
 
 FROM frontend-build AS frontend
 

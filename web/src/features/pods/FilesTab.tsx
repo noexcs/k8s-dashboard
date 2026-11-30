@@ -106,6 +106,11 @@ export function FilesTab({
   // 上传完成时要判断「用户还停在这个目录」（闭包里的 path 是上传开始时的旧值）
   const viewPathRef = useRef(path)
   viewPathRef.current = path
+  // F42-P3:上传目标文件身份(path+name)在闭包定死,但「上传中」toast 与完成后的
+  // 列表刷新都落在**当前**容器视图——上传在途切容器,成功 toast「xx 已上传」指的是
+  // 旧容器,列表刷新拉的却是新容器目录,谎报「xx 不在,但刚上传成功」。守卫比身份对
+  const uploadTargetRef = useRef<{ container: string; path: string; name: string } | null>(null)
+  const FMAX = 64 * 1024 * 1024
   // 上传的 exec handle 存 ref：切走页面时由 cleanup 关闭（Q1#7 exec WS 无取消路径）
   const upExecRef = useRef<ExecHandle | null>(null)
   // F35-2:握手期取消(handle 未到手时 upExecRef 帮不上)
@@ -205,6 +210,14 @@ export function FilesTab({
     const full = joinPath(path, e.name)
     beginBusy()
     try {
+      // F42-P3:整文件经 exec WS 到浏览器再 new Blob——2GB core dump 一次 cat
+      // 把浏览器 OOM。先 wc -c 预检,超限拒（列表面 size 非全有值,服务端问最可靠）
+      const sz = await execCapture(cluster, ns, pod, container, ['sh', '-c', `wc -c < ${q(full)}`], 30_000, execAbortRef.current?.signal)
+      const size = Number.parseInt(new TextDecoder().decode(decode(sz.chunks)).trim(), 10)
+      if (sz.code === 0 && Number.isFinite(size) && size > FMAX) {
+        toast.error(tf('pods:filesTooLarge', { name: e.name, max: '64 MiB' }))
+        return
+      }
       const r = await execCapture(cluster, ns, pod, container, ['sh', '-c', `cat ${q(full)}`], 120_000, execAbortRef.current?.signal)
       if (r.code !== 0) throw new Error(new TextDecoder().decode(decode(r.chunks)).trim() || `exit ${r.code}`)
       const blob = new Blob([decode(r.chunks).buffer as ArrayBuffer])
@@ -223,9 +236,17 @@ export function FilesTab({
 
   // 上传：head -c N 计数退出（无 stdin EOF 依赖）；base64 分片喂入
   const uploadFile = async (file: File) => {
+    // F42-P3:base64 膨胀 ~1.33× 全量驻留字符串、再按 128KB 分片过 exec WS——
+    // 大文件不闸浏览器先冻死,64MB 原文件为硬上限（下载侧同闸）
+    if (file.size > FMAX) {
+      toast.error(tf('pods:filesTooLarge', { name: file.name, max: '64 MiB' }))
+      if (uploadRef.current) uploadRef.current.value = ''
+      return
+    }
     const target = joinPath(path, file.name)
     const tmp = `/tmp/.k8s-upload-${Math.random().toString(36).slice(2, 8)}.b64`
     setUploading(true)
+    uploadTargetRef.current = { container, path, name: file.name }
     try {
       const b64: string = await new Promise((res, rej) => {
         const fr = new FileReader()
@@ -275,11 +296,19 @@ export function FilesTab({
       }
       // F21-P3:上传成功但页面已卸载——幽灵「上传成功」toast 贴在他页,
       // 与同文件 download 的 mounted 门同纪律
-      if (mountedRef.current) toast.success(tf('pods:filesUploaded', { name: file.name }))
+      // F42-P3:同纪律扩到「切容器」——成功 toast 只属上传开始时的那个容器视图
+      const sameView =
+        uploadTargetRef.current !== null &&
+        uploadTargetRef.current.container === container &&
+        uploadTargetRef.current.path === path &&
+        uploadTargetRef.current.name === file.name
+      if (mountedRef.current && sameView) toast.success(tf('pods:filesUploaded', { name: file.name }))
       // F5-P3:曾用上传开始时的代数刷新——期间用户切目录再切回(loadGen 已前进),
       // 这次 load 被守卫静默作废:成功 toast 已弹、列表还是 mv 前旧账。
       // 仅当仍停在原目录时以当前代数刷新(作废其他在途 load)
-      if (viewPathRef.current === path) void load(path, ++loadGen.current)
+      // F42-P3:旧守卫只比 path——同 path 换容器必中,刷新拉新容器目录却弹
+      // 「上传成功」(文件在旧容器),谎报。守卫加 container 身份
+      if (sameView && viewPathRef.current === path) void load(path, ++loadGen.current)
     } catch (e) {
       // F21-P3:卸载 cleanup close WS → onclose 必发 exit(null,'连接已断开') →
       // 本页抛「上传失败」;服务端 head 可能已收满 mv 成功——卸载后的失败
@@ -300,7 +329,9 @@ export function FilesTab({
     <div className="flex h-full min-h-0 flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
         {containers.length > 1 && (
-          <Select value={container} onValueChange={setContainer}>
+          // F42-P3:上传在途禁切容器——文件只会写进开始时的容器,切换后 toast/
+          // 列表刷新全指错对象(守卫已挡假刷新,入口同禁才不诱导)
+          <Select value={container} onValueChange={setContainer} disabled={uploading}>
             <SelectTrigger size="sm" className="w-44">
               <SelectValue />
             </SelectTrigger>

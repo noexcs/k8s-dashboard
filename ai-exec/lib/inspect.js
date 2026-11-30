@@ -240,8 +240,14 @@ export async function buildClusterReport(cluster, signal) {
     const m0 = meta(j)
     return owner ? { ...m0, name: owner.name, instance: m0.name, kind: 'Job' } : m0
   }
+  // F42-P2:「一次都没成功」漏掉并行 Job 永久失败分片(succeeded=1 且 Failed=True)
+  // 与 failed=0 的 Failed=True——首页判红/diagnose 判 bad 而巡检两段无键:CRIT 不叫修、
+  // 不能 ack、模型报告里不存在。Failed condition 是 k8s 权威判据，并集入列
+  const jobFailed = (/** @type {any} */ j) =>
+    ((j.status?.failed ?? 0) > 0 && !(j.status?.succeeded ?? 0)) ||
+    (j.status?.conditions ?? []).some((/** @type {any} */ c) => c.type === 'Failed' && c.status === 'True')
   const failedJobsAll = (jobs.ok ? items(jobs.data) : [])
-    .filter((/** @type {any} */ j) => (j.status?.failed ?? 0) > 0 && !(j.status?.succeeded ?? 0))
+    .filter(jobFailed)
     .sort(byName)
   truncNote('failed-jobs', failedJobsAll.length, 15)
   const failedJobs = failedJobsAll
@@ -254,7 +260,9 @@ export async function buildClusterReport(cluster, signal) {
       const desired = j.spec?.completions ?? 1
       const done = j.status?.succeeded ?? 0
       const complete = (j.status?.conditions ?? []).some((/** @type {any} */ c) => c.type === 'Complete' && c.status === 'True')
-      const failed = (j.status?.failed ?? 0) > 0 && !done
+      // F42-P2:Failed=True 的 Job 归 failed-jobs 段（jobFailed 并集口径），running 不得
+      // 双计——旧判据只看 failed 计数，Failed=True&&failed=0 的档从两段同时蒸发
+      const failed = jobFailed(j)
       return !complete && !failed && done < desired && (j.status?.active ?? 0) > 0
     })
     .sort(byName)

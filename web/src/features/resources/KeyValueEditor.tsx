@@ -318,9 +318,15 @@ export function KeyValueEditor({
   const { can: canPatchKind } = usePermissions(cluster, restartChecks)
 
   // 串行滚动重启引用方（批量重启同姿势），进度在原 toast 上按 id 原地刷新
+  // F42-P3:在途旗——toast 动作钮无防重入,连点=同批 workload 叠发重启注解
+  // (每次 PATCH 都推 restartedAt,滚动重启被连环打断);WorkloadActions 用 state busy
+  // 挡钮,此处动作钮在 toast 内拿不到 state 投影,用 ref 同效
+  const restartBusyRef = useRef(false)
   const restartReferrers = async () => {
     const targets = restartTargets
-    if (targets.length === 0) return
+    if (targets.length === 0 || restartBusyRef.current) return
+    restartBusyRef.current = true
+    try {
     const id = `kv-restart-${ns}-${name}`
     let done = 0
     let skipped = 0
@@ -350,6 +356,9 @@ export function KeyValueEditor({
     if (failed > 0) toast.error(tf('kv:restartPartial', { done, total: targets.length, rest }), { id })
     else if (skipped > 0) toast.info(tf('kv:restartPartial', { done, total: targets.length, rest }), { id })
     else toast.success(tf('kv:restartDone', { n: done }), { id })
+    } finally {
+      restartBusyRef.current = false
+    }
   }
 
   const save = async () => {

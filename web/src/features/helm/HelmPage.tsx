@@ -143,7 +143,7 @@ function HelmListPage({ cluster }: { cluster: string }) {
   // 「升级」对话框复用 InstallChartDialog（upgrade 模式）；成功后刷新列表
   const [upgradeTarget, setUpgradeTarget] = useState<HelmDialogTarget | null>(null)
 
-  const { data: nsData } = useQuery({
+  const { data: nsData, isError: nsListFailed } = useQuery({
     queryKey: ['namespaces', cluster],
     queryFn: () => list<K8sObject>(cluster, namespacesPath),
     staleTime: 60_000,
@@ -184,6 +184,11 @@ function HelmListPage({ cluster }: { cluster: string }) {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">{t('sys:allNamespaces')}</SelectItem>
+                {/* F42-P3:同 InstallChartDialog——403 时下拉只剩「所有命名空间」,
+                    单 ns 筛选不可选且无解释 */}
+                {nsListFailed && (
+                  <div className="px-2 py-1.5 text-xs text-caution">{t('shell:nsListFailed')}</div>
+                )}
                 {namespaces.map(n => (
                   <SelectItem key={n} value={n}>
                     {n}

@@ -2,7 +2,7 @@
 
 单包工程内的 Design Token 体系：DTCG JSON 源 → Style Dictionary 5 构建 → CSS / JSON / TypeScript 产物 → shadcn/ui 组件。业务代码零色值。
 
-组织方式对齐 kcts-0 `design-tokens/`（同一套三层模型、构建链与 parity 机制），token 集合为 K8S Dashboard 现状（ink「夜班控制室」主题，47 个 shadcn 颜色变量 + radius 形态 + 字体栈 + 缓动对 + 间距密度 + 投影档位；123 token = primitive 68 / semantic 55）。
+组织方式对齐 kcts-0 `design-tokens/`（同一套三层模型、构建链与 parity 机制），token 集合为 K8S Dashboard 现状（默认 ink「夜班控制室」主题 + registry 登记共 6 主题，47 个 shadcn 颜色变量 + radius 形态 + 字体栈 + 缓动对 + 间距密度 + 投影档位；123 token = primitive 68 / semantic 55）。
 
 ## 目录结构
 
@@ -12,7 +12,7 @@ design-tokens/
 │   ├── primitives/         color（paper/night/graphite/绿红琥珀蓝档）/ radius / typography / motion
 │   ├── semantic/           color / radius
 │   ├── components/         index.json（组件槽位层，当前留空）
-│   └── themes/             registry.json（主题注册表，当前单主题 ink）
+│   └── themes/             registry.json（主题注册表，6 主题：ink + sky/emerald/orange/rose/indigo）
 │                           light.json（默认主题 light 层=空，基准值在 semantic）
 │                           dark.json（dark 模式增量覆盖）
 ├── build/                  构建实现（config 分层与输出块 / sources 索引 / SD5 编排 / 自定义 format）
@@ -50,7 +50,7 @@ design-tokens/
 | 产物 | 内容 |
 | --- | --- |
 | `dist/css/base.css` | `:root`（primitive+semantic 全展开）与 `:root.dark, .dark` 块 |
-| `dist/css/index.css` | base（+未来主题），`src/index.css` 实际引入它 |
+| `dist/css/index.css` | base + 各主题 `data-theme` 块（`tokens:build` 自 registry 生成），`src/index.css` 实际引入它 |
 | `dist/json/tokens.json` | 每 token：path/cssVar/type/layer/value/resolvedValue/description/usedBy/themes |
 | `dist/json/themes.json` | 主题清单 + swatch（registry 驱动） |
 | `dist/typescript/tokens.ts` | `var()` 引用表 + `TokenName` / `tokenCssVar()` |
@@ -99,7 +99,18 @@ tokens/**.json → dist/css（--dt-* 取值，:root 与 .dark 两块全展开）
 ### 新增主题
 加 `<id>.light.json` + `<id>.dark.json` 增量层 + registry 登记 + `tokens:build`；构建产物（`data-theme` CSS 块、`ThemeId`、`themes.json` 含 swatch）自动扩，设置-外观「配色主题」组读 `themes.json` 渲染——UI 零改动。前端 `<html data-theme=id>` 由 useTheme 应用（默认主题删属性走 `:root` 基础块）。
 
-现有 7 个预设主题（accent 类 blue/teal/amber/violet = zinc base + accent 合成；tinted-neutral 类 stone/mauve/mist = 整体中性色调基底）均为 shadcn/create 官方 palette 照抄（源 `shadcn-ui/ui apps/v4/registry/themes.ts`），theme 层写 oklch 字面值（外来登记 palette，不塞 primitives）。accent 类只染强调色，light 下差异小；tinted-neutral 类给背景/边框/侧栏整体上色，dark 下换气质最明显。**chart-\* 与状态色（positive/negative/caution）不随主题覆盖**——面板图表颜色即状态语义。主题与明暗档位正交（档位切 `.dark`，主题切 `data-theme`）。
+现有 6 个登记主题（F42 实核 `tokens/themes/registry.json`；`tokens:build` 已为除默认 ink 外的 5 个主题生成 `data-theme` CSS 块，设置-外观「配色主题」组读 `themes.json` 的 swatch 渲染下拉）。均为外来 palette 照抄（shadcn/create 官方预设 + Radix Colors 全色阶），theme 层写字面值，不塞 primitives；chart-\* 与状态色（positive/negative/caution）不随主题覆盖——面板图表颜色即状态语义。主题与明暗档位正交（档位切 `.dark`，主题切 `data-theme`）。
+
+| 主题 | 色 | 圆角 | 密度 | 投影 | 界面字 |
+| --- | --- | --- | --- | --- | --- |
+| ink（默认） | 蓝墨中性 | .625 | 标准 | TW 内置 | sans |
+| sky | shadcn sky accent + Radix sky 纸底：晴白纸面 + 浅蓝导航 | .625 | 标准 | TW 内置 | sans |
+| emerald | shadcn emerald accent + jade 浅调形态：薄荷导航 | **.375 锐角** | **密排 dense** | TW 内置 | sans |
+| orange | shadcn orange accent + amber 奶油纸感：沙底 + 琥珀导航 | **1rem 柔圆** | 宽松 soft | **暖褐染色** | sans |
+| rose | shadcn rose accent + crimson 全色阶：玫红纸底 + 玫色调导航 | .625 | 标准 | TW 内置 | sans |
+| indigo | shadcn indigo accent + indigo 全色阶：靛蓝纸底 + 靛色调导航 | .625 | 标准 | TW 内置 | sans |
+
+（形态维度以 registry 与各 `<id>.light.json` 为准：emerald 用 `radius.scale.sharp` + `spacing.scale.dense`，orange 用 `radius.scale.soft` + `spacing.scale.soft` + `shadow.warm-*` 染色档；其余主题只换颜色，形态保持默认。）
 
 ### 风格维度（颜色之外）
 

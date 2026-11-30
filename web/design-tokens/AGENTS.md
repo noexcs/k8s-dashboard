@@ -23,7 +23,7 @@
 
 ## 主题
 
-1. 主题清单唯一来源是 `tokens/themes/registry.json`（当前单主题 ink）。
+1. 主题清单唯一来源是 `tokens/themes/registry.json`（当前 6 主题：ink 默认 + sky/emerald/orange/rose/indigo）。
 2. 明暗由 `.dark` 类决定（useTheme，不跟随系统）；新增 Visual Theme 需另接 `data-theme` 机制，不要混入明暗开关。
 
 ## 产物

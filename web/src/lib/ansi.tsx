@@ -6,6 +6,10 @@
 import type { ReactNode } from 'react'
 
 const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][0-9A-B]|\x1b[=>7Mc]/g
+// F42-P3:解析循环改 sticky——旧写法每个 ESC 都 line.slice(i) 复制剩余串,
+// 单条 ESC 密集日志行(进度条类 10⁴+ 转义)O(n²) 字节复制冻结主线程数十秒
+const ANSI_RE_Y = new RegExp(ANSI_RE.source, 'y')
+const SGR_RE_Y = /\[[0-9;]*m/y
 
 export function hasAnsi(s: string): boolean {
   return s.includes('\x1b') || s.includes('\r') || s.includes('\x08')
@@ -153,7 +157,8 @@ export function ansiToNode(line: string): ReactNode {
     const ch = line[i]
     if (ch === '\x1b') {
       if (line[i + 1] === '[') {
-        const m = /^\[[0-9;]*m/.exec(line.slice(i + 1))
+        SGR_RE_Y.lastIndex = i + 1
+        const m = SGR_RE_Y.exec(line)
         if (m) {
           push()
           const arg = m[0].slice(1, -1)
@@ -162,9 +167,9 @@ export function ansiToNode(line: string): ReactNode {
           continue
         }
       }
-      const rest = ANSI_RE.exec(line.slice(i))
-      ANSI_RE.lastIndex = 0
-      if (rest && rest.index === 0) {
+      ANSI_RE_Y.lastIndex = i
+      const rest = ANSI_RE_Y.exec(line)
+      if (rest) {
         i += rest[0].length
         continue
       }

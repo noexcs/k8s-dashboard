@@ -108,3 +108,28 @@ test('F21-P2:降级窗内真新增延迟一轮补叫（深基线），存量仍�
   assert.ok(r3.diff.added.includes(stsKey), 'R3 恢复轮必须补叫窗内真新增（不得永久静默）')
   assert.ok(!r3.diff.added.includes(depKey), 'R3 存量 web 不在恢复轮假新增（深基线已有）')
 })
+
+// F42-P2:failed-jobs 判据=「一次都没成功」∪「Failed=True condition」,running 段用
+// 同一并集排除——旧判据让 Failed=True 的永久失败 Job 从两段同时蒸发(CRIT 不叫修)
+test('F42-P2:Failed=True 的 Job 进 failed-jobs 且不双计入 running', async () => {
+  /** @param {any[]} jobs */
+  const withJobs = (jobs) => ({ ...healthy(), '/apis/batch/v1/jobs': listRes(jobs) })
+  const cluster = 'd20j'
+  // J1: 并行 Job, succeeded=1 且 Failed=True(永久失败分片)——旧判据两段全无
+  // J2: Failed=True 且 failed=0(手动删/条件先行)——旧判据两段全无
+  // J3: 正常在跑(active=1, 无失败条件)——应进 running-jobs
+  stubFetch(withJobs([
+    obj('Job', 'ns', 'j1', { spec: { completions: 2 }, status: { succeeded: 1, failed: 1, active: 0, conditions: [{ type: 'Failed', status: 'True', reason: 'BackoffLimitExceeded' }] } }),
+    obj('Job', 'ns', 'j2', { spec: {}, status: { conditions: [{ type: 'Failed', status: 'True', reason: 'DeadlineExceeded' }] } }),
+    obj('Job', 'ns', 'j3', { spec: { completions: 2 }, status: { succeeded: 0, active: 1 } }),
+  ]), [])
+  const { report } = await inspectCluster(cluster, undefined)
+  /** @param {string} id */
+  const names = (id) => (report.findings?.find((/** @type {any} */ f) => f.id === id)?.entries ?? []).map((/** @type {any} */ i) => i.name)
+  const failed = names('failed-jobs')
+  const running = names('running-jobs')
+  assert.ok(failed.includes('j1'), `Failed=True&&succeeded=1 应进 failed-jobs，实得 ${JSON.stringify(failed)}`)
+  assert.ok(failed.includes('j2'), `Failed=True&&failed=0 应进 failed-jobs，实得 ${JSON.stringify(failed)}`)
+  assert.ok(!running.includes('j1') && !running.includes('j2'), `Failed=True 的 Job 不得双计入 running，实得 ${JSON.stringify(running)}`)
+  assert.ok(running.includes('j3'), `正常在跑的 Job 仍应进 running-jobs，实得 ${JSON.stringify(running)}`)
+})

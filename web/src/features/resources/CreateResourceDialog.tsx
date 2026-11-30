@@ -2,9 +2,10 @@
 // 通用列表页「+ 创建」入口，等价 kubectl apply -f：多文档逐个处理，空/null 文档跳过，
 // 每个文档单独上报，已存在的就地更新（参考 CLI Apply）。
 // kind→路径解析复用注册表 + CRD 发现（两者都查不到 → 明确报错，不猜复数名）。
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { parseAllDocuments, stringify } from 'yaml'
 import { useNavigate } from 'react-router-dom'
+import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { Check, ChevronDown, Layers, X } from 'lucide-react'
 import { ApiError, get, postObject, putObject } from '@/api/client'
@@ -209,6 +210,7 @@ export function CreateResourceDialog({
 }) {
   const t = useT()
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
   // 克隆态标题（P2-①）：预填源同名呈现在标题上，用户不用滚进 YAML 找 -copy 后缀
   const dialogTitle = cloneSource
     ? tf('res:cloneTitle', { ref: `${cloneSource.kind}/${cloneSource.name}` })
@@ -224,9 +226,15 @@ export function CreateResourceDialog({
   // 删除确认（AlertDialog 目标）
   const [pendingDelete, setPendingDelete] = useState<{ kind: string; name: string } | null>(null)
   // 克隆：每次打开都用最新源对象 YAML 覆盖（同页克隆不同资源时 text 不残留）
+  // F42-P2:曾在 initialText 任意变化时灌回——克隆态弹窗被无关 re-render 重挂时,
+  // 用户已改的名字/镜像被原始 YAML 吞掉（watch 更新→宿主重渲染→initialText 新引用）。
+  // 只在 open false→true 沿灌一次
+  const prevOpenRef = useRef(false)
   useEffect(() => {
+    const rising = open && !prevOpenRef.current
+    prevOpenRef.current = open
     // 打开即对齐传入值:undefined(无模板 kind)也要清空——留着是上个 kind 的草稿
-    if (open) setText(initialText ?? '')
+    if (rising) setText(initialText ?? '')
   }, [open, initialText])
   useEffect(() => {
     if (!open) return
@@ -301,6 +309,10 @@ export function CreateResourceDialog({
         }
       }
       toast.success(tf(updatedN ? 'res:applySuccess' : 'res:createSuccess', { n: createdN, m: updatedN }))
+      // F42-P3:409→PUT 覆盖成功也是数据变更——同文件 POST 成功后进 detail 有失效
+      // 链路(YamlTab useQuery 挂载重取),但覆盖后 navigate 到**详情**时 YAML tab
+      // 的 ['yaml',cluster,href] 缓存仍是覆盖前旧档,用户点开 YAML 看到旧 spec
+      if (firstHref) queryClient.invalidateQueries({ queryKey: ['yaml', cluster] })
       onOpenChange(false)
       if (firstHref) navigate(firstHref)
     } catch (e) {

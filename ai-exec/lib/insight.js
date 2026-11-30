@@ -729,6 +729,11 @@ export function buildInsightTools(clusterRef) {
           const svcItems = asArr(svcs.data.items)
           const ingItems = asArr(ingresses.data.items)
           const epItems = asArr(endpoints.data.items)
+          // F42-P2:维度健康闸——endpoints/services 维读不到(RBAC 未授很常见,F8-P2
+          // 自述)时,其数据不得参与任何肯定式根因断言;失败可见性由 degradedLine 承担。
+          // insight 的 attempt 失败信号=note(inspect 的 .ok 是另一实现),语义同「读失败」
+          const epReadFailed = endpoints.note != null
+          const svcReadFailed = svcs.note != null
           const pvcItems = asArr(pvcs.data.items)
           const hpaItems = asArr(hpas.data.items)
           const jobItems = asArr(jobs.data.items)
@@ -840,6 +845,9 @@ export function buildInsightTools(clusterRef) {
               continue // 不依赖端点，无健康语义
             }
             const selector = asObj(at(o, 'spec', 'selector'))
+            // F42-P2:「endpoints 维读不到」≠「没有可用端点」——epStat 恒 null 时
+            // `?? 0` 曾让健康命名空间逐条断言「后端没有可路由的 Pod」。维度失败跳过断言
+            if (epReadFailed) continue
             const st = epStat(name)
             const addresses = st?.addresses ?? 0
             const groups = st?.groups ?? 0
@@ -850,7 +858,9 @@ export function buildInsightTools(clusterRef) {
           }
           if (svcItems.length > 0)
             summary.push(
-              `services 共 ${svcItems.length}${svcExternal ? `（含 ${svcExternal} 个 external-name，不参与端点健康）` : ''}，其中 ${svcItems.length - svcEmpty - svcExternal} 个有可用端点`,
+              epReadFailed
+                ? `services 共 ${svcItems.length}（endpoints 维读取失败，本次未评估端点健康——勿据此判服务状态）`
+                : `services 共 ${svcItems.length}${svcExternal ? `（含 ${svcExternal} 个 external-name，不参与端点健康）` : ''}，其中 ${svcItems.length - svcEmpty - svcExternal} 个有可用端点`,
             )
 
           // Ingress：后端 service 存在性与端点数（DNS 通但 503 的根因常在这里）
@@ -870,7 +880,10 @@ export function buildInsightTools(clusterRef) {
             const defSvc = asStr(at(o, 'spec', 'defaultBackend', 'service', 'name'))
             if (defSvc) refs.push(defSvc)
             let broken = false
-            for (const svc of new Set(refs)) {
+            // F42-P2:services 维读不到时 svcNames 为空集,逐条断言「引用不存在的服务
+            // …流量必失败」是把读故障谎报成断链根因;endpoints 维同理不得断「没人接」。
+            // 两维各闸各段,一维坏不连坐另一维的确实结论
+            for (const svc of svcReadFailed ? [] : new Set(refs)) {
               if (!svcNames.has(svc)) {
                 broken = true
                 bad('ingress', name, `后端引用本命名空间不存在的服务 service/${svc}（DNS 解析不到，流量必失败）`)
@@ -878,6 +891,11 @@ export function buildInsightTools(clusterRef) {
                 continue
               }
               const st = epStat(svc)
+              // F42-P2:endpoints 维失败时只报「服务存在」，端点数与「没人接」断言跳过
+              if (epReadFailed) {
+                backends.push(`${svc}=存在（endpoints 维读取失败）`)
+                continue
+              }
               const addresses = st?.addresses ?? 0
               backends.push(`${svc}:${addresses} 端点/${st?.groups ?? 0} 组`)
               if (addresses === 0) {

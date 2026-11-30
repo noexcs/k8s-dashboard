@@ -8,6 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "lint": "oxlint src",
+    "pretest": "npm run tokens:build",
     "test": "vitest run",
     "tokens:build": "node design-tokens/scripts/build.mjs",
     "tokens:validate": "node design-tokens/scripts/validate.mjs",

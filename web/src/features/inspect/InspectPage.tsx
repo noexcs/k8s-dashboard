@@ -93,9 +93,11 @@ export const dispKey = (sectionId: string, e: Entry): string =>
   `${sectionId}/${e.ns ?? ''}/${e.kind ?? ''}/${e.name ?? ''}${sectionId === 'warning-events' ? `|${String(e.reason ?? '')}` : ''}`
 
 /** diff 键 `section/ns/kind/name` → 详情路由（kind 缺段解析不出即纯文本） */
-function diffKeyRoute(key: string, cluster: string): string | null {
+export function diffKeyRoute(key: string, cluster: string): string | null {
   const [section, ns, kind, ...rest] = key.split('/')
-  const name = rest.join('/')
+  // F42-P2:warning-events 段键尾带 `|reason`(findingKey 同构设计)——reason 是处置
+  // 粒度不是名字的一部分,原样入路由拿 "name|BackOff" 去 GET 必 404
+  const name = (section === 'warning-events' ? rest.join('/').split('|')[0] : rest.join('/'))
   // F6-P3:CronJob 派生 Job 的键名已归一为 owner 名(实例名不在键里)——按 Job 路由
   // 会 404/撞同名无关对象;这两段的差异名单不产路由(纯文本),行内链接另有 instance
   if (section === 'failed-jobs' || section === 'running-jobs') return null
@@ -113,11 +115,6 @@ export function InspectPage() {
   // 切集群 = 回到「未开始」：巡检昂贵是本页自设前提，路由原地换 cluster 不得静默触发新集群全量扫描。
   // started/viewOld 必须渲染期按集群派生（F2Web P2）：复位 effect 在 commit 之后才跑，
   // 同帧 useQuery 已用旧 started=true + 新 cluster key 发出全量扫描，setStarted(false) 收不回在途请求
-  useEffect(() => {
-    setRecurOnly(false)
-    setHideAcked(false)
-    setNotePrompt(null)
-  }, [cluster])
   const [nonce, setNonce] = useState(0)
   const [startedFor, setStartedFor] = useState<string | null>(null)
   const started = startedFor === (cluster ?? '')
@@ -215,6 +212,13 @@ export function InspectPage() {
   const dispTs = new Map(dispList.map((d) => [d.key, d.ts]))
   // ignored 那一跳自动摊开备注弹层（默认摊开、允许跳过——必填会赶走用户）
   const [notePrompt, setNotePrompt] = useState<string | null>(null)
+  // F42-P2:切集群复位三项——挪到各 setter 声明之后(旧位置在 hideAcked/recurOnly/
+  // notePrompt 初始化前被本闭包读取,oxlint react(immutability) error 级命中)
+  useEffect(() => {
+    setRecurOnly(false)
+    setHideAcked(false)
+    setNotePrompt(null)
+  }, [cluster])
   // 通知深链 ?focus= 落在「无处置态」的行上此前什么都不发生：高亮 + 滚到，
   // 把人从「在 60 行报告里肉眼对 key」里解放出来
   useEffect(() => {
@@ -270,7 +274,7 @@ export function InspectPage() {
     queryKey: ['handover-list', cluster],
     queryFn: () => fetch(`/ai/handover?cluster=${encodeURIComponent(cluster ?? '')}`).then((r) => {
     if (!r.ok) throw new Error(String(r.status))
-    return r.json() as Promise<{ items: { id: string; ts: string; window?: string; actor?: string; ackedBy?: string; ackedTs?: string }[] }>
+    return r.json() as Promise<{ items: { id: string; ts: string; window?: string; actor?: string; ackedBy?: string; ackedTs?: string; ackUnknown?: boolean }[] }>
   }),
     retry: 0,
     staleTime: 30_000,
@@ -403,6 +407,9 @@ export function InspectPage() {
       } catch { /* 浏览器拒绝写入：走手动复制态 */ }
       setLinkCopied(copied)
       setSavedLink(link)
+      // F42-P3:落盘成功不刷新「最近交接」弹层——staleTime 30s 内仍列旧账且无手动
+      // 刷新口,交班人看不见自己刚交出去的班。saveHandover 的 label「已更新」落空
+      void queryClient.invalidateQueries({ queryKey: ['handover-list', cluster] })
     } catch (e) {
       setFailNote(e instanceof Error ? e.message.slice(0, 80) : '')
       setSavedLink('__fail')
@@ -581,7 +588,11 @@ export function InspectPage() {
                     <NavLink key={h.id} to={`/c/${encodeURIComponent(cluster ?? '')}/handover/${h.id}`} className="flex items-center gap-2 rounded px-2 py-1.5 text-xs hover:bg-accent">
                       <span className="shrink-0 font-mono text-muted-foreground tabular-nums">{shortTime(h.ts)}</span>
                       <span className="min-w-0 flex-1 truncate text-muted-foreground">{h.window ?? ''}{h.actor ? ` · ${h.actor}` : ''}</span>
-                      {h.ackedTs ? <Badge variant="outline" className="shrink-0 border-positive/40 text-positive">{t('inspect:handoverAckShort')}</Badge> : <span className="shrink-0 text-[11px] text-caution">{t('inspect:handoverPendingAck')}</span>}
+                      {h.ackedTs ? <Badge variant="outline" className="shrink-0 border-positive/40 text-positive">{t('inspect:handoverAckShort')}</Badge> : h.ackUnknown ? (
+                        // F42-P3:服务端对回写上线前旧档给 ackUnknown=无证据可判——
+                        // 渲「待接班」caution 色冤枉已接班的班(交接班纪律:证据 > 猜测)
+                        <span className="shrink-0 text-[11px] text-muted-foreground" title={t('inspect:handoverAckUnknown')}>—</span>
+                      ) : <span className="shrink-0 text-[11px] text-caution">{t('inspect:handoverPendingAck')}</span>}
                     </NavLink>
                   ))}
                 </PopoverContent>

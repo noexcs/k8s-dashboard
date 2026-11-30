@@ -66,6 +66,7 @@ export const STRINGS_PODS: Record<string, Entry> = {
   'pods:filesLsFailed': { zh: '读取目录失败（exit {code}）', en: 'Failed to list directory (exit {code})' },
   'pods:filesUploadTimeout': { zh: '上传等待超时：{name} 可能已在容器内落盘，请刷新目录核对（未确认成功，也未报失败）', en: 'Upload wait timed out: {name} may have landed in the container — refresh the directory to verify (success unconfirmed, not reported as failed)' },
   'pods:filesUploaded': { zh: '已上传 {name}', en: 'Uploaded {name}' },
+  'pods:filesTooLarge': { zh: '{name} 超过 {max} 传输上限（浏览器整文件驻留内存），请在容器内处理', en: '{name} exceeds the {max} transfer limit (whole file would sit in browser memory); process it inside the container' },
   'pods:filesReadFailed': { zh: '读取文件失败', en: 'Failed to read file' },
   'pods:logsStreamEnded': { zh: '日志流已被服务端结束，跟随中断；点「跟随」续流', en: 'Log stream ended by server; follow stopped — click Follow to resume' },
   'pods:filesUploadFailed': { zh: '上传失败（exit {code}）', en: 'Upload failed (exit {code})' },

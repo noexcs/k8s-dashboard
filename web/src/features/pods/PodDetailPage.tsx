@@ -52,7 +52,7 @@ export function PodDetailPage() {
   const { lang } = useLang()
   const navigate = useNavigate()
   const { cluster, ns, pod } = useParams()
-  const { items, error, lastSync } = useWatch<Pod>({
+  const { items, error, lastSync, reconnecting } = useWatch<Pod>({
     cluster: cluster!,
     path: podsPath(ns!),
     params: { fieldSelector: `metadata.name=${pod}` },
@@ -144,6 +144,14 @@ export function PodDetailPage() {
         <Badge variant="secondary" className={cn('shrink-0', toneChip[chipTone])}>
           {h.label}
         </Badge>
+        {/* F42-P3:主 watch 断线可见——Phase 徽标会冻结在断线瞬间的状态,
+            无标时「没有变化」被读成「真的没变化」(events 区同款断线可见口径) */}
+        {reconnecting && (
+          <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs text-caution">
+            <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-caution" />
+            {t('pods:reconnecting')}
+          </span>
+        )}
         {restarts > 0 && (
           <Badge variant="secondary" className={cn('shrink-0 tabular-nums', toneChip[restarts >= 3 ? 'negative' : 'caution'])}>
             <FlashVal v={restarts}>{tf('pods:restartsCount', { n: restarts })}</FlashVal>
@@ -597,7 +605,7 @@ export function PodDetailPage() {
 /** 监控 tab：Prometheus 按容器的 CPU/内存区间趋势。未配置/不可达 → 引导空态。 */
 function PodMonitor({ cluster, ns, pod }: { cluster: string; ns: string; pod: string }) {
   const t = useT()
-  const { cfg, reachable } = usePrometheus(cluster)
+  const { cfg, reachable, checking } = usePrometheus(cluster)
   const RANGE = 3600
   const cpu = usePromRange(cluster, reachable ? cfg : null, reachable ? Q.podCpu(ns, pod) : null, RANGE)
   const mem = usePromRange(cluster, reachable ? cfg : null, reachable ? Q.podMem(ns, pod) : null, RANGE)
@@ -616,6 +624,9 @@ function PodMonitor({ cluster, ns, pod }: { cluster: string; ns: string; pod: st
       </Empty>
     )
   }
+  // F42-P3:探测在途不得喊「不可达」——checking 分支先行(PromSettingsCard:174 同口径),
+  // 首访/缓存过期秒级窗口内整 tab 谎报病因
+  if (checking) return <div className="px-2 py-6 text-center text-[13px] text-muted-foreground">{t('sys:promChecking')}</div>
   if (!reachable) return <div className="px-2 py-6 text-center text-[13px] text-muted-foreground">{t('sys:promUnreachable')}</div>
   return (
     <div className="space-y-3">
