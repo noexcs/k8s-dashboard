@@ -3,7 +3,7 @@
 // 再用既有 Pod 终端 exec 进去，默认命令 nsenter 进 PID1 命名空间；镜像缺 nsenter 时切 chroot /host。
 // 终端不重写：完全复用 features/pods/Terminal.tsx（xterm + exec WS），本文件只管 helper Pod 生命周期。
 import { Loader2, SquareTerminal, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { ApiError, list, namespacesPath } from '@/api/client'
@@ -107,6 +107,11 @@ export function NodeShell({
   const podErr: unknown = podQuery.error
   const gone = podErr instanceof ApiError && podErr.status === 404
   const running = phase === 'Running' && !gone
+  // F5-P3:曾 Running 过的 helper Pod 后进 Failed/Unknown(驱逐、容器被杀)不该再挂
+  // 「等待超时」横幅引着去查镜像拉取——超时语义只对「从未启动」成立,启动即撤闸
+  useEffect(() => {
+    if (running && deadline !== null) setDeadline(null)
+  }, [running, deadline])
   // 超时判定搭轮询便车（未 Running 时每 2s 一次重渲染），不另起计时器
   // oxlint-disable-next-line react/purity -- 同上：靠轮询重渲染推进超时，取当前时刻即语义本体
   const timedOut = !running && !gone && deadline !== null && Date.now() > deadline

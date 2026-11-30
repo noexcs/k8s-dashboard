@@ -107,11 +107,10 @@ function homeDispKeys(o: WorkloadRow): string[] {
   const ns = o.metadata.namespace ?? ''
   if (o.kind === 'Job') {
     const keys = [`running-jobs/${ns}/Job/${o.metadata.name}`, `failed-jobs/${ns}/Job/${o.metadata.name}`]
-    // CronJob 派生 Job：服务端键已归一 owner/实例名，前端不同步则巡检认领过的键首页永不命中
+    // CronJob 派生 Job:服务端键已归一为 owner 名(F4),前端不同步则巡检认领过的键首页永不命中。
+    // F5-P2:曾推的 `<owner>/<instance>` 前缀键生产端已不存在(死键),改推 owner 名同构键
     const owner = (o.metadata.ownerReferences ?? []).find(r => r.kind === 'CronJob')
-    if (owner) {
-      keys.push(`running-jobs/${ns}/Job/${owner.name}/${o.metadata.name}`, `failed-jobs/${ns}/Job/${owner.name}/${o.metadata.name}`)
-    }
+    if (owner) keys.push(`running-jobs/${ns}/Job/${owner.name}`, `failed-jobs/${ns}/Job/${owner.name}`)
     return keys
   }
   return [`unready-workloads/${ns}/${o.kind}/${o.metadata.name}`]

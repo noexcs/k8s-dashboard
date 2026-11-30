@@ -109,7 +109,9 @@ export function StepRow({
   runClosed?: boolean
 }) {
   if (part.type === 'reasoning') {
-    return <ReasoningRow text={part.text} running={part.state === 'streaming'} />
+    // F5-P2：abort 不收尾悬挂 reasoning part（SDK 只在 reasoning-end 置 done）——
+    // run 已收尾还转「思考中」+ 永动秒表；runClosed 兜底与同段工具步「已停止」同口径
+    return <ReasoningRow text={part.text} running={part.state === 'streaming' && !runClosed} />
   }
   return <ToolRow part={part} streaming={streaming} runClosed={runClosed} />
 }

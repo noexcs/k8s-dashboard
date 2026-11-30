@@ -73,10 +73,12 @@ export function PortForwardPanel({
     queryKey: listKey,
     queryFn: ({ signal }) => listPortForwards(cluster, signal),
     // 有未停止的项才轮询（全 Stopped 时列表不会再变化，省请求）
+    // F5-P3:过滤必须带 ns——跨 ns 同名 Pod 的行会互串(表内无 ns 列无从分辨,
+    // 还能停掉别的命名空间的转发/被他 ns 的 Running 行拖着轮询)
     refetchInterval: q =>
-      (q.state.data ?? []).some(r => r.pod === pod && r.status !== 'Stopped') ? 5000 : false,
+      (q.state.data ?? []).some(r => r.pod === pod && r.namespace === ns && r.status !== 'Stopped') ? 5000 : false,
   })
-  const rows = useMemo(() => (data ?? []).filter(r => r.pod === pod), [data, pod])
+  const rows = useMemo(() => (data ?? []).filter(r => r.pod === pod && r.namespace === ns), [data, pod, ns])
 
   const host = window.location.hostname
 

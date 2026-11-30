@@ -298,7 +298,9 @@ export function InspectPage() {
       for (const e of f.entries ?? []) {
         const st = dispMap.get(e.key ?? dispKey(f.id, e))
         const markSuffix = st ? ` [${st === 'acked' ? t('inspect:acked') : t('inspect:ignored')}${dispNote.get(e.key ?? dispKey(f.id, e)) ? `: ${dispNote.get(e.key ?? dispKey(f.id, e))}` : ''}]` : ''
-        lines.push(`- ${e.ns ? `${e.ns}/` : ''}${e.name} ${Object.values(Object.fromEntries((SECTIONS[f.id]?.cols ?? []).map(([k]) => [k, e[k]]) ?? []))}`.trim() + markSuffix)
+        // F5-P3:交班包保留实例名——name 已归一为 CronJob 名,不拼 instance 则多实例导出
+        // 三行同名,F4 前写 etl/etl-28930 的信息量退化了
+        lines.push(`- ${e.ns ? `${e.ns}/` : ''}${e.name}${e.instance ? ` (${e.instance})` : ''} ${Object.values(Object.fromEntries((SECTIONS[f.id]?.cols ?? []).map(([k]) => [k, e[k]]) ?? []))}`.trim() + markSuffix)
       }
       lines.push('')
     }
@@ -709,7 +711,9 @@ export function InspectPage() {
               return !(hideAcked && dispMap.get(k) === 'acked' && !diff?.added.includes(k) && !staleClaimKeys.has(k))
             })
             // 批量 ack 纳回「认领已作废」的旧 acked：它们首页口径就是待办，不能因旧结论免掉
-            const batchKeys = clean.filter((e) => { const k = e.key ?? dispKey(f.id, e); return dispMap.get(k) !== 'acked' || staleClaimKeys.has(k) }).map((e) => e.key ?? dispKey(f.id, e))
+            // F5-P2:归一键下同 CronJob 多条目同键——Set 去重,「批量认领 N」不虚高、
+            // 回车不再对同一键连发多次 POST /ai/disposition
+            const batchKeys = [...new Set(clean.filter((e) => { const k = e.key ?? dispKey(f.id, e); return dispMap.get(k) !== 'acked' || staleClaimKeys.has(k) }).map((e) => e.key ?? dispKey(f.id, e)))]
             // 部分隐藏也要留痕：徽章 30→29 若无 −N 注脚，「被隐藏」与「异常消失」在账面上无从区分
             const hiddenN = entries.length - clean.length
             return (
@@ -741,11 +745,14 @@ export function InspectPage() {
                       ? <div className="text-[13px] text-muted-foreground">{tf('inspect:secHidden', { n: entries.length - clean.length })}</div>
                       : <div className="text-[13px] text-muted-foreground">{t('inspect:secOk')}</div>
                   )}
-                  {clean.map((e) => {
+                  {clean.map((e, ei) => {
                     // 处置接缝：详情链接 + 处置状态 + 问 AI；键与后端 findingKey 同构
                     const kind = entryKind(f.id, e)
                     const def = kind ? RESOURCE_MAP[kind] : undefined
-                    const link = def && e.name ? detailRoute(def, cluster ?? '', e.ns ?? 'cluster', e.name) : null
+                    // F5-P2:CronJob 归一条目 name=owner 名而 kind=Job——路由按实例名才指得回
+                    // 真 Job(按归一名 404;若恰有同名无关 Job 更会静默跳错对象)
+                    const routeName = e.instance ?? e.name
+                    const link = def && routeName ? detailRoute(def, cluster ?? '', e.ns ?? 'cluster', routeName) : null
                     const key = e.key ?? dispKey(f.id, e)
                     const state = dispMap.get(key)
                     // 复发=回到 added 或认领已作废：两种「旧结论失效」都不许按旧结论灰显/隐藏
@@ -754,21 +761,24 @@ export function InspectPage() {
                     const hasCause = f.id === 'unready-workloads'
                     return (
                       <div
-                        key={key}
+                        // F5-P2:归一键下同 CronJob 多个失败 Job 键完全相同——React key
+                        // 直用处置键会兄弟重复(dev 告警、重排时行状态错位复用)
+                        key={`${key}#${e.instance ?? ''}#${ei}`}
                         data-focuskey={key}
                         className={cn('group grid items-baseline gap-2 rounded text-[13px] hover:bg-accent/40', notePrompt === key && !state && 'bg-primary/10 ring-1 ring-primary/40')}
                         style={{ gridTemplateColumns: `minmax(0,1fr) repeat(${(sec?.cols.length ?? 0) + (hasCause ? 1 : 0)}, auto) auto` }}
                       >
                         <span className={cn('flex min-w-0 items-baseline gap-2 transition-colors duration-150', state && !recurring && 'text-muted-foreground')}>
                           {link ? (
-                            <NavLink to={link} className="min-w-0 truncate font-mono text-xs hover:underline" title={`${e.ns ?? ''}/${e.name}`}>
+                            <NavLink to={link} className="min-w-0 truncate font-mono text-xs hover:underline" title={`${e.ns ?? ''}/${e.name}${e.instance ? ` · ${e.instance}` : ''}`}>
                               {e.ns ? <span className="text-muted-foreground">{e.ns}/</span> : null}
                               {e.name}
                               {/* CronJob 归一键旁注实例名：处置跟 CronJob 走，取证要看得见具体哪次跑挂（F4 双域同步） */}
+                              {/* F5-P3:truncate 下旁注最先被 ellipsis 吃掉,title 必须带 instance 才补得回 */}
                               {e.instance ? <span className="text-muted-foreground"> · {e.instance}</span> : null}
                             </NavLink>
                           ) : (
-                            <span className="min-w-0 truncate font-mono text-xs" title={`${e.ns ?? ''}/${e.name}`}>
+                            <span className="min-w-0 truncate font-mono text-xs" title={`${e.ns ?? ''}/${e.name}${e.instance ? ` · ${e.instance}` : ''}`}>
                               {e.ns ? <span className="text-muted-foreground">{e.ns}/</span> : null}
                               {e.name}
                               {e.instance ? <span className="text-muted-foreground"> · {e.instance}</span> : null}

@@ -214,9 +214,11 @@ function ListBody({
   const canList = can(checks[0])
   const canCreate = can(checks[1])
   const canDelete = can(checks[2])
-  // 行级「编辑键值」（PUT）与「扩容」（PATCH 本体）的门：与详情页 KeyValueEditor /
-  // PvcExpandButton 接的 update 权限同一 SSAR 口径
+  // 行级「编辑键值」（PUT）的门：与详情页 KeyValueEditor 的 update 权限同一 SSAR 口径
   const canUpdate = can(checks[3])
+  // F5-P3:PVC 扩容实写是 PATCH——门必须问 patch。只授 patch 的角色曾按钮灰置
+  // 并点名 update(实际能扩);只授 update 的放行后吃 403。checks[4] 即批量重启的 patch 门
+  const canPatch = can(checks[4])
   // 批量重启：仅 RESTARTABLE kind；门随实际动作（rollout 注解=patch 本体；RS=delete pods）
   const canBulkRestart =
     def.kind in RESTARTABLE && (ROLLOUT_RESTARTABLE[def.kind] ? can(checks[4]) : can(checks[5]))
@@ -833,7 +835,7 @@ function ListBody({
             ns={expandPvc.o.metadata.namespace ?? ns ?? 'default'}
             name={expandPvc.o.metadata.name}
             pvc={expandPvc.o as unknown as Record<string, unknown>}
-            allowed={canUpdate}
+            allowed={canPatch}
           />
         </div>
       )}

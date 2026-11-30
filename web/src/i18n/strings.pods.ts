@@ -65,6 +65,7 @@ export const STRINGS_PODS: Record<string, Entry> = {
   'pods:filesBinary': { zh: '二进制文件，无法预览；请用下载', en: 'Binary file: use download' },
   'pods:filesLsFailed': { zh: '读取目录失败（exit {code}）', en: 'Failed to list directory (exit {code})' },
   'pods:filesUploaded': { zh: '已上传 {name}', en: 'Uploaded {name}' },
+  'pods:filesReadFailed': { zh: '读取文件失败', en: 'Failed to read file' },
   'pods:filesUploadFailed': { zh: '上传失败（exit {code}）', en: 'Upload failed (exit {code})' },
   'pods:execTimeout': { zh: '命令执行超时', en: 'Command timed out' },
   'pods:tabFiles': { zh: '文件', en: 'Files' },

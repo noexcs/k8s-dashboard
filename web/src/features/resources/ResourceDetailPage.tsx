@@ -165,12 +165,15 @@ function DetailBody({
       { verb: 'update', group: def.group, version: def.version, resource: def.resource, namespace },
       { verb: 'delete', group: def.group, version: def.version, resource: def.resource, namespace },
       { verb: 'create', group: def.group, version: def.version, resource: def.resource, namespace },
+      // F5-P3:PVC 扩容实写是 PATCH,门随实际动作(见 canPatch)
+      { verb: 'patch', group: def.group, version: def.version, resource: def.resource, namespace },
     ]
   }, [def, ns])
   const { can } = usePermissions(cluster, checks)
   const canUpdate = can(checks[0])
   const canDelete = can(checks[1])
   const canCreate = can(checks[2])
+  const canPatch = can(checks[3]) // F5-P3：PVC 扩容（PATCH 本体）的门
 
   const {
     yamlText,
@@ -479,7 +482,7 @@ function DetailBody({
                   ns={ns}
                   name={name}
                   pvc={parsed as unknown as Record<string, unknown>}
-                  allowed={canUpdate}
+                  allowed={canPatch}
                 />
               )}
               {def.kind === 'NetworkPolicy' && parsed && ns !== 'cluster' && (

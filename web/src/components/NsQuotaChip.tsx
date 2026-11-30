@@ -57,7 +57,15 @@ function parseRouteNs(pathname: string): RouteNs | null {
     /* 保留原始段 */
   }
   if (!ns || ns === 'cluster') return null
-  return { cluster: segs[1], ns, index }
+  // F5-P3:集群名同样可能是编码态(registry 明示可含空格是受支持场景)——不解码则
+  // list() 二次编码出 %2520 404,被 catch 吞成「无配额」,与 namespaces 查询键也不同源
+  let cluster = segs[1]
+  try {
+    cluster = decodeURIComponent(cluster)
+  } catch {
+    /* 保留原始段 */
+  }
+  return { cluster, ns, index }
 }
 
 /** 每类资源在 hard/used 里的候选 key（优先更具体的 limits/requests 项） */

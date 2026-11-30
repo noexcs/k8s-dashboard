@@ -90,6 +90,9 @@ export function FilesTab({
   // 世代门（Q1#7）：连点目录时旧目录的慢帧不得覆盖新目录列表；upload 完成后的 reload
   // 沿用开始时刻的世代——期间用户已导航则作废
   const loadGen = useRef(0)
+  // 上传完成时要判断「用户还停在这个目录」（闭包里的 path 是上传开始时的旧值）
+  const viewPathRef = useRef(path)
+  viewPathRef.current = path
   // 上传的 exec handle 存 ref：切走页面时由 cleanup 关闭（Q1#7 exec WS 无取消路径）
   const upExecRef = useRef<ExecHandle | null>(null)
   // execCapture 的取消源：导航/卸载时 abort，拔留在服务端的僵尸 exec（F3-P3）
@@ -115,7 +118,9 @@ export function FilesTab({
         const r = await execCapture(cluster, ns, pod, container, ['sh', '-c', `ls -lA ${q(p)} 2>&1`], 60_000, execAbortRef.current?.signal)
         if (gen !== loadGen.current) return
         const text = new TextDecoder().decode(decode(r.chunks))
-        if (r.code !== 0 || text.includes('No such file') || text.includes('Not a directory')) {
+        // F5-P3:曾按输出子串判错——ls -lA 回显文件名,正常列表里有个文件名带
+        // "No such file" 就整次误判失败。退出码即权威
+        if (r.code !== 0) {
           setError(text.trim() || tf('pods:filesLsFailed', { code: r.code ?? -1 }))
           setEntries(null)
           return
@@ -160,6 +165,12 @@ export function FilesTab({
       const bytes = decode(r.chunks)
       const binary = bytes.subarray(0, 800).includes(0)
       if (g !== previewGen.current) return
+      // F5-P3:2>&1 把 stderr 混进 stdout——无读权限的文件曾把
+      // "head: cannot open …: Permission denied" 渲染成文件内容。退出码不 0 即报错
+      if (r.code !== 0) {
+        toast.error(new TextDecoder().decode(bytes).trim() || tf('pods:filesReadFailed'))
+        return
+      }
       setPreview({ name: e.name, binary, text: binary ? undefined : new TextDecoder().decode(bytes) })
     } catch (err) {
       if (g === previewGen.current) toast.error(err instanceof Error ? err.message : String(err))
@@ -195,7 +206,6 @@ export function FilesTab({
   const uploadFile = async (file: File) => {
     const target = joinPath(path, file.name)
     const tmp = `/tmp/.k8s-upload-${Math.random().toString(36).slice(2, 8)}.b64`
-    const uploadGen = loadGen.current
     setUploading(true)
     try {
       const b64: string = await new Promise((res, rej) => {
@@ -234,7 +244,10 @@ export function FilesTab({
         throw new Error(exit?.reason || tf('pods:filesUploadFailed', { code: exit?.code ?? -1 }))
       }
       toast.success(tf('pods:filesUploaded', { name: file.name }))
-      void load(path, uploadGen)
+      // F5-P3:曾用上传开始时的代数刷新——期间用户切目录再切回(loadGen 已前进),
+      // 这次 load 被守卫静默作废:成功 toast 已弹、列表还是 mv 前旧账。
+      // 仅当仍停在原目录时以当前代数刷新(作废其他在途 load)
+      if (viewPathRef.current === path) void load(path, ++loadGen.current)
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e))
     } finally {

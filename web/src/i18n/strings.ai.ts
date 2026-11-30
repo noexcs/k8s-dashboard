@@ -33,6 +33,7 @@ export const STRINGS_AI: Record<string, Entry> = {
   'ai:close': { zh: '关闭', en: 'Close' },
   'ai:autoAllowedHint': { zh: '这些工具已获本会话免询授权，后续直接执行；授权事件已进审计。换权限档即失效。', en: 'These tools run without approval in this session. The grant is audited; switching permission mode revokes it.' },
   'ai:autoAllowedSuffix': { zh: '本会话免询', en: 'no-approval this session' },
+  'ai:approvalResumeFailed': { zh: '批准续流失败（批准已过期或服务端会话已结束），未发送新消息', en: 'Approval continuation failed (grant expired or server session gone); nothing was sent' },
   'ai:autoAllowFail': { zh: '免询授权登记失败，同名工具仍会逐次询问', en: 'Auto-allow registration failed; this tool will keep asking' },
   'ai:inboxTitle': { zh: '待批准收件箱', en: 'Approval inbox' },
   'ai:inboxExpire': { zh: '{min} 分钟后自动拒绝', en: 'auto-denies in {min} min' },

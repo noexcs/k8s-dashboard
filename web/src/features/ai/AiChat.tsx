@@ -365,6 +365,32 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
     }
   }, [messages, cluster, pendingQc])
 
+  // F5-P1：续流以 error 收尾（批准卡放置超 TTL 自动拒、停止后再点批准）时 SDK 不回滚
+  // approval-responded part——isWaitingForUser 恒真，此后每条消息只进队列永不发送。
+  // SDK 只在 interrupted 结局自愈（记 interruptedMessageIds），error 无人管，本地收口：
+  // 把最后一条 assistant 上已裁决未续流的 part 落为 output-error（如实：续流失败）。
+  // 谓词/等待判定随之转假；下一次用户发送走 sendMessages 会清 isQueuePaused，队列自愈。
+  useEffect(() => {
+    if (status !== 'error') return
+    const last = messages[messages.length - 1]
+    if (!last || last.role !== 'assistant') return
+    if (!last.parts.some(p => 'state' in p && p.state === 'approval-responded')) return
+    setMessages(prev =>
+      prev.map(m =>
+        m.id !== last.id
+          ? m
+          : {
+              ...m,
+              parts: m.parts.map(p =>
+                'state' in p && p.state === 'approval-responded'
+                  ? ({ ...p, state: 'output-error', errorText: t('ai:approvalResumeFailed') } as (typeof m.parts)[number])
+                  : p,
+              ),
+            },
+      ),
+    )
+  }, [status, messages, setMessages, t])
+
   // 挂载恢复：URL 带 ?session= 时，先经会话列表确认其属于当前集群
   //（防止切集群时 ?session= 被带过来），再拉历史消息。
   // restoring 声明已上移到 sessionId 旁（低#3：同步 effect 需要它作存储写入门闸）
@@ -394,6 +420,9 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
         setRestoreErr('')
       } catch (e) {
         // 服务暂不可达 / 网络抖动：保留 sessionId（下次发送在服务端续上），历史留空——但失败必须上墙
+        // F5-P3：成功路径与 finally 都比对世代，catch 同闸——否则 reset/切会话后
+        // 晚到的失败把旧错误横幅贴到新空白会话（Q2F1 意图被绕穿）
+        if (cancelled || gen !== restoreGen.current) return
         setRestoreErr(e instanceof Error ? e.message : String(e))
       } finally {
         // 世代已换 = 现任切换/reset 持有 restoring 闸门，本异步无权落闸
@@ -464,6 +493,8 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
     setMessages([])
     clearError()
     setRestoreErr('') // Q2F1：新空白会话没加载过任何东西，旧失败横幅不得跟着「新建」存活
+    dispWriteSeen.current = 0 // F5-P3：计数按「含 disposition_set 输出的消息条数」，
+    // 不随会话清零则切会话后 n > seen 恒假，AI 登记的处置态永远不再触发刷新（双账本）
     setInput('')
     setSessionId(null) // → effect 移除 URL 的 ?session=
     setSessionKey(k => k + 1)
@@ -490,6 +521,7 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
         const sess = await getAiSessionMessages(id)
         if (gen !== restoreGen.current) return
         setMessages(sess.messages)
+        dispWriteSeen.current = 0 // F5-P3：见 reset 同注释——计数与会话同生命周期
         autoAllowSeed.current = sess.autoAllowed
         clearError()
         setInput('')
@@ -535,14 +567,18 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
               {headerExtra}
               {/* 历史会话：打开即查列表，点选恢复；Tooltip 补齐裸图标发现性 */}
               <Tooltip>
-                <TooltipTrigger asChild>
               <Popover open={historyOpen} onOpenChange={setHistoryOpen}>
                 <PopoverTrigger asChild>
+                  {/* F5-P3：TooltipTrigger 直接子曾是 Radix Popover（headless Root，
+                      不渲染 DOM/转发 ref）→ 真按钮拿不到 hover，Tooltip 永不弹。
+                      正解是两 Trigger 叠槽共同落在 Button 上（Radix 文档同款组合） */}
+                  <TooltipTrigger asChild>
                   {/* r6 M2：恢复期禁止再开历史/新建——晚到的恢复结果会覆写切换后的会话，
                       disabled 是第一道闸（世代守卫兜第二道） */}
                   <Button variant="ghost" size="icon" className="size-8" aria-label={t('ai:history')} disabled={busy || restoring}>
                     <History className="size-3.5" />
                   </Button>
+                  </TooltipTrigger>
                 </PopoverTrigger>
                 <PopoverContent align="end" className="w-72 p-1.5">
                   <div className="px-2 py-1 text-xs font-medium text-muted-foreground">{t('ai:history')}</div>
@@ -592,7 +628,6 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
                   )}
                 </PopoverContent>
               </Popover>
-                </TooltipTrigger>
                 <TooltipContent>{t('ai:history')}</TooltipContent>
               </Tooltip>
                 <Tooltip>
@@ -870,8 +905,14 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
                                             body: JSON.stringify({ sessionId, toolName, cluster }),
                                           })
                                             .then(r => (r.ok ? (r.json() as Promise<{ autoAllowed?: string[] }>) : Promise.reject(new Error(String(r.status)))))
-                                            .then(d => setAutoAllowed(d.autoAllowed ?? []))
-                                            .catch(() => setAllowErr(true))
+                                            // F5-P3：晚到响应只许落在发起请求的会话上——期间切了会话就丢弃，
+                                            // 否则新会话免询 chips 显示上一段的名单（UI 谎报授权范围）
+                                            .then(d => {
+                                              if (sessionIdRef.current === sessionId) setAutoAllowed(d.autoAllowed ?? [])
+                                            })
+                                            .catch(() => {
+                                              if (sessionIdRef.current === sessionId) setAllowErr(true)
+                                            })
                                           addToolApprovalResponse({ id, approved: true })
                                         }
                                       : undefined

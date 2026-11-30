@@ -534,7 +534,7 @@ export async function safe(fn) {
 /** K8s quantity → 数值（cpu 毫核归一为核，内存归一为字节） */
 /** @type {Record<string, number>} */
 export const QTY_MULT = {
-  '': 1, n: 1e-9, u: 1e-6, m: 1e-3, k: 1e3, M: 1e6, G: 1e9, T: 1e12, P: 1e15,
+  '': 1, n: 1e-9, u: 1e-6, m: 1e-3, k: 1e3, K: 1e3, M: 1e6, G: 1e9, T: 1e12, P: 1e15, E: 1e18,
   Ki: 1024, Mi: 1024 ** 2, Gi: 1024 ** 3, Ti: 1024 ** 4, Pi: 1024 ** 5,
 }
 /** @param {string | undefined} v @returns {number | null} */

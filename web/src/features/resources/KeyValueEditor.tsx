@@ -113,6 +113,9 @@ function decodeText(raw: string): { text: string; bytes: number } | { bytes: num
     // U+FFFD（非法 UTF-8 序列）+ 除 \t\n\r 外的 C0/C1 控制字符
     if (cp === 0xfffd || (cp < 32 && cp !== 9 && cp !== 10 && cp !== 13) || (cp >= 0x7f && cp <= 0x9f)) bad++
   }
+  // F5-P3:分块重写时曾删掉双条件闸,往返校验不覆盖它——无损 UTF-8 的控制字符流
+  // (0x0D 被 textarea 归一成 LF,保存即静默改写原字节)从只读转成可编辑。恢复于往返校验之前
+  if (bad >= 3 && bad / text.length > 0.1) return { bytes: buf.length }
   // 往返校验兜底（F3-P3）：1-2 个坏字节的短值过得了双条件，但解码已损失——
   // 保存走 stringData 重新编码，原字节被 U+FFFD 改写（下次以 Pod 拉取认证失败才暴露）。
   // 重新编码与原 base64 不一致 ⇒ 有损 ⇒ 转只读行（raw 原样带过，绝不重新编码）。

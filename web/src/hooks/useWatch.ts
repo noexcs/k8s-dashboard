@@ -125,6 +125,8 @@ export function useWatch<T extends K8sObject>(opts: Opts<T>): WatchState<T> {
       cachePut(ctxKey, { map: mapRef.current, rv: rvRef.current, lastSync: lastSyncRef.current })
     }
     // 本 effect 绑定的上下文世代：渲染期一换 ctxKey，旧闭包的一切 map/缓存写入立即作废
+    // F5-P3：catch 里的 error/forbidden/reconnecting 举旗同样入闸——渲染期切换已把
+    // 三态清零,旧闭包在 cleanup 前 reject 再举旗会把「重连中/RBAC 拒绝」挂到健康新上下文上
     const stale = () => ctxGenRef.current !== ctxKey
 
     let cancelled = false
@@ -220,6 +222,8 @@ export function useWatch<T extends K8sObject>(opts: Opts<T>): WatchState<T> {
           // 落入下方统一重连路径，退避后优先从 RV 增量续传
         } catch (err) {
           if (cancelled || ac.signal.aborted) return
+          // F5-P3：上下文已切换则本闭包无权再动 error/forbidden/重连三态（见 stale 定义）
+          if (stale()) return
           // RBAC 拒绝是永久的：退避循环没有意义，停止重连并暴露 forbidden
           if (err instanceof ApiError && err.status === 403) {
             setError(err.message)
@@ -232,7 +236,7 @@ export function useWatch<T extends K8sObject>(opts: Opts<T>): WatchState<T> {
           // 只有「流正常结束」才保留 rvRef 走增量续传
           rvRef.current = null
         }
-        if (cancelled) return
+        if (cancelled || stale()) return
         // 统一重连：退避等待；rvRef 保留（经正常关闭进来的可增量续传）
         recovering = true
         setReconnecting(true)

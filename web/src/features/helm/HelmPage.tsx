@@ -205,7 +205,9 @@ function HelmListPage({ cluster }: { cluster: string }) {
             variant="outline"
             className="shrink-0"
             onClick={() => {
-              void refetch().then(() => queryClient.invalidateQueries({ queryKey: ['helm-releases', cluster] }))
+              // F5-P3:refetch 已落数据,再 invalidate 同一 active key 会对同 query
+              // 触发第二次全量 helm list(tailnet 实测单跑 30-65s)——刷新等待与后端负载翻倍
+              void queryClient.invalidateQueries({ queryKey: ['helm-releases', cluster] })
             }}
             disabled={isFetching}
           >

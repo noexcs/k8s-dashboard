@@ -135,7 +135,9 @@ export function ChangeLogPage() {
         <span className="text-[13px] text-muted-foreground">{t('audit:sub')}</span>
         {/* 计数元信息与其他列表页同构（N 条 · 更新于） */}
         <span className="whitespace-nowrap text-[13px] tabular-nums text-muted-foreground">
-          {tf('audit:metaCount', { n: rows.length })}
+          {/* F5-P3:服务端 300 条窗口打满时页头不得把窗口下限报成账面全量
+              (同页 verb 截断有「+N」明示,条数独漏) */}
+          {tf('audit:metaCount', { n: rows.length >= 300 ? `${rows.length}+` : rows.length })}
           {' · '}
           {tf('audit:metaUpdated', { time: new Date(q.dataUpdatedAt || Date.now()).toLocaleTimeString('zh-CN', { hour12: false }) })}
         </span>

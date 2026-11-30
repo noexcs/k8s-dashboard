@@ -534,6 +534,9 @@ export class UIMessageStreamAdapter {
   /** @param {FinishReason} finishReason */
   _finish(finishReason) {
     if (this.finished) return
+    // 收尾必须 flush 未闭合的 reasoning（F5-P2）：abort/停止时 pi 不再发 thinking_end，
+    // 不补 reasoning-end 帧客户端 part 永挂 streaming（「思考中」+ 永动秒表）
+    this._closeOpenReasoning()
     this._closeStep()
     this._emit({ type: 'finish', finishReason })
     this.finished = true
@@ -551,6 +554,7 @@ export class UIMessageStreamAdapter {
   /** @param {string} errorText */
   _fail(errorText) {
     if (this.finished) return
+    this._closeOpenReasoning()
     this._closeStep()
     this._emit({ type: 'error', errorText })
     this._emit({ type: 'finish', finishReason: 'error' })

@@ -224,7 +224,11 @@ export function RelatedTab({
       try {
         hpas = (await hpaAt('v2')).items
       } catch (e) {
-        if (e instanceof ApiError && e.status === 404) hpas = (await hpaAt('v1')).items
+        // F5-P3:v1 回退自身失败(v1 403/代理 5xx)不许把刚容错好的 PDB/Service 一起
+        // 拖成整卡蒸发——HPA 维度塌成空,其余两源照列
+        if (e instanceof ApiError && e.status === 404) {
+          try { hpas = (await hpaAt('v1')).items } catch { /* HPA 不可得,单维度留空 */ }
+        }
       }
       // 三源各自容错（F4-P2/P3）：403（受限账号无 pdbs/svcs list 权限）或 policy/v1
       // 未注册曾让整个 queryFn reject——本可列出的 HPA/Service 一起无声蒸发
