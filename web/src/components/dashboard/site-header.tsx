@@ -42,9 +42,19 @@ interface Crumb {
 function Breadcrumb() {
   const { pathname } = useLocation()
   const t = useT()
+  // F6-P3:pathname 是百分号编码态——中文/含空格集群名与 ns 曾原样入面包屑标签
+  // (%E4%B8%AD…),与 NsQuotaChip/ai context 解码口径分叉;仅解码标签,URL 保持编码
+  const dec = (s: string) => {
+    try {
+      return decodeURIComponent(s)
+    } catch {
+      return s
+    }
+  }
   const segs = pathname.split('/').filter(Boolean)
   // segs = [c, cluster, ...rest]；旧 YAML 别名 /yaml/Ns/Kind/Name 归一成 /r/Kind/Ns/Name
-  const cluster = segs[1] ?? ''
+  const cluster = segs[1] ?? '' // URL 拼接保持编码态
+  const clusterLabel = cluster ? dec(cluster) : '' // 标签用解码态
   let rest = segs.slice(2)
   if (rest[0] === 'yaml' && rest.length === 4) rest = ['r', rest[2], rest[1], rest[3]]
 
@@ -56,8 +66,8 @@ function Breadcrumb() {
     // /helm/:ns/:name 详情：ns 无独立列表路由 → 跳回 release 列表
     crumbs.push(
       { label: PAGE_LABELS.helm, to: `/c/${cluster}/helm` },
-      { label: rest[1], to: `/c/${cluster}/helm` },
-      { label: rest[2], to: null },
+      { label: dec(rest[1]), to: `/c/${cluster}/helm` },
+      { label: dec(rest[2]), to: null },
     )
   } else {
     for (let i = 0; i < rest.length; i++) {
@@ -65,7 +75,7 @@ function Breadcrumb() {
       if (v === 'r' || v === 'ns') continue // 路由占位段
       // cluster scope 详情的 'cluster' 占位段（/r/Node/cluster/name）
       if (v === 'cluster' && RESOURCE_MAP[rest[i - 1]]?.scope === 'cluster') continue
-      const label = PAGE_LABELS[v] ?? RESOURCE_MAP[v]?.label ?? v
+      const label = PAGE_LABELS[v] ?? RESOURCE_MAP[v]?.label ?? dec(v)
       // 跳转目标 = 当前段的前缀路径；段是 ns 值（前段为 'ns' 占位）时
       // /c/C/ns/N 本身不是路由 → 追加下一段拼成「该 ns 下的列表页」
       const end = rest[i - 1] === 'ns' && i + 1 < rest.length ? i + 2 : i + 1
@@ -74,7 +84,7 @@ function Breadcrumb() {
     if (crumbs.length > 0) crumbs[crumbs.length - 1].to = null // 末级 = 当前页
   }
   // 首级集群名 → 总览（已是总览时不可点）
-  const items: Crumb[] = [{ label: cluster, to: crumbs.length > 0 ? `/c/${cluster}` : null }, ...crumbs]
+  const items: Crumb[] = [{ label: clusterLabel, to: crumbs.length > 0 ? `/c/${cluster}` : null }, ...crumbs]
 
   return (
     <BreadcrumbNav className="min-w-0">

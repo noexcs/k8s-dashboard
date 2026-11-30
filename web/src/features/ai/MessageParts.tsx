@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
+  AlertCircle,
   Check,
   ChevronDown,
   ChevronUp,
@@ -209,6 +210,7 @@ function JsonCode({ text, maxH, label }: { text: string; maxH?: string; label?: 
 export function CopyAnswer({ text }: { text: string }) {
   const t = useT()
   const [ok, setOk] = useState(false)
+  const [err, setErr] = useState(false)
   // 受控定时器（Q1#13，对照 SecretValues 先例）：卸载后不残留 setOk，快连点不叠加多个回退帧
   const okT = useRef(0)
   useEffect(() => () => clearTimeout(okT.current), [])
@@ -218,15 +220,23 @@ export function CopyAnswer({ text }: { text: string }) {
       size="xs"
       className="w-fit gap-1 px-1.5 text-muted-foreground"
       onClick={() => {
-        void clipboardWrite(text).then(() => {
-          setOk(true)
-          clearTimeout(okT.current)
-          okT.current = window.setTimeout(() => setOk(false), 1200)
-        })
+        clipboardWrite(text)
+          .then(() => {
+            setOk(true)
+            clearTimeout(okT.current)
+            okT.current = window.setTimeout(() => setOk(false), 1200)
+          })
+          // F6-P3:曾 void 无 catch——http 内网 clipboard 不可用时点了没反应,
+          // 还留未捕获 rejection;失败必须可见(同仓 code-block/SecretValues 先例)
+          .catch(() => {
+            setErr(true)
+            clearTimeout(okT.current)
+            okT.current = window.setTimeout(() => setErr(false), 1200)
+          })
       }}
     >
-      {ok ? <Check className="size-3" /> : <Copy className="size-3" />}
-      {ok ? t('ui:copied') : t('ui:copy')}
+      {ok ? <Check className="size-3" /> : err ? <AlertCircle className="size-3 text-destructive" /> : <Copy className="size-3" />}
+      {ok ? t('ui:copied') : err ? t('ui:copyFailed') : t('ui:copy')}
     </Button>
   )
 }

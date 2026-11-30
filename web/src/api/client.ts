@@ -196,6 +196,9 @@ export async function streamLogs(
       if (done) break
       onChunk(decoder.decode(value, { stream: true }))
     }
+    // F6-P3:流终冲刷解码器残段(多字节字符恰被切断时不吞尾)
+    const tail = decoder.decode()
+    if (tail) onChunk(tail)
   } catch (err) {
     // 区分「用户取消」（原样抛 AbortError）与「首 chunk 超时」（给可读错误）
     if (timedOut && !signal.aborted) {
@@ -390,16 +393,18 @@ function reportWrite(cluster: string, verb: string, rawPath: string, summary?: s
   }).catch(() => {})
 }
 
-/** plural resource → Kind（审计跳详情要用 def；RESOURCE_MAP 值上带 resource 字段，惰性反查） */
-let KIND_BY_RESOURCE: Record<string, string> | null = null
+/** plural resource → Kind（审计跳详情要用 def；RESOURCE_MAP 值上带 resource 字段，反查） */
 function kindOf(resource: string): string | undefined {
   if (!resource) return undefined
-  KIND_BY_RESOURCE ??= Object.fromEntries(
+  // F6-P3:曾终身缓存——CRD 在运行期才注册进 RESOURCE_MAP(crds.ts 明示),首条写上报
+  // 早于注册落定即永久定格,该会话所有 CR 审计条目 kind 缺失、无法一跳详情。
+  // 表仅数十键,每次现建
+  const map = Object.fromEntries(
     Object.entries(RESOURCE_MAP)
       .filter(([, def]) => typeof (def as { resource?: string }).resource === 'string')
       .map(([kind, def]) => [(def as { resource: string }).resource, kind]),
   )
-  return KIND_BY_RESOURCE[resource]
+  return map[resource]
 }
 
 /**

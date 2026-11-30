@@ -116,6 +116,10 @@ function decodeText(raw: string): { text: string; bytes: number } | { bytes: num
   // F5-P3:分块重写时曾删掉双条件闸,往返校验不覆盖它——无损 UTF-8 的控制字符流
   // (0x0D 被 textarea 归一成 LF,保存即静默改写原字节)从只读转成可编辑。恢复于往返校验之前
   if (bad >= 3 && bad / text.length > 0.1) return { bytes: buf.length }
+  // F6-P2:CR 不进 bad 计数(合法文本组件常有 CRLF),往返校验也过——但 textarea 的
+  // value 净化把 CR/CRLF 归一成 LF,编辑弹窗「不动内容直接保存」即静默抹掉所有 \r。
+  // 含 CR 的值转只读行(raw 原样带过),注释点名的场景到这里才算真覆盖
+  if (text.includes('\r')) return { bytes: buf.length }
   // 往返校验兜底（F3-P3）：1-2 个坏字节的短值过得了双条件，但解码已损失——
   // 保存走 stringData 重新编码，原字节被 U+FFFD 改写（下次以 Pod 拉取认证失败才暴露）。
   // 重新编码与原 base64 不一致 ⇒ 有损 ⇒ 转只读行（raw 原样带过，绝不重新编码）。

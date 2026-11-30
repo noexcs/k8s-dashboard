@@ -94,6 +94,9 @@ export const dispKey = (sectionId: string, e: Entry): string =>
 function diffKeyRoute(key: string, cluster: string): string | null {
   const [section, ns, kind, ...rest] = key.split('/')
   const name = rest.join('/')
+  // F6-P3:CronJob 派生 Job 的键名已归一为 owner 名(实例名不在键里)——按 Job 路由
+  // 会 404/撞同名无关对象;这两段的差异名单不产路由(纯文本),行内链接另有 instance
+  if (section === 'failed-jobs' || section === 'running-jobs') return null
   const k = kind || SECTIONS[section]?.kind
   const def = k ? RESOURCE_MAP[k] : undefined
   if (!def || !name) return null

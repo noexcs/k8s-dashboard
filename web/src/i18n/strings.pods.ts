@@ -66,6 +66,7 @@ export const STRINGS_PODS: Record<string, Entry> = {
   'pods:filesLsFailed': { zh: '读取目录失败（exit {code}）', en: 'Failed to list directory (exit {code})' },
   'pods:filesUploaded': { zh: '已上传 {name}', en: 'Uploaded {name}' },
   'pods:filesReadFailed': { zh: '读取文件失败', en: 'Failed to read file' },
+  'pods:logsStreamEnded': { zh: '日志流已被服务端结束，跟随中断；点「跟随」续流', en: 'Log stream ended by server; follow stopped — click Follow to resume' },
   'pods:filesUploadFailed': { zh: '上传失败（exit {code}）', en: 'Upload failed (exit {code})' },
   'pods:execTimeout': { zh: '命令执行超时', en: 'Command timed out' },
   'pods:tabFiles': { zh: '文件', en: 'Files' },

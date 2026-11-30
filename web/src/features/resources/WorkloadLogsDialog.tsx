@@ -127,7 +127,16 @@ export function WorkloadLogsDialog({
               }
             },
             ac.signal,
-          ).catch((e: unknown) => {
+          )
+            .then(() => {
+              // F6-P3:流正常结束时的 carry 残段=容器退出前不带 \n 的最后一行,
+              // kubectl 可见、这里曾永久丢弃——崩溃取证最在意的一行必须落账
+              if (carry) {
+                buf.push({ ts: '', pod: s.pod, line: carry })
+                carry = ''
+              }
+            })
+            .catch((e: unknown) => {
             if (!ac.signal.aborted) setError(e instanceof Error ? e.message : String(e))
           })
         }

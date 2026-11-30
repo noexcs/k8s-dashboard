@@ -106,11 +106,11 @@ export function useMetricsHistory(c: string, summary: Summary | undefined, metri
       ])
     }
     pushRef.current = push
+    // F6-P3:清空必须排在 push() 之前——同批更新里 `[]` 值更新会后盖 push 的函数式
+    // 更新,热缓存进入时首采样被自己抹掉,趋势图空白最长 15s(正是注释承诺的「打开即有」)
+    setSamples([])
     push()
     const id = setInterval(push, SAMPLE_MS)
-    // F5-P2:集群切换实例复用(/c/:cluster 无 key),samples 是组件态——不清窗口则
-    // 最长 30 分钟把 A 集群曲线当 B 的历史(连节点名都是 A 的)
-    setSamples([])
     return () => clearInterval(id)
     // summary/metrics 每次 30s 轮询都变 → 依赖它们会让 interval 重建；
     // 这里只按集群重置窗口，数据在 interval 闭包里通过 ref 最新化

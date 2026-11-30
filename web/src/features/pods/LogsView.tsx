@@ -38,9 +38,17 @@ export function LogsView(props: {
   const [fontPx, setFontPx] = useState(12)
   const [lines, setLines] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
+  // follow 流被服务端正常结束的一次性说明（独立于 error：跟随开关翻转会让 effect
+  // 重跑并清 error，说明必须活过那次重跑）
+  const [ended, setEnded] = useState(false)
   const [stick, setStick] = useState(true)
   const containerRef = useRef<HTMLDivElement>(null)
   const filterInputRef = useRef<HTMLInputElement>(null)
+
+  const toggleFollow = () => {
+    setEnded(false) // 「流已结束」说明随用户主动续流退场
+    setFollowing(f => !f)
+  }
 
   useEffect(() => {
     setError(null)
@@ -76,6 +84,14 @@ export function LogsView(props: {
           append,
           ac.signal,
         )
+        // F6-P2:follow 流「正常 resolve」= 服务端关流(重启/代理掐断/apiserver 关流/Pod 删除)
+        // ——不处理则 following 仍 true,UI 谎报跟随中,值班读成「容器没有新日志」。
+        // 如实收尾:末行残段落账(W6)、跟随转关(一次点击即可续流)、给出结束说明
+        if (!ac.signal.aborted && following && !previous) {
+          if (buf) append(buf + '\n')
+          setFollowing(false)
+          setEnded(true)
+        }
       } catch (err) {
         if (!ac.signal.aborted) setError(err instanceof Error ? err.message : String(err))
       }
@@ -190,7 +206,7 @@ export function LogsView(props: {
         )}
         <Button
           variant={following ? 'default' : 'outline'}
-          onClick={() => setFollowing(f => !f)}
+          onClick={toggleFollow}
         >
           {following ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
           {following ? t('pods:logsPause') : t('pods:logsFollow')}
@@ -211,7 +227,7 @@ export function LogsView(props: {
           onClick={() => {
             setLines([])
             setError(null)
-            setFollowing(f => !f)
+            toggleFollow()
           }}
         >
           <RefreshCw className="size-3.5" />
@@ -296,6 +312,9 @@ export function LogsView(props: {
         <Alert variant="destructive" className="mb-2">
           {error}
         </Alert>
+      )}
+      {ended && !error && (
+        <Alert className="mb-2">{t('pods:logsStreamEnded')}</Alert>
       )}
 
       <div ref={containerRef} className="min-h-0 flex-1">
