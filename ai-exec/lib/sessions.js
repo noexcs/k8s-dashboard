@@ -6,10 +6,12 @@
  * 一个会话 = 一条 pi 会话（JSONL）+ 一个可变 clusterRef（工具执行时读取当前集群）。
  * 业务字段（cluster）pi 会话格式不承载 → 侧车 meta 文件（metaDir/<id>.json）。
  */
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, rmSync } from 'node:fs'
+import { writeAtomic } from './atomic.js'
 import { join } from 'node:path'
 import { createAgentSession, DefaultResourceLoader, SessionManager } from '@earendil-works/pi-coding-agent'
 import { config } from './config.js'
+import { effective } from './overrides.js'
 import { modelRuntime, resolveModel } from './model.js'
 import { SYSTEM_PROMPT } from './prompt.js'
 import { createK8sExtension } from './tools.js'
@@ -29,28 +31,58 @@ import { createPermState, clearPendingForSession } from './permissions.js'
  * @property {string | null} owner 当前 run 的归属请求 id（客户端断开时仅归属方触发 abort）
  */
 
-/** 读会话侧车元数据（cluster）；不存在返回 null */
-/** @param {string} sessionId @returns {string | null} */
+/** 读会话侧车元数据（cluster）。三态（供集群闸 fail-closed）：
+ *  string=绑定集群；null=侧车不存在（新会话）；undefined=存在但读不到/坏档
+ *  ——不得与「不存在」合并，否则半截/坏档 meta（满盘、进程崩）或读盘故障会静默解除集群绑定闸 */
+/** @param {string} sessionId @returns {string | null | undefined} */
 export function readMeta(sessionId) {
   try {
     const raw = readFileSync(join(config.metaDir, `${sessionId}.json`), 'utf8')
     const parsed = JSON.parse(raw)
     return typeof parsed.cluster === 'string' ? parsed.cluster : null
-  } catch {
-    return null
+  } catch (e) {
+    return e && typeof e === 'object' && 'code' in e && /** @type {{code?: string}} */ (e).code === 'ENOENT' ? null : undefined
   }
+}
+
+/** 集群闸取绑定：readMeta 三态之上加内存权威回落。
+ *  EINTR/EMFILE/EACCES 等瞬时读故障与真坏档同落 undefined——常驻会话的
+ *  registry.clusterRef 本就是权威绑定，旧写法把它一并谎报「元数据损坏」403，
+ *  且闸在 acquire 之前，坏档永无被重写自愈的机会。内存也查不到才维持 fail-closed。
+ *  @param {string} sessionId @param {{ peek: (id: string) => unknown }} registry
+ *  @returns {string | null | undefined} */
+export function boundCluster(sessionId, registry) {
+  const bound = readMeta(sessionId)
+  if (bound !== undefined) return bound
+  const mem = /** @type {{ clusterRef?: { value?: string } } | null | undefined} */ (
+    registry.peek(sessionId)
+  )?.clusterRef?.value
+  return typeof mem === 'string' && mem ? mem : undefined
 }
 
 /** 写会话侧车元数据 */
 /** @param {string} sessionId @param {string} cluster */
 export function writeMeta(sessionId, cluster) {
-  writeFileSync(join(config.metaDir, `${sessionId}.json`), JSON.stringify({ cluster }, null, 0))
+  // tmp+rename 原子落盘（overrides.js同口径）——裸 writeFileSync
+  // 以 'w' 打开先截断，满盘/进程崩留 0 字节 meta，readMeta 从此恒 null=「没绑集群」，
+  // server.js 两道换集群 403 闸（判据 bound && …）整体短路，已挂起审批卡的会话
+  // 被静默改绑到别的集群
+  const file = join(config.metaDir, `${sessionId}.json`)
+  // 委托 writeAtomic——写中途失败（ENOSPC/EACCES）自动清 tmp 残档
+  writeAtomic(file, JSON.stringify({ cluster }, null, 0))
 }
 
 export class SessionRegistry {
   constructor() {
     /** @type {Map<string, SessionRecord>} */
     this.records = new Map()
+    /**
+     * 冷加载在途表：miss 后 _build 数百 ms 才 _put，同 id 并发冷加载
+     * （webhook 深链 ?session= 双开是设计内动线）会建两个 AgentSession 写同一 JSONL 互踩，
+     * 被覆盖者无处 dispose、闭包与订阅永久驻留。
+     * @type {Map<string, Promise<SessionRecord>>}
+     */
+    this._loading = new Map()
   }
 
   /** @param {string} id @returns {SessionRecord | null} 已加载会话（不触发从磁盘恢复） */
@@ -84,15 +116,53 @@ export class SessionRegistry {
         throw e
       }
       const sm = SessionManager.open(path, config.sessionDir, config.workspaceDir)
-      const rec = await this._build(sm, sm.getSessionId(), cluster, modelId)
-      this._put(rec)
-      return rec
+      const inflight = this._loading.get(sessionId)
+      if (inflight) {
+        // 复用同 id 在途 build；自己的 cluster/model 语义照常落到复用的 rec 上
+        const rec = await inflight
+        rec.clusterRef.value = cluster
+        rec.lastActivity = Date.now()
+        if (modelId) await this._applyModel(rec, modelId)
+        writeMeta(sessionId, cluster)
+        return rec
+      }
+      const p = this._build(sm, sm.getSessionId(), cluster, modelId)
+        .then((rec) => {
+          this._put(rec)
+          return rec
+        })
+        .finally(() => this._loading.delete(sessionId))
+      this._loading.set(sessionId, p)
+      return p
     }
 
     const sm = SessionManager.create(config.workspaceDir, config.sessionDir)
     const rec = await this._build(sm, sm.getSessionId(), cluster, modelId)
     this._put(rec)
     return rec
+  }
+
+  /**
+   * 回收刚 acquire 却无消息即断连的会话：冷加载数百 ms 期间客户端已走,
+   * 曾让零消息会话永久驻留 records+metaDir（历史列表幽灵行,无回收路径）。
+   * 调用方负责先确认 messages 为空;这里只保证 dispose 与侧车一并清掉。
+   * @param {string} id
+   */
+  drop(id) {
+    const rec = this.records.get(id)
+    if (!rec) return
+    this.records.delete(id)
+    clearPendingForSession(id)
+    try {
+      rec.session.dispose()
+    } catch {
+      /* 已释放 */
+    }
+    try {
+      rmSync(join(config.metaDir, `${id}.json`))
+    } catch {
+      /* 侧车本就不存在 */
+    }
   }
 
   /** 全量释放（进程退出时） */
@@ -114,6 +184,15 @@ export class SessionRegistry {
   /** @param {SessionRecord} rec */
   _put(rec) {
     this.records.set(rec.id, rec)
+    // 容量闸只在 acquire 入口查——并发冷加载全部越过入口后 _put 无闸
+    // 无限 set（max=3 并发 6 → size 6，每个常驻 AgentSession 背着
+    // ResourceLoader+闭包）。插入侧超限即逐出最旧 idle，与入口闸同 rule
+    // 必须排除刚插入的这条——其余全 busy（挂审批门的 parked run
+    // isStreaming 也为真）时唯一 idle 候选就是它自己,自逐出=把 dispose 过的
+    // 会话 return 给 handleChat:run 照跑（LLM 真被调、消息落盘、写工具过门）
+    // 但事件进不了 adapter → 用户端空白回复无错误帧,peek 未命中 → abort 失效。
+    // 全 busy 时宁可软超限一条,也不 dispose 已交付调用方的会话
+    if (this.records.size > config.maxActiveSessions) this._evictIfFull(rec.id)
   }
 
   /** @private */
@@ -156,7 +235,9 @@ export class SessionRegistry {
       noContextFiles: true,
     })
     await loader.reload()
-    const model = await resolveModel(modelId ?? config.llmModel)
+    // 默认模型读生效值而非 env 底座：UI 覆盖过 llmModel 后，直连 API/空模型列表
+    // 路径拿 env 旧名解析=按不存在的名解析
+    const model = await resolveModel(modelId ?? effective('llmModel'))
     const { session } = await createAgentSession({
       cwd: config.workspaceDir,
       agentDir: config.agentDir,
@@ -173,20 +254,30 @@ export class SessionRegistry {
     return { session, id, clusterRef, permRef, sseRef, lastActivity: Date.now(), owner: null }
   }
 
-  /** 超出上限时淘汰最久未用的空闲会话（busy 的不动） */
-  _evictIfFull() {
-    if (this.records.size < config.maxActiveSessions) return
-    const idle = [...this.records.values()]
-      .filter((r) => !r.session.isStreaming)
-      .sort((a, b) => a.lastActivity - b.lastActivity)
-    const victim = idle[0]
-    if (!victim) return
-    this.records.delete(victim.id)
-    clearPendingForSession(victim.id)
-    try {
-      victim.session.dispose()
-    } catch {
-      /* 忽略 */
+  /**
+   * 超出上限时淘汰最久未用的空闲会话（busy 的不动）。
+   * @param {string} [excludeId] 刚插入的 id（_put 传入）：永不逐出，见 _put
+   */
+  _evictIfFull(excludeId) {
+    // 单发逐出只消化 1 条越限——并发风暴越限后（如 6 条 streaming 转 idle
+    // 再插入）size 永久停在超限值,与模块头「常驻 ≤ maxActiveSessions」承诺不符;
+    // 循环到 ≤max。
+    // （更正本注释旧稿的失实说法）:入口闸 size==max 时旧逻辑逐 1「预腾位」,
+    // while 版不再逐——腾位挪到插入侧（victim 同为最旧 idle,只是时机在建会话后,
+    // 瞬态 max+1）;全 busy 时两版都腾不出位,现版选择软超限
+    while (this.records.size > config.maxActiveSessions) {
+      const idle = [...this.records.values()]
+        .filter((r) => !r.session.isStreaming && r.id !== excludeId)
+        .sort((a, b) => a.lastActivity - b.lastActivity)
+      const victim = idle[0]
+      if (!victim) return
+      this.records.delete(victim.id)
+      clearPendingForSession(victim.id)
+      try {
+        victim.session.dispose()
+      } catch {
+        /* 忽略 */
+      }
     }
   }
 }

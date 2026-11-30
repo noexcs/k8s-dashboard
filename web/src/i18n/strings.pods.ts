@@ -15,6 +15,17 @@ export const STRINGS_PODS: Record<string, Entry> = {
   'pods:colRestarts': { zh: '重启', en: 'Restarts' },
   'pods:colReady': { zh: '就绪', en: 'Ready' },
   'pods:colNode': { zh: '节点', en: 'Node' },
+  // 操作列/菜单项文案随行操作基元迁至 res 字典（res:colOps / res:rowOpsMenu / res:menuDetail）
+
+  // ---- 删除处置（详情头 + 列表行级共用；有无控制器属主两套如实文案）----
+  'pods:deleteDescOwner': {
+    zh: '将立即终止并删除 Pod「{name}」；其属主 {owner} 会自动补建一个新 Pod 接替。确认删除？',
+    en: 'Pod "{name}" will be terminated and deleted now; its owner {owner} will recreate a replacement Pod. Delete?',
+  },
+  'pods:deleteDescBare': {
+    zh: '将立即终止并删除 Pod「{name}」。该 Pod 没有控制器属主，删除后不会重建。确认删除？',
+    en: 'Pod "{name}" will be terminated and deleted. It has no controller owner — nothing will recreate it. Delete?',
+  },
 
   // ---- PodDetailPage ----
   'pods:podNotFound': { zh: 'Pod 不存在', en: 'Pod not found' },
@@ -30,6 +41,9 @@ export const STRINGS_PODS: Record<string, Entry> = {
   'pods:volHeader': { zh: '卷（{n}）', en: 'Volumes ({n})' },
   'pods:volOrphan': { zh: '未挂载', en: 'not mounted' },
   'pods:volOrphanHint': { zh: '该卷未被任何容器挂载，可能是配置遗漏', en: 'No container mounts this volume — possibly a leftover' },
+  // 中低#4：Secret/ConfigMap 悬空引用警示（orphan 徽章同款 caution）
+  'pods:volRefMissing': { zh: '引用 {kind} «{name}» 不存在', en: 'Referenced {kind} "{name}" does not exist' },
+  'pods:volRefMissingHint': { zh: '同命名空间下没有这个对象：容器挂载该卷会报 FailedMount，先创建它或改掉引用', en: 'No such object in this namespace: mounting this volume fails with FailedMount. Create it or fix the reference.' },
   'pods:volOpenRef': { zh: '打开引用资源', en: 'Open referenced resource' },
   'pods:volMountsHeader': { zh: '容器挂载点', en: 'Container mounts' },
   'pods:volNoMounts': { zh: '没有挂载点', en: 'No mounts' },
@@ -50,7 +64,11 @@ export const STRINGS_PODS: Record<string, Entry> = {
   'pods:filesEmpty': { zh: '（空文件）', en: '(empty file)' },
   'pods:filesBinary': { zh: '二进制文件，无法预览；请用下载', en: 'Binary file: use download' },
   'pods:filesLsFailed': { zh: '读取目录失败（exit {code}）', en: 'Failed to list directory (exit {code})' },
+  'pods:filesUploadTimeout': { zh: '上传等待超时：{name} 可能已在容器内落盘，请刷新目录核对（未确认成功，也未报失败）', en: 'Upload wait timed out: {name} may have landed in the container — refresh the directory to verify (success unconfirmed, not reported as failed)' },
   'pods:filesUploaded': { zh: '已上传 {name}', en: 'Uploaded {name}' },
+  'pods:filesTooLarge': { zh: '{name} 超过 {max} 传输上限（浏览器整文件驻留内存），请在容器内处理', en: '{name} exceeds the {max} transfer limit (whole file would sit in browser memory); process it inside the container' },
+  'pods:filesReadFailed': { zh: '读取文件失败', en: 'Failed to read file' },
+  'pods:logsStreamEnded': { zh: '日志流已被服务端结束，跟随中断；点「跟随」续流', en: 'Log stream ended by server; follow stopped — click Follow to resume' },
   'pods:filesUploadFailed': { zh: '上传失败（exit {code}）', en: 'Upload failed (exit {code})' },
   'pods:execTimeout': { zh: '命令执行超时', en: 'Command timed out' },
   'pods:tabFiles': { zh: '文件', en: 'Files' },
@@ -63,9 +81,9 @@ export const STRINGS_PODS: Record<string, Entry> = {
   'pods:debugCopyDesc': { zh: '无 shell / 持续崩溃的容器取证：debug 容器挂载目标容器的文件系统副本，原容器不受影响', en: 'Forensics for shell-less/crashing containers: the debug container gets a copy of the target filesystem; the original is untouched' },
   'pods:debugStart': { zh: '启动', en: 'Start' },
   'pods:debugStarted': { zh: '调试容器 {name} 已注入', en: 'Debug container {name} injected' },
+  'pods:debugReusedCopy': { zh: '复用了已存在的调试容器 {name}：其目标容器与本次选择可能不同，未复制文件系统；需要 rootfs 请先在 Pod 删除该调试容器后重新发起', en: 'Reusing existing debug container {name}: it may target a different container and does NOT carry the filesystem copy you requested; to get rootfs access, remove the debug container from the Pod first and re-start' },
   'pods:debugAttachHint': { zh: '首次启动需拉取镜像，可能需数十秒；终端里如提示容器未就绪，稍候重连', en: 'First start pulls the image and may take tens of seconds; reconnect the terminal if the container is not ready yet' },
   'pods:createdAt': { zh: '创建时间', en: 'Created' },
-  'pods:containersHeader': { zh: '容器（{n}）', en: 'Containers ({n})' },
   'pods:containersWord': { zh: '容器状态', en: 'Containers' },
   'pods:readyContainers': { zh: '就绪容器', en: 'ready containers' },
   'pods:runningFor': { zh: '已运行', en: 'up' },
@@ -123,5 +141,4 @@ export const STRINGS_PODS: Record<string, Entry> = {
   'pods:wsConnectFailed': { zh: 'WS 连接失败', en: 'WS connection failed' },
   'pods:wsClosed': { zh: 'WS 连接关闭', en: 'WS connection closed' },
   'pods:connectionLost': { zh: '连接已断开', en: 'Connection lost' },
-  'pods:execError': { zh: 'exec 错误', en: 'exec error' },
 }

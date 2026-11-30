@@ -12,7 +12,13 @@ export function useClusters(): {
   const { data, isLoading, error } = useQuery({
     queryKey: ['config'],
     queryFn: getConfig,
-    staleTime: 5 * 60_000,
+    // -集群增删发生在另一标签页的设置页,本地 invalidate 到不了本 tab;
+    // 根组件永久订阅 + 全局 refetchOnWindowFocus:false → 名单停旧到手动刷新,
+    // 切入已删集群只见 404。名单是会话必读廉价数据,单独恢复聚焦刷新
+    refetchOnWindowFocus: true,
+    // -聚焦重取要过 isStale 门,原 staleTime=5min 把聚焦刷新吃掉大半
+    // (删集群后 5 分钟内切回旧 tab 照旧 404)——降到全局同值,聚焦即生效
+    staleTime: 30_000,
   })
   return {
     clusters: data?.clusters ?? [],

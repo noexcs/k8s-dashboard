@@ -128,6 +128,9 @@ export class UIMessageStreamAdapter {
     this.waitForUserText = waitForUserText ?? null
     /** 排队消息被投递后置 true；observer 模式初始 false */
     this.activated = !waitForUserText
+    /** @type {null | (() => void)} 本请求成为 run 归属方时触发一次（'started' 或 observer 自激活）；
+     *  服务端据此把 sseRef.write/onPause 与 owner 接到本流——否则排队 run 的审批帧无处发 */
+    this.onActivate = null
     this.finished = false
     this._stepOpen = false
     /** 当前 assistant 消息序号（chunk id 前缀，跨消息唯一） */
@@ -163,8 +166,13 @@ export class UIMessageStreamAdapter {
 
   /** 切到转发模式（服务端确认本请求是 run 归属方后调用；observer 待命期吞掉的其他 run 事件不会补发） */
   activate() {
+    // (latent):收尾后的 adapter 不得再被激活——deferred prompt 路径下
+    // observer 门已被同条 agent_settled 打死、流已 end，activate 会把
+    // onActivate 绑上死 res 且永不清理（会话审批通道被死流占据）
+    if (this.finished) return
     this.activated = true
     this.waitForUserText = null
+    this.onActivate?.()
   }
 
   /**
@@ -172,7 +180,9 @@ export class UIMessageStreamAdapter {
    * 但 pi run 保持 parked（工具 promise 未决），等审批续流请求订阅后续事件。
    */
   finishEarly() {
-    this._finish('stop')
+    // 审批门挂起的卡终态属于续流（tool-output-denied / 执行结果），
+    // 提前收尾若给未决工具补 output-error，批准卡当场死亡、续流无从合并
+    this._finish('stop', true)
   }
 
   /** 首帧：start（带 sessionId） */
@@ -199,6 +209,8 @@ export class UIMessageStreamAdapter {
         if (text === this.waitForUserText) {
           this.activated = true
           this.waitForUserText = null
+          // 排队 run 真正开始（本条消息投递）→ 接管 sseRef，否则本 run 的审批帧静默丢失
+          this.onActivate?.()
           if (process.env.AI_DEBUG_ADAPTER) console.error(`[adapter:gate] sessionId=${this.sessionId} ACTIVATED`)
         }
       } else if (ev.type === 'agent_settled') {
@@ -249,6 +261,11 @@ export class UIMessageStreamAdapter {
           if (stopReason === 'error') {
             this._pendingError =
               ev.message.errorMessage || `模型请求失败（${ev.message.rawStopReason ?? 'unknown'}）`
+          } else if (stopReason && stopReason !== 'pending') {
+            // 成功收尾的消息必须清 pending：pi 重试默认开（maxRetries:3），
+            // 429/超时后同 settle 周期 continue() 成功——旧 error 不清则 agent_settled
+            // 仍发 error 终态帧，整份已流出的答案被客户端标成失败
+            this._pendingError = null
           }
         }
         return
@@ -519,10 +536,50 @@ export class UIMessageStreamAdapter {
     this._emit({ type: 'finish-step' })
   }
 
-  /** @private */
-  /** @param {FinishReason} finishReason */
-  _finish(finishReason) {
+  /**
+   * @private 收尾关闭未闭合的工具 part（关 reasoning 同构漏网）。
+   * abort/断流时 pi 不再发 tool_execution_end：input-start/delta 已发而未 available 的
+   * part 在客户端永挂 input-streaming（已核 ai@7.0.181 finish 帧不清 partial part）。
+   * 补 input-available（参数按已收缓冲尽力解析）+ output-error 终态，卡面停在失败而非转圈。
+   * keepOpen（审批门 finishEarly）不调用——挂起卡的终态由审批续流负责。
+   */
+  _closeOpenTools() {
+    for (const state of this._toolParts.values()) {
+      if (!state.started) continue // 客户端从未见过该 part：丢弃即可
+      if (!state.inputSent) {
+        let input = state.args
+        if (input === undefined) {
+          try {
+            input = state.deltaBuffer ? JSON.parse(state.deltaBuffer) : {}
+          } catch {
+            input = { partialArgs: state.deltaBuffer.slice(0, 500) }
+          }
+        }
+        this._emit({ type: 'tool-input-available', toolCallId: state.toolCallId, toolName: state.toolName, input })
+      }
+      this._emit({ type: 'tool-output-error', toolCallId: state.toolCallId, errorText: '执行在收到结果前被中止（中断/断流），结果未确认' })
+    }
+    this._toolParts.clear()
+  }
+
+  /**
+   * 服务端已为该卡显式落终态帧(denied)——从挂起表销账,
+   * 收尾 _closeOpenTools 不再给它补 tool-output-error(SDK 按序覆写会把
+   * 刻意的「已拒绝/已失效」改成「中止未确认」)。
+   * @param {string} toolCallId
+   */
+  markToolSettled(toolCallId) {
+    this._toolParts.delete(toolCallId)
+  }
+
+  /** @param {FinishReason} finishReason @param {boolean} [keepOpenTools] */
+  _finish(finishReason, keepOpenTools = false) {
     if (this.finished) return
+    // 收尾必须 flush 未闭合的 reasoning：abort/停止时 pi 不再发 thinking_end，
+    // 不补 reasoning-end 帧客户端 part 永挂 streaming（「思考中」+ 永动秒表）
+    this._closeOpenReasoning()
+    // 工具 part 同理；审批提前收尾（keepOpenTools）例外
+    if (!keepOpenTools) this._closeOpenTools()
     this._closeStep()
     this._emit({ type: 'finish', finishReason })
     this.finished = true
@@ -540,6 +597,8 @@ export class UIMessageStreamAdapter {
   /** @param {string} errorText */
   _fail(errorText) {
     if (this.finished) return
+    this._closeOpenReasoning()
+    this._closeOpenTools() // error 收尾同样不许留 streaming 工具卡
     this._closeStep()
     this._emit({ type: 'error', errorText })
     this._emit({ type: 'finish', finishReason: 'error' })

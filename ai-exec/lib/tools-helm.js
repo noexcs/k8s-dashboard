@@ -3,7 +3,7 @@
  * tools 域：helm_releases / install / upgrade / uninstall / rollback（自 tools.js buildTools 拆出；聚合注册见 tools.js）。
  */
 import { Type } from 'typebox'
-import { list, get, request, listReleases } from './k8s.js'
+import { list, get, request, listReleases, writeSignal } from './k8s.js'
 import {
   result,
   MAX_ITEMS,
@@ -22,6 +22,32 @@ import {
 } from './tools-helpers.js'
 
 /** @typedef {import('./tools-helpers.js').HelmRelease} HelmRelease */
+
+/**
+ * decodeSecret 共用出口：name 路径与 apiPath 内嵌单对象回退路径必须
+ * 同口径——opt-in 解码，非 Secret/未开启返回 null 由调用方走普通出口。
+ * @param {unknown} obj @param {{ decodeSecret?: boolean }} params
+ */
+function decodeSecretIfNeeded(obj, params) {
+  const o = /** @type {{ kind?: string; data?: Record<string, string> }} */ (
+    obj && typeof obj === 'object' ? /** @type {unknown} */ (obj) : {}
+  )
+  if (!params.decodeSecret || o.kind !== 'Secret' || !o.data) return null
+  /** @type {Record<string, string>} */ const stringData = {}
+  /** @type {string[]} */ const undecodable = []
+  for (const [k, v] of Object.entries(o.data)) {
+    const dec = typeof v === 'string' ? decodeB64(v) : null
+    if (dec == null) {
+      undecodable.push(k)
+      stringData[k] = typeof v === 'string' ? v : String(v)
+    } else stringData[k] = dec
+  }
+  const { data: _raw, ...rest } = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (obj))
+  return {
+    data: cap({ ...rest, stringData, ...(undecodable.length ? { _undecodable: undecodable } : {}) }),
+    note: 'decodeSecret=true：stringData 为解码明文，凭据已进入上下文',
+  }
+}
 
 /** @param {{ value: string }} clusterRef @returns {Record<string, any>} */
 export function buildHelmTools(clusterRef) {
@@ -45,8 +71,10 @@ export function buildHelmTools(clusterRef) {
               signal,
             )
           )
-          const rows = (releases ?? [])
-            .filter((r) => !ns || r.namespace === ns)
+          // total 取截断前长度（两次被点，前次漏落地）：>20 release 时
+          // 模型不再转述「共 20 个」
+          const scoped = (releases ?? []).filter((r) => !ns || r.namespace === ns)
+          const rows = scoped
             .slice(0, MAX_ITEMS)
             .map((r) => ({
               name: r.name,
@@ -58,13 +86,13 @@ export function buildHelmTools(clusterRef) {
               revision: r.version,
               lastDeployed: r.info?.last_deployed ?? null,
             }))
-          return { total: rows.length, releases: rows }
+          return { total: scoped.length, ...(scoped.length > rows.length ? { truncated: true, returned: rows.length } : {}), releases: rows }
         })
         return result(data)
       },
     },
 
-    // ---------- 写 / 执行工具（全权限；dryRun 优先，无审批门） ----------
+    // ---------- 写 / 执行工具（dryRun 优先；confirm 档经 tools.js 的 gateWriteTool 审批门，full 档直放） ----------
 
     k8s_get: {
       label: '泛型读取',
@@ -90,25 +118,8 @@ export function buildHelmTools(clusterRef) {
           if (name) {
             const obj = await get(cluster(), `${path}/${encodeURIComponent(name)}`, signal)
             // decodeSecret 仅对 Secret 生效：opt-in 解码（凭据进上下文需模型/用户知情）
-            const o = /** @type {{ kind?: string; data?: Record<string, string> }} */ (
-              obj && typeof obj === 'object' ? /** @type {unknown} */ (obj) : {}
-            )
-            if (params.decodeSecret && o.kind === 'Secret' && o.data) {
-              /** @type {Record<string, string>} */ const stringData = {}
-              /** @type {string[]} */ const undecodable = []
-              for (const [k, v] of Object.entries(o.data)) {
-                const dec = typeof v === 'string' ? decodeB64(v) : null
-                if (dec == null) {
-                  undecodable.push(k)
-                  stringData[k] = typeof v === 'string' ? v : String(v)
-                } else stringData[k] = dec
-              }
-              const { data: _raw, ...rest } = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (obj))
-              return {
-                data: cap({ ...rest, stringData, ...(undecodable.length ? { _undecodable: undecodable } : {}) }),
-                note: 'decodeSecret=true：stringData 为解码明文，凭据已进入上下文',
-              }
-            }
+            const dec = decodeSecretIfNeeded(obj, params)
+            if (dec) return dec
             return { data: cap(params.full ? obj : slimObject(obj)) }
           }
           /** @type {Record<string, string>} */
@@ -124,7 +135,14 @@ export function buildHelmTools(clusterRef) {
             const single = /** @type {Record<string, unknown> | null} */ (
               res && typeof res === 'object' && typeof (/** @type {{ kind?: unknown }} */ (res).kind) === 'string' ? res : null
             )
-            if (single) return { kind: single.kind, data: cap(params.full ? single : slimObject(single)) }
+            if (single) {
+              // apiPath 指到单对象(描述明文推荐该写法)时 decodeSecret
+              // 曾被静默忽略——同一 Secret 两种调用形态一个解码一个吐 base64,
+              // 模型把 base64 当密码转述;两支共用同一解码出口
+              const dec = decodeSecretIfNeeded(single, params)
+              if (dec) return dec
+              return { kind: single.kind, data: cap(params.full ? single : slimObject(single)) }
+            }
           }
           if (params.full) return { returned: page.returned, truncated: page.truncated, continueToken: page.continueToken, items: cap(page.items) }
           const slim = capList(page.items.map(slimItem))
@@ -215,10 +233,10 @@ export function buildHelmTools(clusterRef) {
               chart: params.chart,
               version: params.version || '*',
             },
-            signal,
+            signal: writeSignal(signal),
           })
           helmTriggered(status, body)
-          const actionStatus = await helmActionStatus(cluster(), params.name, 'install', signal)
+          const actionStatus = await helmActionStatus(cluster(), params.name, 'install', ns, signal)
           return { name: params.name, namespace: ns, chart: params.chart, version: params.version || 'latest', triggered: true, actionStatus }
         })
         return result(data)
@@ -228,7 +246,7 @@ export function buildHelmTools(clusterRef) {
     helm_upgrade: {
       label: '升级 Helm',
       description:
-        '升级 Helm release（写操作，直接生效）。chart/version 缺省时复用该 release 现有 chart 坐标（后端按 semver 约束校验）；values 缺省=沿用该 release 现有用户 values（helm 语义：新 values 为空时自动复用旧 Config），给出则整体替换用户 values——只想改一两个 key 也要把完整 values 传进来，并在回复里说明会覆盖其余自定义值。后端不支持 --dry-run / --reset-values。异步执行：本工具已轮询到终态，actionStatus.status=failed 时直接转述 actionStatus.message（release 不存在＝之前的安装没落地，别再重试），不要靠反复查 helm_releases 判断结果。',
+        '升级 Helm release（写操作，直接生效）。chart/version 缺省时复用该 release 现有 chart 坐标（后端按 semver 约束校验）；values 缺省=沿用该 release 现有用户 values；给出则与旧 values 按 helm 默认语义深合并（同 key 覆盖）——后端不传 --reset-values，整体替换与「删除旧 key」都做不到，别向用户承诺覆盖式语义；要删键只能改 chart 或 helm uninstall+install。后端不支持 --dry-run。异步执行：本工具已轮询到终态，actionStatus.status=failed 时直接转述 actionStatus.message（release 不存在＝之前的安装没落地，别再重试），不要靠反复查 helm_releases 判断结果。',
       parameters: Type.Object({
         name: Type.String(),
         ns: Type.String(),
@@ -249,7 +267,10 @@ export function buildHelmTools(clusterRef) {
               '/helm/releases',
               { params: { name: params.name, namespace: params.ns }, signal },
             )
-            if (status >= 300) throw new Error(`release ${params.name} 不存在（HTTP ${status}）`)
+            // 只有 404 能下「不存在」结论：401/5xx 也报不存在会把用户引向
+            // 「之前安装没落地」的错结论（工具描述教模型信这句话）
+            if (status === 404) throw new Error(`release ${params.name} 不存在（HTTP 404）`)
+            if (status >= 300) throw new Error(`读取 release ${params.name} 失败（HTTP ${status}）`)
             const r = /** @type {{ chart?: { metadata?: { name?: string; version?: string } } }} */ (body)
             chart = chart ?? r.chart?.metadata?.name
             version = version ?? r.chart?.metadata?.version ?? '*'
@@ -264,10 +285,10 @@ export function buildHelmTools(clusterRef) {
               chart,
               version,
             },
-            signal,
+            signal: writeSignal(signal),
           })
           helmTriggered(status, body)
-          const actionStatus = await helmActionStatus(cluster(), params.name, 'upgrade', signal)
+          const actionStatus = await helmActionStatus(cluster(), params.name, 'upgrade', params.ns, signal)
           return { name: params.name, namespace: params.ns, chart, version, triggered: true, actionStatus }
         })
         return result(data)
@@ -287,10 +308,10 @@ export function buildHelmTools(clusterRef) {
         const data = await safe(async () => {
           const { status, body } = await request(cluster(), 'DELETE', '/helm/releases/uninstall', {
             params: { name: params.name, namespace: params.ns },
-            signal,
+            signal: writeSignal(signal),
           })
           helmTriggered(status, body)
-          const actionStatus = await helmActionStatus(cluster(), params.name, 'uninstall', signal)
+          const actionStatus = await helmActionStatus(cluster(), params.name, 'uninstall', params.ns, signal)
           return { name: params.name, namespace: params.ns, triggered: true, actionStatus }
         })
         return result(data)
@@ -311,10 +332,10 @@ export function buildHelmTools(clusterRef) {
         const data = await safe(async () => {
           const { status, body } = await request(cluster(), 'PUT', '/helm/releases/rollback', {
             body: { name: params.name, namespace: params.ns, revision: params.toRevision },
-            signal,
+            signal: writeSignal(signal),
           })
           helmTriggered(status, body)
-          const actionStatus = await helmActionStatus(cluster(), params.name, 'rollback', signal)
+          const actionStatus = await helmActionStatus(cluster(), params.name, 'rollback', params.ns, signal)
           return { name: params.name, namespace: params.ns, toRevision: params.toRevision, triggered: true, actionStatus }
         })
         return result(data)

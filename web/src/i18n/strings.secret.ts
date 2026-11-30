@@ -5,6 +5,7 @@ import type { Entry } from './strings'
 export const STRINGS_SECRET: Record<string, Entry> = {
   'sec:dataKeys': { zh: '数据（{n} 个键）', en: 'Data ({n} keys)' },
   'sec:noData': { zh: '该 Secret 没有数据键', en: 'This Secret has no data keys' },
+  'sec:noDataCm': { zh: '该 ConfigMap 没有数据键', en: 'This ConfigMap has no data keys' },
   // 安全提示：解码在浏览器本地完成，值不进日志/URL
   'sec:localOnlyNote': {
     zh: 'Secret 值仅在本机浏览器解码，未写入日志',

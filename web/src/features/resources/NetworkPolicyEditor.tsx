@@ -8,7 +8,7 @@
 //   - 规则内 from/to 缺省 = 放行全部来源（与「一条规则都没有」相反），UI 单独提示。
 // 保存：编辑先 GET 最新 resourceVersion 再 PUT（乐观锁，409 明确提示重开）；新建 POST collection。
 // YAML 生成器自带（YamlTab 只导出 load/parse，没有 dump），输出 block 风格，可被 yaml 包往返。
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, Loader2, Plus, ShieldCheck, Wand2, X } from 'lucide-react'
 import { toast } from 'sonner'
@@ -39,12 +39,24 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import {
+  CodeBlock,
+  CodeBlockActions,
+  CodeBlockContent,
+  CodeBlockCopyButton,
+  CodeBlockHeader,
+  CodeBlockLine,
+  CodeBlockTitle,
+} from '@/components/ui/code-block'
+import { useHighlightedCode } from '@/hooks/use-highlighted-code'
 
 // ---------- 表单模型 ----------
 
 type PolicyType = 'Ingress' | 'Egress'
 type Direction = 'from' | 'to'
-type Protocol = 'TCP' | 'UDP'
+// SCTP 是 NetworkPolicyPort 的 v1 合法枚举(PortLinks.tsx:63 已承认其存在),
+// 纳入类型面,不再被回填/下拉静默改写回 TCP
+type Protocol = 'TCP' | 'UDP' | 'SCTP'
 /** 规则来源种类：全部 / 同 ns pod 标签 / 命名空间标签 / 跨 ns（ns+pod 标签）/ ipBlock */
 type PeerKind = 'all' | 'pods' | 'namespaces' | 'nsPods' | 'ipBlock'
 
@@ -83,7 +95,8 @@ const SOURCE_KINDS: PeerKind[] = ['all', 'pods', 'namespaces', 'nsPods', 'ipBloc
 const INGRESS_NS = 'ingress-nginx'
 const NS_LABEL_KEY = 'kubernetes.io/metadata.name'
 /** 表单能识别的字段，其余算「有损」并告警（Ingress 规则带 `to` / Egress 规则带 `from` 也是不认识的） */
-const KNOWN_SPEC_KEYS = ['podSelector', 'policyTypes', 'ingressRules', 'egressRules']
+// K8s spec 只有 ingress/egress 两个规则键（不带 Rules 后缀），写成 xxxRules 服务端会静默丢弃
+const KNOWN_SPEC_KEYS = ['podSelector', 'policyTypes', 'ingress', 'egress']
 const KNOWN_RULE_KEYS: Record<Direction, string[]> = { from: ['from', 'ports'], to: ['to', 'ports'] }
 /** 对象名（DNS subdomain）与命名端口（宽松版 IANA_SVC_NAME） */
 const NAME_RE = /^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$/
@@ -91,13 +104,18 @@ const NP_DEF = { group: 'networking.k8s.io', version: 'v1', resource: 'networkpo
 
 const emptyPeer = (kind: PeerKind): Peer => ({ kind, podLabels: [], nsLabels: [], cidr: '', except: [] })
 const emptyRule = (peer?: PeerKind): Rule => ({ ports: [], peers: peer ? [emptyPeer(peer)] : [] })
-/** 新建默认：选中全部 pod + 放行全部入站 —— 策略先「存在但不改变现状」，比默认全拒安全 */
+/**
+ * 新建默认：选中全部 pod + 勾选 Ingress 但规则列表为空。
+ * 空列表 = 预览 `ingress: []` = 拒绝全部入站（保守的诚实默认，配 rulesEmptyDeny 提示）；
+ * 绝不预置「全部来源」空规则——那会让刚填名字的保存产出「名为保护、实为全放行」的
+ * no-op 策略。规则只由「添加规则」/预设产生。
+ */
 const defaultForm = (): FormState => ({
   name: '',
   podAll: true,
   podLabels: [],
   policyTypes: ['Ingress'],
-  ingress: [emptyRule('all')],
+  ingress: [],
   egress: [],
 })
 
@@ -174,7 +192,10 @@ function portRowsFrom(v: unknown): PortRow[] {
   return asArray(v).map(it => {
     const rec = asRecord(it) ?? {}
     const port = typeof rec.port === 'number' ? String(rec.port) : typeof rec.port === 'string' ? rec.port : ''
-    return { protocol: rec.protocol === 'UDP' ? 'UDP' : 'TCP', port }
+    // 仅认合法枚举原样回填;'SCTP' 规则不得在打开编辑器那一刻被静默改写成
+    // TCP(collectLossy 不查 protocol→无告警→PUT 落 TCP,放行语义反转)
+    const proto = rec.protocol === 'UDP' || rec.protocol === 'SCTP' ? (rec.protocol as Protocol) : 'TCP'
+    return { protocol: proto, port }
   })
 }
 /** from/to 数组条目 = NetworkPolicyPeer 本身；无法表达的部分由 collectLossy 告警 */
@@ -201,10 +222,14 @@ function peerToForm(entry: unknown): Peer {
   return { kind, podLabels, nsLabels, cidr: '', except: [] }
 }
 function rulesFrom(v: unknown, dir: Direction): Rule[] {
-  return asArray(v).map(it => ({
-    ports: portRowsFrom(asRecord(it)?.ports),
-    peers: asArray(asRecord(it)?.[dir]).map(peerToForm),
-  }))
+  return asArray(v).map(it => {
+    const raw = asArray(asRecord(it)?.[dir])
+    return {
+      ports: portRowsFrom(asRecord(it)?.ports),
+      // 缺 dir 段 = 该方向全部来源放行,回显为「全部来源」而非一条空规则(空规则保存会丢语义)
+      peers: raw.length ? raw.map(peerToForm) : [emptyPeer('all')],
+    }
+  })
 }
 /** 解析既有对象 → 表单（不支持的字段交给 collectLossy 告警，不静默改写） */
 function parseObj(obj: Record<string, unknown>): FormState {
@@ -214,15 +239,15 @@ function parseObj(obj: Record<string, unknown>): FormState {
   const declared = asArray(spec.policyTypes).filter((x): x is PolicyType => x === 'Ingress' || x === 'Egress')
   // policyTypes 在 API 里可省略（由 rules 是否存在推断）：省略时按规则回填勾选，否则保存会把规则丢掉
   const policyTypes = POLICY_TYPES.filter(
-    pt => declared.includes(pt) || asArray(spec[`${pt.toLowerCase()}Rules`]).length > 0,
+    pt => declared.includes(pt) || asArray(spec[pt.toLowerCase()]).length > 0,
   )
   return {
     name: typeof metaName === 'string' ? metaName : '',
     podAll: Object.keys(selector).length === 0,
     podLabels: labelsToRows(selector.matchLabels),
     policyTypes,
-    ingress: rulesFrom(spec.ingressRules, 'from'),
-    egress: rulesFrom(spec.egressRules, 'to'),
+    ingress: rulesFrom(spec.ingress, 'from'),
+    egress: rulesFrom(spec.egress, 'to'),
   }
 }
 /** 列出表单不支持、保存会被覆盖丢失的字段（返回 i18n key，渲染时再翻译） */
@@ -259,7 +284,7 @@ function collectLossy(obj: Record<string, unknown>): string[] {
   selector(spec.podSelector)
   for (const pt of POLICY_TYPES) {
     const dir: Direction = pt === 'Ingress' ? 'from' : 'to'
-    for (const it of asArray(spec[`${pt.toLowerCase()}Rules`])) {
+    for (const it of asArray(spec[pt.toLowerCase()])) {
       const rec = asRecord(it)
       if (!rec) {
         set.add('np:lossUnknownRule')
@@ -307,22 +332,29 @@ function peerOf(p: Peer): Record<string, unknown> | null {
   return { namespaceSelector: selectorOf(p.nsLabels), podSelector: selectorOf(p.podLabels) }
 }
 /** 表单 → 请求体 + 校验问题（invalidPorts 为原始输入，调用方翻译） */
-function buildBody(form: FormState, ns: string): { body: Record<string, unknown>; invalidPorts: string[] } {
+function buildBody(form: FormState, ns: string): { body: Record<string, unknown>; invalidPorts: string[]; invalidCidr: boolean } {
   const spec: Record<string, unknown> = {}
   if (form.policyTypes.length) spec.policyTypes = [...form.policyTypes]
   spec.podSelector = form.podAll ? {} : selectorOf(form.podLabels)
   const invalidPorts: string[] = []
+  // ipBlock 空 CIDR：peerOf 会静默丢该来源→from 整段省略=放行所有来源，
+  // 安全语义反转；必须进 errors 拦保存，不许悄悄写成 allow-all
+  let invalidCidr = false
   for (const pt of POLICY_TYPES) {
     if (!form.policyTypes.includes(pt)) continue
     const dir: Direction = pt === 'Ingress' ? 'from' : 'to'
-    spec[`${pt.toLowerCase()}Rules`] = (pt === 'Ingress' ? form.ingress : form.egress).map(r => {
+    spec[pt.toLowerCase()] = (pt === 'Ingress' ? form.ingress : form.egress).map(r => {
       const rule: Record<string, unknown> = {}
       const { ports, invalid } = portsOf(r.ports)
       invalidPorts.push(...invalid)
       if (ports.length) rule.ports = ports
-      const peers = r.peers
-        .map(peerOf)
-        .filter((p): p is Record<string, unknown> => p !== null)
+      // 「全部来源」在 K8s 里的合法表达是整段省略 from/to——写出空 peer {} 会被 API 判
+      // "must specify a peer"(422);其余来源逐条生成,全被过滤掉时同样省略该段
+      const hasAll = r.peers.some(p => p.kind === 'all')
+      if (r.peers.some(p => p.kind === 'ipBlock' && !p.cidr.trim())) invalidCidr = true
+      const peers = hasAll
+        ? []
+        : r.peers.map(peerOf).filter((p): p is Record<string, unknown> => p !== null)
       if (peers.length) rule[dir] = peers
       return rule
     })
@@ -335,6 +367,7 @@ function buildBody(form: FormState, ns: string): { body: Record<string, unknown>
       spec,
     },
     invalidPorts,
+    invalidCidr,
   }
 }
 
@@ -513,6 +546,7 @@ function PortsEditor({ rows, onChange }: { rows: PortRow[]; onChange: (next: Por
             <SelectContent>
               <SelectItem value="TCP">TCP</SelectItem>
               <SelectItem value="UDP">UDP</SelectItem>
+              <SelectItem value="SCTP">SCTP</SelectItem>
             </SelectContent>
           </Select>
           <Input
@@ -537,7 +571,7 @@ function RuleSection({
   onChange,
 }: {
   title: string
-  /** 无规则 = 该方向全拒的红色提示 */
+  /** 无规则 = 该方向全拒的 caution 提示（这是合法的保守配置而非表单错误，不用报错红） */
   denyHint: string
   peerTitle: string
   peerEmptyHint: string
@@ -552,7 +586,7 @@ function RuleSection({
         <span className="text-[13px] font-medium">{title}</span>
         <RowButton label={t('np:addRule')} onClick={() => onChange([...rules, emptyRule()])} />
       </div>
-      {rules.length === 0 && <p className="text-[13px] text-destructive">{denyHint}</p>}
+      {rules.length === 0 && <p className="text-[13px] text-caution">{denyHint}</p>}
       {rules.map((r, i) => (
         <div key={i} className="space-y-2 rounded-md border p-2">
           <div className="flex items-center gap-2">
@@ -586,7 +620,7 @@ export function NetworkPolicyEditor({
   name,
   obj,
   allowed,
-  onSaved,
+  reason,
 }: {
   cluster: string
   ns: string
@@ -595,7 +629,8 @@ export function NetworkPolicyEditor({
   /** 既有 NetworkPolicy 裸对象；缺省 = 新建模式 */
   obj?: Record<string, unknown>
   allowed: boolean
-  onSaved?: () => void
+  /** 禁用原因点名文案（调用方 deniedReason 派生） */
+  reason?: string
 }) {
   const t = useT()
   const queryClient = useQueryClient()
@@ -603,29 +638,40 @@ export function NetworkPolicyEditor({
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
   const [form, setForm] = useState<FormState>(defaultForm)
+  // 名称错误的显形门控：首次编辑名称或尝试过保存之前不预先挂红字（首屏不是报错现场）
+  const [nameDirty, setNameDirty] = useState(false)
+  const [submitAttempted, setSubmitAttempted] = useState(false)
 
   const isEdit = obj !== undefined
 
   // 打开瞬间才回填（不用 effect 跟随 obj 身份变化）：编辑中途 watch/refetch 不能把用户已改的表单冲掉
+  const baseRvRef = useRef('')
   const openEditor = () => {
     const next = obj ? parseObj(obj) : defaultForm()
     if (obj && name) next.name = name
     setForm(next)
+    setNameDirty(false)
+    setSubmitAttempted(false)
+    // 乐观锁凭据=表单所属版本：save 现取最新 RV 会静默覆盖并发编辑者的规则
+    baseRvRef.current = (obj?.metadata as { resourceVersion?: string } | undefined)?.resourceVersion ?? ''
     setConfirm(false)
     setOpen(true)
   }
 
-  const { body, invalidPorts } = useMemo(() => buildBody(form, ns), [form, ns])
+  const { body, invalidPorts, invalidCidr } = useMemo(() => buildBody(form, ns), [form, ns])
   const yamlText = useMemo(() => {
     const { inline, block } = dumpNode(body, '')
     return [...(inline ? [inline] : []), ...block].join('\n') + '\n'
   }, [body])
   const warnings = useMemo(() => (obj ? collectLossy(obj) : []), [obj])
 
-  const errors = [
-    ...(!NAME_RE.test(form.name.trim()) || form.name.trim().length > 253 ? [t('np:invalidName')] : []),
-    ...invalidPorts.map(v => tf('np:invalidPort', { value: v })),
-  ]
+  const yamlLines = useHighlightedCode(yamlText, 'yaml')
+  const nameTrimmed = form.name.trim()
+  const nameError = !NAME_RE.test(nameTrimmed) || nameTrimmed.length > 253 ? t('np:invalidName') : ''
+  // 名称错误显示在名称框正下方（见表单区），不进右侧错误块；保存拦截仍用完整 errors
+  const showNameError = !isEdit && !!nameError && (nameDirty || submitAttempted)
+  const portErrors = invalidPorts.map(v => tf('np:invalidPort', { value: v }))
+  const errors = [...(nameError ? [nameError] : []), ...portErrors, ...(invalidCidr ? [t('np:cidrRequired')] : [])]
   const path = itemPath(NP_DEF, ns, form.name.trim() || '-')
 
   // 预设都只改 podSelector + policyTypes + ingress，命名空间/名称留给用户
@@ -653,18 +699,18 @@ export function NetworkPolicyEditor({
     setBusy(true)
     try {
       if (isEdit) {
-        // 表单不带 resourceVersion：保存前取服务端最新值，避免覆盖他人刚做的改动；
-        // PUT 是整体替换，labels/annotations 表单不管 → 从服务端现值带过去，不静默丢
+        // 表单值来自打开时的对象：RV 用定格值而非现取值，他人已改 → 409 冲突提示；
+        // GET 仍负责 metadata 透传（仅去 managedFields），ownerReferences/finalizers 不丢
         const cur = await get<K8sObject>(cluster, path)
-        const { labels, annotations } = cur.metadata
+        const { managedFields: _mf, ...meta } = cur.metadata as unknown as Record<string, unknown>
+        void _mf
         await putObject(cluster, path, {
           ...body,
           metadata: {
-            ...(labels ? { labels } : {}),
-            ...(annotations ? { annotations } : {}),
+            ...meta,
             name: cur.metadata.name,
             namespace: ns,
-            resourceVersion: cur.metadata.resourceVersion,
+            resourceVersion: baseRvRef.current || cur.metadata.resourceVersion,
           },
         } as unknown as K8sObject, 'NetworkPolicy 表单保存')
         toast.success(tf('np:savedUpdate', { name: cur.metadata.name }))
@@ -675,7 +721,6 @@ export function NetworkPolicyEditor({
       queryClient.invalidateQueries({ queryKey: ['yaml', cluster, path] })
       setConfirm(false)
       setOpen(false)
-      onSaved?.()
     } catch (e) {
       const detail = e instanceof ApiError && e.isConflict ? t('np:conflict') : e instanceof Error ? e.message : String(e)
       toast.error(tf('np:saveFailed', { error: detail }))
@@ -686,7 +731,7 @@ export function NetworkPolicyEditor({
 
   return (
     <>
-      <GatedButton allowed={allowed} variant="outline" onClick={openEditor}>
+      <GatedButton allowed={allowed} reason={reason} variant="outline" onClick={openEditor}>
         <ShieldCheck />
         {isEdit ? t('np:edit') : t('np:create')}
       </GatedButton>
@@ -728,8 +773,12 @@ export function NetworkPolicyEditor({
                     className="font-mono text-[13px]"
                     value={form.name}
                     placeholder={t('np:namePlaceholder')}
-                    onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
+                    onChange={e => {
+                      setNameDirty(true)
+                      setForm(f => ({ ...f, name: e.target.value }))
+                    }}
                   />
+                  {showNameError && <p className="text-[13px] text-destructive">{nameError}</p>}
                 </label>
               )}
 
@@ -806,23 +855,32 @@ export function NetworkPolicyEditor({
             </div>
 
             <div className="flex min-h-0 flex-col gap-2 md:sticky md:top-0">
-              <span className="text-[13px] font-medium text-muted-foreground">{t('np:preview')}</span>
               {warnings.length > 0 && (
                 <p className="flex gap-1.5 rounded-md border border-caution/40 bg-caution/10 p-2 text-[13px] text-caution">
                   <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
                   <span>{tf('np:lossyWarning', { fields: warnings.map(w => t(w)).join(', ') })}</span>
                 </p>
               )}
-              {errors.length > 0 && (
+              {portErrors.length > 0 && (
                 <ul className="space-y-0.5 rounded-md border border-destructive/40 bg-destructive/10 p-2 text-[13px] text-destructive">
-                  {errors.map(e => (
+                  {portErrors.map(e => (
                     <li key={e}>{e}</li>
                   ))}
                 </ul>
               )}
-              <pre className="max-h-[46vh] overflow-auto rounded-md bg-muted p-2 font-mono text-[13px]">
-                {yamlText}
-              </pre>
+              <CodeBlock size="sm" className="min-h-0">
+                <CodeBlockHeader>
+                  <CodeBlockTitle className="text-xs font-medium text-muted-foreground">{t('np:preview')}</CodeBlockTitle>
+                  <CodeBlockActions>
+                    <CodeBlockCopyButton value={yamlText} />
+                  </CodeBlockActions>
+                </CodeBlockHeader>
+                <CodeBlockContent wrap className="max-h-[46vh]">
+                  {yamlLines.map((line, i) => (
+                    <CodeBlockLine key={i}>{line}</CodeBlockLine>
+                  ))}
+                </CodeBlockContent>
+              </CodeBlock>
             </div>
           </div>
 
@@ -834,7 +892,13 @@ export function NetworkPolicyEditor({
               allowed={allowed}
               variant="default"
               busy={busy}
-              onClick={() => (errors.length ? toast.error(errors[0]!) : setConfirm(true))}
+              onClick={() => {
+                if (errors.length) {
+                  // 尝试保存即视为交互完成：名称错误就地显形，错误清单仍走 toast
+                  setSubmitAttempted(true)
+                  toast.error(errors[0]!)
+                } else setConfirm(true)
+              }}
             >
               {busy && <Loader2 className="animate-spin" />}
               {t('np:save')}

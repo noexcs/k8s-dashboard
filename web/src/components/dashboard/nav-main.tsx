@@ -28,16 +28,16 @@ export function NavMain() {
       <SidebarGroupContent>
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton asChild isActive={pathname === `/c/${cluster}`}>
-              <NavLink to={`/c/${cluster}`}>
+            <SidebarMenuButton asChild isActive={pathname === `/c/${encodeURIComponent(cluster ?? '')}`}>
+              <NavLink to={`/c/${encodeURIComponent(cluster ?? '')}`}>
                 <LayoutDashboard />
                 <span>{t('ui:overview')}</span>
               </NavLink>
             </SidebarMenuButton>
           </SidebarMenuItem>
           <SidebarMenuItem>
-            <SidebarMenuButton asChild isActive={pathname === `/c/${cluster}/ai`}>
-              <NavLink to={`/c/${cluster}/ai`}>
+            <SidebarMenuButton asChild isActive={pathname === `/c/${encodeURIComponent(cluster ?? '')}/ai`}>
+              <NavLink to={`/c/${encodeURIComponent(cluster ?? '')}/ai`}>
                 <MessageSquare />
                 <span>{t('ui:aiAssistant')}</span>
               </NavLink>
@@ -45,8 +45,8 @@ export function NavMain() {
           </SidebarMenuItem>
           {/* 变更审计紧跟 AI 入口：AI 写权限的责任闭环入口放最显眼处 */}
           <SidebarMenuItem>
-            <SidebarMenuButton asChild isActive={pathname === `/c/${cluster}/audit`}>
-              <NavLink to={`/c/${cluster}/audit`}>
+            <SidebarMenuButton asChild isActive={pathname === `/c/${encodeURIComponent(cluster ?? '')}/audit`}>
+              <NavLink to={`/c/${encodeURIComponent(cluster ?? '')}/audit`}>
                 <History />
                 <span>{t('audit:nav')}</span>
               </NavLink>
@@ -54,8 +54,8 @@ export function NavMain() {
           </SidebarMenuItem>
           <SidebarMenuItem>
             {/* 交接页是巡检动线的延伸：身在 /handover/:id 时侧栏须保持「巡检」高亮（导航语境连续） */}
-            <SidebarMenuButton asChild isActive={pathname === `/c/${cluster}/inspect` || pathname.startsWith(`/c/${cluster}/handover/`)}>
-              <NavLink to={`/c/${cluster}/inspect`}>
+            <SidebarMenuButton asChild isActive={pathname === `/c/${encodeURIComponent(cluster ?? '')}/inspect` || pathname.startsWith(`/c/${encodeURIComponent(cluster ?? '')}/handover/`)}>
+              <NavLink to={`/c/${encodeURIComponent(cluster ?? '')}/inspect`}>
                 <Radar />
                 <span>{t('inspect:nav')}</span>
               </NavLink>

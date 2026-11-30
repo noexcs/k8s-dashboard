@@ -33,6 +33,8 @@ import { ChartsTab, RepositoriesTab } from './RepoChartsTab'
 import { InstallChartDialog, type HelmDialogTarget } from './InstallChartDialog'
 import type { K8sObject } from '@/api/types'
 import { fmtTime, shortTime } from '@/lib/format'
+import { LIST_GRID_HEADER, LIST_GRID_ROW } from '@/lib/listGrid'
+import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 import { useHighlightedCode } from '@/hooks/use-highlighted-code'
 import { Button } from '@/components/ui/button'
@@ -64,6 +66,10 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+
+// grid 列模板（布局专属，表头/行样式统一走 lib/listGrid 共享常量）
+const REL_COLS = 'grid-cols-[minmax(160px,1.4fr)_minmax(110px,1fr)_minmax(120px,1.2fr)_90px_minmax(110px,0.9fr)_56px_110px_64px]'
+const HIST_COLS = 'grid-cols-[64px_minmax(120px,1fr)_minmax(160px,1.4fr)_150px_90px]'
 
 const POLL_MS = 30_000
 
@@ -137,7 +143,7 @@ function HelmListPage({ cluster }: { cluster: string }) {
   // 「升级」对话框复用 InstallChartDialog（upgrade 模式）；成功后刷新列表
   const [upgradeTarget, setUpgradeTarget] = useState<HelmDialogTarget | null>(null)
 
-  const { data: nsData } = useQuery({
+  const { data: nsData, isError: nsListFailed } = useQuery({
     queryKey: ['namespaces', cluster],
     queryFn: () => list<K8sObject>(cluster, namespacesPath),
     staleTime: 60_000,
@@ -178,6 +184,11 @@ function HelmListPage({ cluster }: { cluster: string }) {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">{t('sys:allNamespaces')}</SelectItem>
+                {/* 同 InstallChartDialog——403 时下拉只剩「所有命名空间」,
+                    单 ns 筛选不可选且无解释 */}
+                {nsListFailed && (
+                  <div className="px-2 py-1.5 text-xs text-caution">{t('shell:nsListFailed')}</div>
+                )}
                 {namespaces.map(n => (
                   <SelectItem key={n} value={n}>
                     {n}
@@ -199,7 +210,9 @@ function HelmListPage({ cluster }: { cluster: string }) {
             variant="outline"
             className="shrink-0"
             onClick={() => {
-              void refetch().then(() => queryClient.invalidateQueries({ queryKey: ['helm-releases', cluster] }))
+              // refetch 已落数据,再 invalidate 同一 active key 会对同 query
+              // 触发第二次全量 helm list(tailnet 实测单跑 30-65s)——刷新等待与后端负载翻倍
+              void queryClient.invalidateQueries({ queryKey: ['helm-releases', cluster] })
             }}
             disabled={isFetching}
           >
@@ -221,18 +234,19 @@ function HelmListPage({ cluster }: { cluster: string }) {
         </Alert>
       )}
 
-      <div className="min-h-0 flex-1 overflow-auto rounded-lg border bg-card">
+      {/* 列模板留在本页（布局专属），表头/行样式走 LIST_GRID_*（与 ResourceDataTable 底座同源）；
+          不包 card 壳——资源列表都是裸列表，空态/骨架同口径 */}
+      <div className="min-h-0 flex-1 overflow-auto">
         {isLoading ? (
-          <div className="flex h-full min-h-32 items-center justify-center gap-2 text-[13px] text-muted-foreground">
-            <Loader2 className="size-4 animate-spin" />
-            {t('sys:loadingSlow')}
-          </div>
-        ) : visible.length === 0 ? (
-          <div className="flex h-full min-h-32 items-center justify-center p-8 text-center text-[13px] text-muted-foreground">
-            {filter ? t('sys:noMatchingRelease') : t('sys:noReleasesInNs')}
+          <div className="space-y-2 rounded-lg border bg-card p-3 motion-safe:transition-opacity motion-safe:duration-100">
+            <Skeleton className="h-5 w-full" />
+            <Skeleton className="h-5 w-11/12" />
+            <Skeleton className="h-5 w-5/6" />
+            <Skeleton className="h-5 w-2/3" />
           </div>
         ) : (
-          <div className="grid h-8 grid-cols-[minmax(160px,1.4fr)_minmax(110px,1fr)_minmax(120px,1.2fr)_90px_minmax(110px,0.9fr)_56px_110px_64px] items-center gap-2 border-b bg-muted/40 px-3 text-[13px] font-medium text-muted-foreground">
+          <>
+          <div className={cn('grid', REL_COLS, LIST_GRID_HEADER)}>
             <span>{t('sys:colName')}</span>
             <span>{t('sys:colNamespace')}</span>
             <span>{t('helm:colChart')}</span>
@@ -242,17 +256,21 @@ function HelmListPage({ cluster }: { cluster: string }) {
             <span>{t('sys:colUpdated')}</span>
             <span className="text-right">{t('helm:colAction')}</span>
           </div>
-        )}
-        {visible.map(r => (
+          {visible.length === 0 && (
+            <div className="py-8 text-center text-sm text-muted-foreground">
+              {filter ? t('sys:noMatchingRelease') : t('sys:noReleasesInNs')}
+            </div>
+          )}
+          {visible.map(r => (
           <div
             key={`${r.namespace}/${r.name}`}
             role="button"
             tabIndex={0}
-            onClick={() => navigate(`/c/${cluster}/helm/${r.namespace}/${r.name}`)}
+            onClick={() => navigate(`/c/${encodeURIComponent(cluster ?? '')}/helm/${encodeURIComponent(r.namespace)}/${encodeURIComponent(r.name)}`)}
             onKeyDown={e => {
-              if (e.key === 'Enter') navigate(`/c/${cluster}/helm/${r.namespace}/${r.name}`)
+              if (e.key === 'Enter') navigate(`/c/${encodeURIComponent(cluster ?? '')}/helm/${encodeURIComponent(r.namespace)}/${encodeURIComponent(r.name)}`)
             }}
-            className="grid h-8 cursor-pointer grid-cols-[minmax(160px,1.4fr)_minmax(110px,1fr)_minmax(120px,1.2fr)_90px_minmax(110px,0.9fr)_56px_110px_64px] items-center gap-2 border-b border-border/40 px-3 text-[13px] transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+            className={cn('grid cursor-pointer', REL_COLS, LIST_GRID_ROW, 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40')}
           >
             <span className="truncate font-medium" title={r.name}>
               {r.name}
@@ -291,7 +309,9 @@ function HelmListPage({ cluster }: { cluster: string }) {
               </Button>
             </span>
           </div>
-        ))}
+          ))}
+          </>
+        )}
       </div>
 
       {upgradeTarget && (
@@ -322,7 +342,26 @@ function HelmDetailPage({ cluster, ns, name }: { cluster: string; ns: string; na
   const [busy, setBusy] = useState(false)
   // waitForAction 最长等 5 分钟：等待期间离开页面（卸载）后不得再 setBusy/toast/navigate
   const mounted = useRef(true)
-  useEffect(() => () => { mounted.current = false }, [])
+  // 卸载同时 abort 在途轮询本体——mounted 门只拦 setState，拦不住 3s×100 的请求循环
+  const waitCtl = useRef<AbortController | null>(null)
+  // (P2):mounted 布尔挡不住「同实例路由复用」——cleanup 后 setup 立刻置回 true,
+  // 旧动作续体照样过闸。身份闸记录当前 (cluster,ns,name),续体只认出生地
+  const identRef = useRef(`${cluster}|${ns}|${name}`)
+  identRef.current = `${cluster}|${ns}|${name}`
+  useEffect(() => {
+    // 必须每次挂载复位：StrictMode dev 双挂载走 setup→cleanup(false)→setup，
+    // 只有初始 useRef(true) 则第二次 setup 后终身 false——dev 里卸载/回滚的
+    // toast/轮询/返回列表全被门吞掉，按钮还卡忙态（finally 同样过不了门）
+    // deps 补 route 参数——uninstall/rollback（上限 5 分钟）中途切集群/换
+    // release,旧动作的收敛轮询必须被 cleanup abort+关门,否则新页面弹旧 release
+    // toast 且 navigate 劫持到旧集群路由
+    mounted.current = true
+    waitCtl.current = new AbortController()
+    return () => {
+      mounted.current = false
+      waitCtl.current?.abort()
+    }
+  }, [cluster, ns, name])
 
   const { data: release, isLoading, error, refetch } = useQuery({
     queryKey: ['helm-release', cluster, ns, name],
@@ -330,7 +369,9 @@ function HelmDetailPage({ cluster, ns, name }: { cluster: string; ns: string; na
     retry: false,
   })
 
-  const { data: historyData } = useQuery({
+  // error 此前未解构——失败=空数组→回滚钮禁用且 title 断言「只有一个修订」、
+  // History tab 渲染空表,把「查不了」谎报成事实陈述(违背全仓「失败不是空」三态口径)
+  const { data: historyData, error: historyError } = useQuery({
     queryKey: ['helm-history', cluster, ns, name],
     queryFn: () => getReleaseHistory(cluster, ns, name),
     retry: false,
@@ -363,7 +404,7 @@ function HelmDetailPage({ cluster, ns, name }: { cluster: string; ns: string; na
           <Button variant="outline" onClick={() => void refetch()}>
             {t('sys:retry')}
           </Button>
-          <Button onClick={() => navigate(`/c/${cluster}/helm`)}>
+          <Button onClick={() => navigate(`/c/${encodeURIComponent(cluster ?? '')}/helm`)}>
             {t('sys:backToList')}
           </Button>
         </div>
@@ -374,24 +415,33 @@ function HelmDetailPage({ cluster, ns, name }: { cluster: string; ns: string; na
   const doUninstall = async () => {
     setConfirmUninstall(false)
     setBusy(true)
+    // (P2):出生身份——对话框首行即关无模态保护,202 在途(tailnet 实测 30-65s)
+    // 切集群不重挂组件,旧续体过 mounted 门→新页面弹旧 release toast→拿新 waitCtl 的
+    // 未 abort signal 起跑 5min 孤儿轮询→navigate 用旧闭包把用户劫持回 A 列表。
+    //  只封了轮询阶段子集,这里封全链
+    const ident = identRef.current
+    const mine = () => mounted.current && identRef.current === ident
     try {
       await uninstallRelease(cluster, ns, name)
-      if (!mounted.current) return
+      if (!mine()) return
       toast.info(tf('sys:uninstalling', { name }))
-      const s = await waitForAction(cluster, name, 'uninstall', 5 * 60_000)
-      if (!mounted.current) return
+      const s = await waitForAction(cluster, name, 'uninstall', ns, 5 * 60_000, undefined, waitCtl.current?.signal)
+      if (!mine()) return
       if (s.status === 'success') {
         toast.success(tf('sys:uninstalled', { name }))
         refreshAll()
-        navigate(`/c/${cluster}/helm`)
+        navigate(`/c/${encodeURIComponent(cluster ?? '')}/helm`)
       } else {
         toast.error(tf('sys:uninstallFailed', { msg: s.message ?? t('sys:unknownError') }))
       }
     } catch (e) {
-      if (!mounted.current) return
+      //  补 deps 后切集群 cleanup 会 abort 在途轮询——同实例复用时 catch 续体
+      // 跑在新页面(mounted 已回 true),内部 AbortError 不得以红 toast 贴新页面
+      if (e instanceof DOMException && e.name === 'AbortError') return
+      if (!mine()) return
       toast.error(e instanceof Error ? e.message : String(e))
     } finally {
-      if (mounted.current) {
+      if (mine()) {
         setBusy(false)
         refreshAll()
       }
@@ -401,22 +451,25 @@ function HelmDetailPage({ cluster, ns, name }: { cluster: string; ns: string; na
   const doRollback = async (revision: number) => {
     setRollbackOpen(false)
     setBusy(true)
+    const ident = identRef.current // 同卸载,身份闸封全链
+    const mine = () => mounted.current && identRef.current === ident
     try {
       await rollbackRelease(cluster, ns, name, revision)
-      if (!mounted.current) return
+      if (!mine()) return
       toast.info(tf('sys:rollingBack', { name, rev: revision }))
-      const s = await waitForAction(cluster, name, 'rollback', 5 * 60_000)
-      if (!mounted.current) return
+      const s = await waitForAction(cluster, name, 'rollback', ns, 5 * 60_000, undefined, waitCtl.current?.signal)
+      if (!mine()) return
       if (s.status === 'success') {
         toast.success(tf('sys:rolledBack', { rev: revision }))
       } else {
         toast.error(tf('sys:rollbackFailed', { msg: s.message ?? t('sys:unknownError') }))
       }
     } catch (e) {
-      if (!mounted.current) return
+      if (e instanceof DOMException && e.name === 'AbortError') return
+      if (!mine()) return
       toast.error(e instanceof Error ? e.message : String(e))
     } finally {
-      if (mounted.current) {
+      if (mine()) {
         setBusy(false)
         refreshAll()
       }
@@ -431,7 +484,7 @@ function HelmDetailPage({ cluster, ns, name }: { cluster: string; ns: string; na
           variant="ghost"
           size="icon"
           className="shrink-0"
-          onClick={() => navigate(`/c/${cluster}/helm`)}
+          onClick={() => navigate(`/c/${encodeURIComponent(cluster ?? '')}/helm`)}
           title={t('sys:backToList')}
         >
           <ChevronLeft className="size-4" />
@@ -443,10 +496,12 @@ function HelmDetailPage({ cluster, ns, name }: { cluster: string; ns: string; na
           {release.chart?.metadata?.version} · {tf('sys:revN', { n: release.version })}
         </span>
         <div className="ml-auto flex items-center gap-2">
+          {/* data 在场就不禁——成功读到的历史被一次 refreshAll 失败掀掉钮、
+              谎称「读取失败」（History tab 全表在屏，两套矛盾叙述；头部钮是修订选择器唯一入口） */}
           <Button
             variant="outline"
             disabled={busy || history.length < 2}
-            title={history.length < 2 ? t('sys:onlyOneRevision') : t('sys:rollbackToHistory')}
+            title={history.length < 2 ? (historyError ? t('sys:historyFailed') : t('sys:onlyOneRevision')) : t('sys:rollbackToHistory')}
             onClick={() => setRollbackOpen(true)}
           >
             <RotateCcw className="size-3" />
@@ -500,8 +555,8 @@ function HelmDetailPage({ cluster, ns, name }: { cluster: string; ns: string; na
         </TabsContent>
 
         <TabsContent value="history" className="mt-2 min-w-0 flex-1">
-          <div className="overflow-hidden rounded-lg border bg-card">
-            <div className="grid h-8 grid-cols-[64px_minmax(120px,1fr)_minmax(160px,1.4fr)_150px_90px] items-center gap-2 border-b bg-muted/40 px-3 text-[13px] font-medium text-muted-foreground">
+          <div>
+            <div className={cn('grid', HIST_COLS, LIST_GRID_HEADER)}>
               <span>{t('sys:colRevision')}</span>
               <span>{t('sys:colStatus')}</span>
               <span>{t('sys:colDescription')}</span>
@@ -511,7 +566,7 @@ function HelmDetailPage({ cluster, ns, name }: { cluster: string; ns: string; na
             {history.map(h => (
               <div
                 key={h.version}
-                className="grid h-8 grid-cols-[64px_minmax(120px,1fr)_minmax(160px,1.4fr)_150px_90px] items-center gap-2 border-b border-border/40 px-3 text-[13px] last:border-b-0"
+                className={cn('grid last:border-b-0', HIST_COLS, LIST_GRID_ROW)}
               >
                 <span className="font-medium tabular-nums">
                   {h.version}
@@ -543,7 +598,9 @@ function HelmDetailPage({ cluster, ns, name }: { cluster: string; ns: string; na
                 </span>
               </div>
             ))}
-            {history.length === 0 && <div className="p-8 text-center text-[13px] text-muted-foreground">{t('sys:noHistory')}</div>}
+            {history.length === 0 && (
+              <div className="p-8 text-center text-[13px] text-muted-foreground">{historyError ? t('sys:historyFailed') : t('sys:noHistory')}</div>
+            )}
           </div>
         </TabsContent>
       </Tabs>

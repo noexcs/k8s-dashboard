@@ -8,9 +8,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -25,3 +30,53 @@ jobs:
         run: |
           npm ci
           npm run build
+
+      - name: Design tokens
+        working-directory: web
+        # parity/adapter 取值闸此前只在文档承诺、任何 CI 都不跑——改值可无闸合并
+        run: npm run tokens:test
+
+      - name: Lint
+        working-directory: web
+        # 与 ai-exec.yml 口径对齐（error 级已清零；warning 不挡）
+        run: npm run lint
+
+      - name: Test (含覆盖率防退化闸)
+        working-directory: web
+        run: npm run test:cov
+
+      - name: Audit (生产依赖高危)
+        working-directory: web
+        run: npm audit --omit=dev --audit-level=high
+
+  image:
+    # 镜像构建链冒烟——Dockerfile.local 复制面/前端产物/ai-exec 排除面此前零覆盖
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build offline image
+        run: docker build -f Dockerfile.local -t k8s-dash:ci .
+
+      - name: Build release image (digest-pinned bases)
+        # 发布 Dockerfile 的钉版 base(alpine:3.24.4/golang:1.27.3/
+        # node:22)tag+digest 此前无任何验证方,CI 有网即成事实闸
+        run: docker build -f Dockerfile -t k8s-dash:rel .
+
+      - name: Assert image contents
+        # 断言对两 tag 循环——rel 不止「建得成」,
+        # 运行面 node ≥ ai-exec engines(22.19)也成事实闸(Dockerfile:69 注释的
+        # apk nodejs 版本断言由 CI 验证);awk 单独成段避 shell 引号嵌套
+        run: |
+          for IMG in k8s-dash:ci k8s-dash:rel; do
+            docker run --rm --entrypoint sh "$IMG" -c '
+              test -x /headlamp/headlamp-server &&
+              test -x /headlamp/entrypoint.sh &&
+              test -f /headlamp/frontend/index.html &&
+              test -d /opt/ai-exec/lib &&
+              ! ls /opt/ai-exec/lib/*.test.js >/dev/null 2>&1
+            '
+            docker run --rm --entrypoint node "$IMG" -p 'process.versions.node' |
+              awk -F. '{exit ($1 > 22 || ($1 == 22 && $2 >= 19)) ? 0 : 1}'
+          done

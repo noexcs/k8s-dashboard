@@ -11,7 +11,7 @@
 //   - 除 data/binaryData/stringData 外的所有字段（type、labels、annotations、immutable…）
 //     从服务端最新对象原样 merge，表单不碰不丢；
 //   - immutable=true 的资源 API 上就拒改，编辑无意义 → 触发按钮禁用并说明要先删重建。
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, FileText, Lock, Loader2, Plus, X } from 'lucide-react'
 import { stringify } from 'yaml'
@@ -19,7 +19,10 @@ import { toast } from 'sonner'
 import { ApiError, get, putObject } from '@/api/client'
 import type { K8sObject } from '@/api/types'
 import { tf, useT } from '@/i18n'
-import { itemPath } from '@/resources/registry'
+import { usePermissions, type PermissionCheck } from '@/hooks/usePermissions'
+import { itemPath, RESOURCE_MAP } from '@/resources/registry'
+import type { ConfigConsumer, ConfigConsumersState } from './ConfigConsumers'
+import { ROLLOUT_RESTARTABLE, restartWorkloadRollout } from './WorkloadActions'
 import { GatedButton } from '@/components/GatedButton'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -110,8 +113,24 @@ function decodeText(raw: string): { text: string; bytes: number } | { bytes: num
     // U+FFFD（非法 UTF-8 序列）+ 除 \t\n\r 外的 C0/C1 控制字符
     if (cp === 0xfffd || (cp < 32 && cp !== 9 && cp !== 10 && cp !== 13) || (cp >= 0x7f && cp <= 0x9f)) bad++
   }
-  // 双条件：少量 U+FFFD 不算二进制（正常文本里也可能混一个），成规模的乱码才判二进制
+  // 分块重写时曾删掉双条件闸,往返校验不覆盖它——无损 UTF-8 的控制字符流
+  // (0x0D 被 textarea 归一成 LF,保存即静默改写原字节)从只读转成可编辑。恢复于往返校验之前
   if (bad >= 3 && bad / text.length > 0.1) return { bytes: buf.length }
+  // CR 不进 bad 计数(合法文本组件常有 CRLF),往返校验也过——但 textarea 的
+  // value 净化把 CR/CRLF 归一成 LF,编辑弹窗「不动内容直接保存」即静默抹掉所有 \r。
+  // 含 CR 的值转只读行(raw 原样带过),注释点名的场景到这里才算真覆盖
+  if (text.includes('\r')) return { bytes: buf.length }
+  // 往返校验兜底：1-2 个坏字节的短值过得了双条件，但解码已损失——
+  // 保存走 stringData 重新编码，原字节被 U+FFFD 改写（下次以 Pod 拉取认证失败才暴露）。
+  // 重新编码与原 base64 不一致 ⇒ 有损 ⇒ 转只读行（raw 原样带过，绝不重新编码）。
+  // 分块累积：整体 String.fromCharCode(...bytes) 在 >~120KB 值上爆
+  // RangeError（实参上限），点「编辑」直接静默失效；分块口径同 api/exec.ts:107
+  const bytes = new TextEncoder().encode(text)
+  let bin2 = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    bin2 += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  }
+  if (btoa(bin2) !== raw) return { bytes: buf.length }
   return { text, bytes: buf.length }
 }
 
@@ -127,8 +146,16 @@ function parseObj(kind: 'ConfigMap' | 'Secret', obj: Record<string, unknown>): {
     return { key, raw, bytes }
   })
   if (kind === 'ConfigMap') {
-    // ConfigMap data 即明文，全部可编辑
-    return { rows: strMap(obj.data).map(([key, value]) => newRow(key, value)), roData: [], roBinary: binary }
+    // 含 CR 的值转只读行——textarea 值净化把 CRLF 归一成 LF,编辑后
+    // 保存静默抹掉 \r(Windows 作者配置常见);口径同 Secret 路径 ,
+    // raw=明文原样带回(buildBody 合回 data)
+    const rows: KvRow[] = []
+    const roData: RoRow[] = []
+    for (const [key, value] of strMap(obj.data)) {
+      if (value.includes('\r')) roData.push({ key, raw: value, bytes: new TextEncoder().encode(value).length })
+      else rows.push(newRow(key, value))
+    }
+    return { rows, roData, roBinary: binary }
   }
   const rows: KvRow[] = []
   const roData: RoRow[] = []
@@ -158,11 +185,19 @@ function buildBody(
 ): Record<string, unknown> {
   const body: Record<string, unknown> = { ...base }
   const editable = rows.map(r => ({ key: r.key.trim(), value: r.value })).filter(r => !(r.key === '' && r.value === '')) // 全空行 = 占位行，跳过
-  const data: Record<string, string> = {}
+  // null 原型——键名恰为 '__proto__' 时 {} 表的赋值命中 Object.prototype setter
+  // 被静默丢弃(ConfigMap 键规则允许该名字),PUT 整体替换=该键真删且无报错。
+  //  修了 hasOwn 读侧,这是赋值写侧的另一半
+  const data: Record<string, string> = Object.create(null)
   for (const r of editable) data[r.key] = r.value
   if (kind === 'ConfigMap') {
     // data 由表单完全表达：有行或原本就有 data（表达「清空」意图）才写；stringData 从不写
-    if (editable.length > 0 || base.data !== undefined) body.data = data
+    // 只读的 CR 值原样合回(键不覆盖用户编辑行),否则编辑保存即丢行
+    // 裸 in 命中 Object.prototype——键名恰为 constructor/toString 等的
+    // CR 值行合回被跳过,PUT 整体替换=该键静默删除(比原缺陷更重);hasOwn 同
+    // ca9cf7f format.ts 堵 '1constructor' 的纪律
+    for (const r of roData) if (!Object.hasOwn(data, r.key)) data[r.key] = r.raw
+    if (editable.length > 0 || base.data !== undefined || roData.length > 0) body.data = data
     else delete body.data
     delete body.stringData
   } else {
@@ -186,7 +221,8 @@ export function KeyValueEditor({
   name,
   obj,
   allowed,
-  onSaved,
+  reason,
+  consumers,
 }: {
   cluster: string
   ns: string
@@ -195,7 +231,10 @@ export function KeyValueEditor({
   /** ConfigMap/Secret 裸对象；其他 kind → 组件渲染 null */
   obj: Record<string, unknown>
   allowed: boolean
-  onSaved?: () => void
+  /** 禁用原因点名文案（调用方 deniedReason 派生） */
+  reason?: string
+  /** 消费者索引（详情页传入）：保存确认追加「env 需重启 / 卷走 kubelet 同步」后果行；缺省=不提示 */
+  consumers?: ConfigConsumersState
 }) {
   const t = useT()
   const queryClient = useQueryClient()
@@ -213,12 +252,16 @@ export function KeyValueEditor({
   const path = itemPath(def, ns, name)
 
   // 打开瞬间才回填（不用 effect 跟随 obj 身份变化）：编辑中途 watch/refetch 不能把用户已改的表单冲掉
+  const baseRvRef = useRef('')
   const openEditor = () => {
     if (!kind) return
     const parsed = parseObj(kind, obj)
     setRows(parsed.rows)
     setRoData(parsed.roData)
     setRoBinary(parsed.roBinary)
+    // 乐观锁凭据=表单数据所属版本的 RV：save 时现取的最新 RV 会让 PUT 永远成功，
+    // 并发编辑的后写者静默回退先写者的键，isConflict 分支不可达
+    baseRvRef.current = (obj.metadata as { resourceVersion?: string } | undefined)?.resourceVersion ?? ''
     setConfirm(false)
     setOpen(true)
   }
@@ -255,6 +298,69 @@ export function KeyValueEditor({
     return stringify(buildBody(base, kind, rows, roData), { lineWidth: 0 })
   }, [kind, obj, rows, roData])
 
+  // P2-2 保存后的「重启引用方」快捷动作：确认弹窗已言明 env 不重启不生效，此前用户
+  // 得逐个进消费者手动重启（N 引用方 = 4N+ 击）。只收 ROLLOUT_RESTARTABLE kind（既有
+  // 滚动重启原语适用的 D/STS/DS）；裸 Pod/CronJob 等滚动语义不适用的 kind 不进名单。
+  // 数据未到/失败（impactReady=false 同口径）不提任何引用方数字，动作自然不显示。
+  const restartTargets = useMemo<ConfigConsumer[]>(() => {
+    if (!kind || !consumers || consumers.loading || consumers.error !== null) return []
+    return consumers.workloads.filter(w => ROLLOUT_RESTARTABLE[w.kind] === true && RESOURCE_MAP[w.kind] !== undefined)
+  }, [kind, consumers])
+  // 逐个消费的权限判定：patch 本 kind（restartedAt 注解写回本体的 RBAC 真身，
+  // 同 WorkloadActions.checks[4] 口径）。kind 集合按实际引用方生成，无引用零请求
+  const restartChecks = useMemo<PermissionCheck[]>(() => {
+    const kinds = [...new Set(restartTargets.map(w => w.kind))]
+    return kinds.map(k => {
+      const d = RESOURCE_MAP[k]
+      return { verb: 'patch', group: d.group, version: d.version, resource: d.resource, namespace: ns }
+    })
+  }, [restartTargets, ns])
+  const { can: canPatchKind } = usePermissions(cluster, restartChecks)
+
+  // 串行滚动重启引用方（批量重启同姿势），进度在原 toast 上按 id 原地刷新
+  // 在途旗——toast 动作钮无防重入,连点=同批 workload 叠发重启注解
+  // (每次 PATCH 都推 restartedAt,滚动重启被连环打断);WorkloadActions 用 state busy
+  // 挡钮,此处动作钮在 toast 内拿不到 state 投影,用 ref 同效
+  const restartBusyRef = useRef(false)
+  const restartReferrers = async () => {
+    const targets = restartTargets
+    if (targets.length === 0 || restartBusyRef.current) return
+    restartBusyRef.current = true
+    try {
+    const id = `kv-restart-${ns}-${name}`
+    let done = 0
+    let skipped = 0
+    let failed = 0
+    toast.loading(tf('kv:restartProgress', { done: 0, total: targets.length }), { id })
+    for (const w of targets) {
+      const d = RESOURCE_MAP[w.kind]
+      const chk = restartChecks.find(c => c.group === d.group && c.resource === d.resource)
+      if (!chk || !canPatchKind(chk)) {
+        skipped++
+      } else {
+        try {
+          await restartWorkloadRollout(cluster, itemPath(d, w.ns, w.name), `${kind} 变更后滚动重启引用方`)
+          done++
+        } catch {
+          failed++
+        }
+      }
+      toast.loading(tf('kv:restartProgress', { done: done + skipped + failed, total: targets.length }), { id })
+    }
+    const rest = [
+      skipped > 0 ? tf('kv:restartSkippedN', { n: skipped }) : null,
+      failed > 0 ? tf('kv:restartFailedN', { n: failed }) : null,
+    ]
+      .filter(Boolean)
+      .join(' · ')
+    if (failed > 0) toast.error(tf('kv:restartPartial', { done, total: targets.length, rest }), { id })
+    else if (skipped > 0) toast.info(tf('kv:restartPartial', { done, total: targets.length, rest }), { id })
+    else toast.success(tf('kv:restartDone', { n: done }), { id })
+    } finally {
+      restartBusyRef.current = false
+    }
+  }
+
   const save = async () => {
     if (!kind) return
     setBusy(true)
@@ -264,12 +370,20 @@ export function KeyValueEditor({
       const cur = await get<K8sObject>(cluster, path)
       const base = { ...(cur as unknown as Record<string, unknown>) }
       delete base.status // 只读汇总字段，不必回传
+      // RV 用打开时的定格值：服务端已变（他人保存）→ 409 → 下面的 isConflict 分支
+      // 如实提示；GET 仍负责非表单字段（type/labels/未编辑键）的合并
+      base.metadata = { ...(base.metadata as object ?? {}), resourceVersion: baseRvRef.current }
       await putObject(cluster, path, buildBody(base, kind, rows, roData) as unknown as K8sObject, `${kind} 键值编辑保存`)
-      toast.success(tf('kv:saved', { name }))
+      // 有可重启引用方才挂动作（诚实原则：没有可作用对象就不演快捷）；权限细节点击时才点名
+      toast.success(
+        tf('kv:saved', { name }),
+        restartTargets.length > 0
+          ? { action: { label: t('kv:restartAction'), onClick: () => void restartReferrers() } }
+          : undefined,
+      )
       queryClient.invalidateQueries({ queryKey: ['yaml', cluster, path] })
       setConfirm(false)
       setOpen(false)
-      onSaved?.()
     } catch (e) {
       const detail = e instanceof ApiError && e.isConflict ? t('kv:conflict') : e instanceof Error ? e.message : String(e)
       toast.error(tf('kv:saveFailed', { error: detail }))
@@ -280,14 +394,21 @@ export function KeyValueEditor({
 
   if (!kind) return null
 
+  // 保存影响面（P1#3）：env/envFrom 的值注入后不随保存更新（要重启 Pod），卷挂载由
+  // kubelet 同步。数据未到/失败时不提——没有确证数字就一个引用都不说。
+  const impactReady = consumers != null && !consumers.loading && consumers.error === null
+  const nEnv = impactReady ? consumers!.workloads.filter(w => w.methods.includes('env') || w.methods.includes('envFrom')).length : 0
+  const nVol = impactReady ? consumers!.workloads.filter(w => w.methods.includes('volume')).length : 0
+
   const Icon = kind === 'Secret' ? Lock : FileText
   const saveClick = () => {
     if (errors.length) {
       toast.error(errors[0]!)
       return
     }
-    // Secret 明文上传 + 集群内可见（base64 非加密）值得一次显式确认；ConfigMap 本无秘密性
-    if (kind === 'Secret') setConfirm(true)
+    // Secret 明文上传 + 集群内可见（base64 非加密）值得一次显式确认；ConfigMap 本无秘密性，
+    // 但被工作负载引用时保存前给一次后果确认（env 需重启 / 卷 kubelet 同步）
+    if (kind === 'Secret' || nEnv + nVol > 0) setConfirm(true)
     else void save()
   }
 
@@ -308,7 +429,7 @@ export function KeyValueEditor({
       </Tooltip>
     </TooltipProvider>
   ) : (
-    <GatedButton allowed={allowed} onClick={openEditor}>
+    <GatedButton allowed={allowed} reason={reason} onClick={openEditor}>
       <Icon />
       {t('kv:edit')}
     </GatedButton>
@@ -410,12 +531,23 @@ export function KeyValueEditor({
         </DialogContent>
       </Dialog>
 
-      {/* Secret 明文 value 的暴露面（TLS 传输 + 集群内 base64 可读）保存前强制确认一次 */}
+      {/* 保存确认：Secret = base64 非加密警告（强制）；ConfigMap = 仅被引用时出现。
+          下方追加消费者后果行（env 不自动更新需重启 / 卷由 kubelet 同步） */}
       <AlertDialog open={confirm} onOpenChange={v => !busy && setConfirm(v)}>
         <AlertDialogContent className="sm:max-w-lg">
           <AlertDialogHeader>
-            <AlertDialogTitle className="text-sm">{t('kv:secretWarnTitle')}</AlertDialogTitle>
-            <AlertDialogDescription className="text-[13px] leading-5">{t('kv:secretWarnDesc')}</AlertDialogDescription>
+            <AlertDialogTitle className="text-sm">
+              {kind === 'Secret' ? t('kv:secretWarnTitle') : t('kv:cmImpactTitle')}
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-[13px] leading-5">
+              {kind === 'Secret' && t('kv:secretWarnDesc')}
+              {nEnv > 0 && (
+                <span className="mt-2 block text-caution">{tf('kv:impactEnv', { n: nEnv })}</span>
+              )}
+              {nVol > 0 && (
+                <span className="mt-2 block">{t('kv:impactVolume')}</span>
+              )}
+            </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={busy}>{t('res:cancel')}</AlertDialogCancel>

@@ -2,8 +2,20 @@
 import type { Entry } from '@/i18n/strings'
 
 export const STRINGS_CRON: Record<string, Entry> = {
-  'cron:suspend': { zh: '暂停', en: 'Suspend' },
-  'cron:resume': { zh: '恢复', en: 'Resume' },
+  // 中#3：单字「暂停/恢复」是地雷（恢复什么？），动作名带上宾语「调度」
+  'cron:suspend': { zh: '暂停调度', en: 'Suspend scheduling' },
+  'cron:resume': { zh: '恢复调度', en: 'Resume scheduling' },
+  // 暂停/恢复调度确认框（与 RolloutConfirmDialog 同族，两方向共用一框）
+  'cron:suspendConfirmTitle': { zh: '暂停调度？', en: 'Suspend scheduling?' },
+  'cron:suspendConfirmDesc': {
+    zh: '暂停后该 CronJob 后续不再按计划起新 Job；已运行的 Job 不受影响，随时可恢复调度。',
+    en: 'While suspended, this CronJob will not create new Jobs on its schedule; already-running Jobs are unaffected. You can resume scheduling at any time.',
+  },
+  'cron:resumeConfirmTitle': { zh: '恢复调度？', en: 'Resume scheduling?' },
+  'cron:resumeConfirmDesc': {
+    zh: '恢复后该 CronJob 按计划时间继续起新 Job；暂停期间错过的时点不会补跑。',
+    en: 'Once resumed, this CronJob keeps creating Jobs on its schedule; slots missed while suspended are not backfilled.',
+  },
   'cron:suspendDone': { zh: '已暂停调度', en: 'Scheduling suspended' },
   'cron:resumeDone': { zh: '已恢复调度', en: 'Scheduling resumed' },
   'cron:trigger': { zh: '立即触发', en: 'Trigger now' },

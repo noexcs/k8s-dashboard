@@ -13,6 +13,7 @@ import * as React from "react"
 import {
   columnFilteringFeature,
   columnVisibilityFeature,
+  constructFilterFn,
   createFilteredRowModel,
   createPaginatedRowModel,
   createSortedRowModel,
@@ -48,6 +49,8 @@ import {
   MessageSquareText,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { compareQuantity } from "@/lib/format"
+import { readLs, writeLs } from "@/lib/storage"
 import { t, tf } from "@/i18n"
 import type { Col } from "@/resources/registry"
 import type { K8sObject } from "@/api/types"
@@ -85,10 +88,15 @@ const features = tableFeatures({
   sortedRowModel: createSortedRowModel(),
   filterFns: {
     includesString: filterFn_includesString,
-    // 内置 arrIncludesSome 要求行值是数组（facets 场景）；k8s 列值是标量，
-    // 这里用「标量 ∈ 选中值数组」的语义
-    inSelected: (row, columnId, filterValue) =>
-      Array.isArray(filterValue) && filterValue.includes(String(row.getValue(columnId) ?? "")),
+    // 「标量 ∈ 选中值数组」语义（facets 场景内置 arrIncludesSome 要求行值是数组，k8s 列值是标量）。
+    // autoRemove 必须显式声明——内置 filterFns 全都有：取消末个勾选/点「清除」后 v9 把
+    // {value:null} 原样存进筛选态，行过滤仍按真筛选跑 filterFn，整表被误滤成 0 行。
+    inSelected: constructFilterFn({
+      filter: (dataValue, filterValue) =>
+        Array.isArray(filterValue) && filterValue.includes(String(dataValue ?? "")),
+      autoRemove: filterValue =>
+        filterValue == null || (Array.isArray(filterValue) && filterValue.length === 0),
+    }),
   },
   sortFns: {
     text: sortFn_text,
@@ -109,9 +117,15 @@ function ColumnHeader<T extends K8sObject>({
   rows: T[]
 }) {
   const title = t(col.label)
+  // 表头说明 tooltip（N4/N2）：口径类列（用量等）光看词名读不出含义，悬停一句
+  const tip = col.tip ? t(col.tip) : undefined
   if (!column.getCanSort() && !column.getCanFilter()) {
     // 与可排序列(Button sm = text-[0.8rem])同字号:同角色表头 12.8/14 双制式违例
-    return <div className={cn('text-[0.8rem]', col.align === "right" && "text-right")}>{title}</div>
+    return (
+      <div className={cn('text-[0.8rem]', col.align === "right" && "text-right")} title={tip}>
+        {title}
+      </div>
+    )
   }
   return (
     <div className={cn("flex items-center gap-2", col.align === "right" && "justify-end")}>
@@ -121,6 +135,7 @@ function ColumnHeader<T extends K8sObject>({
           variant="ghost"
           size="sm"
           className="-ml-3 h-8 hover:bg-accent"
+          title={tip}
           onClick={() => column.toggleSorting()}
         >
           <span className="truncate">{title}</span>
@@ -273,7 +288,9 @@ function Pagination<T extends K8sObject>({
             <DropdownMenuSeparator />
             {table
               .getAllLeafColumns()
-              .filter(c => c.id !== "select")
+              // -按「可隐藏」滤而非只滤 select id——ask 尾列(enableHiding:false)
+              // 此前挂着未翻译内部 id「ask」进面板,恒勾选且被 table-core 守卫点不动
+              .filter(c => c.getCanHide())
               .map(col => (
                 <DropdownMenuCheckboxItem
                   key={col.id}
@@ -405,9 +422,14 @@ export function ResourceDataTable<T extends K8sObject>({
   getRowClassName,
   onFilteredCount,
   filteredRowsRef,
+  selectedRowsRef,
   onSelectionChange,
   askRow,
   nameHref,
+  pageIndex,
+  onPageIndexChange,
+  columnFilters: externalColumnFilters,
+  onColumnFiltersChange,
 }: {
   columns: Col<T>[]
   rows: T[]
@@ -419,25 +441,56 @@ export function ResourceDataTable<T extends K8sObject>({
   /** 列筛选后的行对象写入该 ref（导出等在点击时刻消费；ref 写入不触发渲染，避免
    *  setState 回环——rows prop 每渲染都是新数组，行模型也随之重建） */
   filteredRowsRef?: React.RefObject<T[] | null>
-  /** 选中行回传（批量操作工具条用；数据收缩后自动剔除已不存在的行） */
+  /** 「列筛选后 ∩ 勾选」执行集快照写入该 ref（高#1）：批量删除/重启/导出等破坏性
+   *  动作在点击时刻从这里现取，执行集与用户此刻所见必然同源——被列筛选隐藏的勾选行
+   *  绝无可能混入执行集；onSelectionChange 回传的 state 只承担工具条展示计数 */
+  selectedRowsRef?: React.RefObject<T[] | null>
+  /** 选中行回传（工具条展示计数用；数据收缩后自动剔除已不存在的行） */
   onSelectionChange?: (rows: T[]) => void
   /** 行级「问 AI」：传入则在行尾渲染低调提问按钮（列表页无路由上下文，文本需自带资源名） */
   askRow?: (o: T) => void
   /** 名称格详情链接：传入则名称渲染为真 <a href>（键盘/中键/Cmd-点可用） */
   nameHref?: (o: T) => string
+  /** 页码同步（?p=，1 基）：传入则页码唯一来源=URL（通用列表页接线），本组件只消费；
+   *  不传 = 内部状态（总览/事件/Pods 列表维持原样） */
+  pageIndex?: number
+  /** 页码变化回传（1 基；含越界钳位后的修正值，页面据此 replace 写 ?p=） */
+  onPageIndexChange?: (pageIndex: number) => void
+  /** 列筛选同步（?status=，?q/?p 同款 URL 原语外推）：传入则列筛选唯一来源=页面状态
+   *  （Pods 列表把状态列接进 URL，KPI 卡 Failed 段 1 击直达即此机制）；列漏斗照常读写。
+   *  不传 = 内部状态（总览/事件/通用列表维持原样） */
+  columnFilters?: ColumnFiltersState
+  onColumnFiltersChange?: React.Dispatch<React.SetStateAction<ColumnFiltersState>>
 }) {
   const [sorting, setSorting] = React.useState<SortingState>([])
-  const [columnFilters, setColumnFilters] = React.useState<ColumnFiltersState>([])
+  // 列筛选来源二选一：页面受控（URL 接线）时内部 state 整个旁路，清空筛选/漏斗勾选都走回传；
+  // 非受控时维持原内部状态（同 pageIndex 的取舍）
+  const [innerColumnFilters, setInnerColumnFilters] = React.useState<ColumnFiltersState>([])
+  const columnFilters = externalColumnFilters ?? innerColumnFilters
+  const setColumnFilters = onColumnFiltersChange ?? setInnerColumnFilters
   const [columnVisibility, setColumnVisibility] = React.useState<ColumnVisibilityState>({})
   const [rowSelection, setRowSelection] = React.useState<RowSelectionState>({})
-  // 每页行数跨会话持久化（参考 CLI）：全局一个值，切 kind/集群都沿用
-  const [pagination, setPagination] = React.useState<PaginationState>(() => ({
+  // 每页行数跨会话持久化（参考 CLI）：全局一个值，切 kind/集群都沿用。
+  // 外部页码模式下 pageIndex 字段仅做占位，真实页码来自 pageIndex prop。
+  // r7 M-3（r6 M3 同型）：useState 初始化器里裸 getItem 在存储禁用环境 throw = 全部列表页
+  // 白屏，读写一律走 lib/storage 守卫
+  const [innerPagination, setInnerPagination] = React.useState<PaginationState>(() => ({
     pageIndex: 0,
-    pageSize: Number(localStorage.getItem('k8s.pageSize')) || 10,
+    pageSize: Number(readLs('k8s.pageSize')) || 10,
   }))
   React.useEffect(() => {
-    if (pagination.pageSize) localStorage.setItem('k8s.pageSize', String(pagination.pageSize))
-  }, [pagination.pageSize])
+    if (innerPagination.pageSize) writeLs('k8s.pageSize', String(innerPagination.pageSize))
+  }, [innerPagination.pageSize])
+  const controlledPage = pageIndex !== undefined
+  // ⚠ identity 必须按值稳定：useTable 对外部 state 做浅比较，pagination 每渲染换新对象
+  // 会被当成状态变化 → store 通知 → 再渲染 = 无限循环（React #185）。memo 后仅
+  // URL 页码或 pageSize 真变化时才换引用。
+  const pagination = React.useMemo<PaginationState>(
+    () => (controlledPage
+      ? { ...innerPagination, pageIndex: Math.max(0, Math.trunc(pageIndex!) - 1) }
+      : innerPagination),
+    [controlledPage, pageIndex, innerPagination],
+  )
 
   // 注册表 Col（对齐/宽度）+ 文档同款行选择首列
   const regCol = React.useMemo(() => new Map(columns.map(c => [c.key, c])), [columns])
@@ -454,6 +507,22 @@ export function ResourceDataTable<T extends K8sObject>({
     () => rows.map(r => rowKeyRef.current(r)).join('|'),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [rows],
+  )
+
+  // 值类型签名——rowsSig 只串键,可空数字列(updated 对 0 省略字段)值后到
+  // 时键不变 defs 不重建,sortFn 永钉首帧判定 → 数字按串排「10」<「9」。
+  // 仅类型真正翻转(全 none→number 等)才触发 defs 重建,单元格重挂代价可接受
+  const typeSig = React.useMemo(
+    () =>
+      columns
+        .map(c => {
+          if (!c.value) return ''
+          const s = rows.find(r => c.value!(r) != null)
+          return s === undefined ? '' : typeof c.value!(s)
+        })
+        .join('|'),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rows, columns],
   )
 
   // askRow 同理是内联箭头：每次 render 换引用会把整个 defs 打碎重建（cell 全重挂）
@@ -485,8 +554,18 @@ export function ResourceDataTable<T extends K8sObject>({
       }
       if (col.value) {
         // 按首个非空值判定数字/文本排序（v9：字段名 sortFn）
+        // -quantity 列(cpu/mem/capacity 恒串如 "10"/"1Gi")typeof 采样恒落 text,
+        // 字典序把「10 核」排「8 核」前;标了 sort:'quantity' 的列走数值比较,
+        // 比较器本体在 lib/format#compareQuantity(缺值垫底/双值串取首段,见其注释)
         const sample = rowsRef.current.find(r => col.value!(r) != null)
-        def.sortFn = sample != null && typeof col.value!(sample) === "number" ? "numeric" : "text"
+        const quantitySort: ColumnDef<typeof features, T>['sortFn'] = (a, b, cid) =>
+          compareQuantity(a.getValue(cid), b.getValue(cid))
+        def.sortFn =
+          col.sort === "quantity"
+            ? quantitySort
+            : sample != null && typeof col.value!(sample) === "number"
+              ? "numeric"
+              : "text"
         if (col.filter) def.filterFn = col.filter === "select" ? "inSelected" : "includesString"
       }
       return def
@@ -519,28 +598,55 @@ export function ResourceDataTable<T extends K8sObject>({
       : []
     return [...(hasSelect ? [selectDef] : []), ...colDefs, ...askDefs]
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [columns, rowsSig, hasAsk, hasSelect])
+  }, [columns, rowsSig, typeSig, hasAsk, hasSelect])
+
+  // 页码来源二选一：URL 模式（pageIndex prop）下点击/钳位走 onPageIndexChange 写回 URL，
+  // innerPagination 只兜 pageSize（含 setPageSize 的“保持首行可见”换算）；内部模式原样。
+  const onPageIndexChangeRef = React.useRef(onPageIndexChange)
+  onPageIndexChangeRef.current = onPageIndexChange
+  const paginationRef = React.useRef(pagination)
+  paginationRef.current = pagination
+  const applyPagination = (updater: PaginationState | ((old: PaginationState) => PaginationState)) => {
+    const next = typeof updater === 'function' ? updater(paginationRef.current) : updater
+    // 同值写入不换 identity（同上：浅比较会把新引用当状态变化引发渲染回环）
+    setInnerPagination(p => (p.pageIndex === next.pageIndex && p.pageSize === next.pageSize ? p : next))
+    if (controlledPage) onPageIndexChangeRef.current?.(next.pageIndex + 1)
+  }
 
   const table = useTable({
     features,
     data: rows,
     columns: defs,
     getRowId: row => rowKey(row),
+    // 数据引用每次渲染都是新的（父层 filter 产物），v9 默认的 data 变化自动回页 1 会把
+    // ?p= 深链在 watch 帧到达的瞬间打掉、翻页也被打回——页码归 URL/钳位逻辑管，关掉自动重置
+    autoResetPageIndex: false,
     state: { sorting, columnFilters, columnVisibility, rowSelection, pagination },
     onSortingChange: setSorting,
     onColumnFiltersChange: setColumnFilters,
     onColumnVisibilityChange: setColumnVisibility,
     onRowSelectionChange: setRowSelection,
-    onPaginationChange: setPagination,
+    onPaginationChange: applyPagination,
   })
 
   const filteredCount = table.getFilteredRowModel().rows.length
+  // 页码越界（URL ?p=999、watch 缩容、列筛选收窄）钳位到末页：layout effect 在绘制前
+  // 同步修正并回传 URL 修正值——空页一帧都不会画出来，不白屏不假空
+  const maxPageIndex = Math.max(0, Math.ceil(filteredCount / (pagination.pageSize || 10)) - 1)
+  React.useLayoutEffect(() => {
+    if (pagination.pageIndex <= maxPageIndex) return
+    setInnerPagination(p => (p.pageIndex > maxPageIndex ? { ...p, pageIndex: maxPageIndex } : p))
+    onPageIndexChangeRef.current?.(maxPageIndex + 1)
+  })
   // 导出等消费方要「列筛选后的行对象」：每次提交后写 ref（不用 state 回传——rows prop 每
   // 渲染都是新数组，setState 会触发渲染死循环）；卸载时清 null，防止表格消失后留旧快照
   React.useEffect(() => {
     if (filteredRowsRef) filteredRowsRef.current = table.getFilteredRowModel().rows.map(r => r.original)
+    // 执行集快照与 footer 计数同一个 model（filteredSelected）：筛选一变下一帧就是新值
+    if (selectedRowsRef) selectedRowsRef.current = table.getFilteredSelectedRowModel().rows.map(r => r.original)
     return () => {
       if (filteredRowsRef) filteredRowsRef.current = null
+      if (selectedRowsRef) selectedRowsRef.current = null
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   })
@@ -557,23 +663,20 @@ export function ResourceDataTable<T extends K8sObject>({
   React.useEffect(() => {
     if (!onSelectionChange) return
     // 走「筛选后可见选中集」而非筛选前的 rows：漏斗筛掉的隐藏行不得混入
-    // 批量删除/重启执行集（footer 计数一直用的 filtered model，此处对齐）
+    // 批量删除/重启执行集（footer 计数一直用的 filtered model，此处对齐）。
+    // columnFilters 必须在 deps（高#1）：勾选后切换筛选时 rowSelection 原封不动、
+    // selectedSig 不变，缺它 effect 不重跑——父层计数停在筛选前的「已选 N」，
+    // footer 却显「已选 0」，工具条按钮与所见脱节（执行集另有 selectedRowsRef 兜底）
     const picked = table.getFilteredSelectedRowModel().rows.map(r => r.original)
     const keys = picked.map(rowKey).join('|')
     if (keys === lastEmitRef.current) return
     lastEmitRef.current = keys
     onSelectionChange(picked)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedSig, rows])
+  }, [selectedSig, columnFilters, rows])
 
-  // 数据/筛选收缩后当前页可能真越界 → 回第一页。
-  // 判据必须是 pageIndex > 最大页码：旧写法 !getCanNextPage() 把「合法停在末页」
-  // 也算越界，watch 一帧就弹回第 1 页，live 集群上末页根本没法阅读
-  React.useEffect(() => {
-    const maxPage = Math.max(0, table.getPageCount() - 1)
-    if (table.state.pagination.pageIndex > maxPage) table.setPageIndex(0)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, columnFilters])
+  // 越界处理统一走上方 layout effect 的「钳位到末页」（绘制前修正，URL ?p= 同步修）；
+  // 旧「越界回第一页」effect 已删——两套并存会互相打回（一个送末页一个送首页）
 
   const widthOf = (id: string) => (id === "select" ? "40px" : regCol.get(id)?.width)
   const visibleCount =
@@ -611,7 +714,9 @@ export function ResourceDataTable<T extends K8sObject>({
     ro.observe(probe)
     ro.observe(tableRef.current)
     return () => ro.disconnect()
-  }, [])
+    // hOverflow 翻转换父级重挂 table(旧节点脱离文档)——[] 依赖让 RO
+    // 永远观察死节点,重叠探测失明;随翻转重绑当前节点
+  }, [hOverflow])
 
   const tableEl = (
     <table ref={tableRef} className="w-full caption-bottom text-sm">

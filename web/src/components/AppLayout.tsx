@@ -15,9 +15,11 @@ import { SiteHeader } from "@/components/dashboard/site-header"
 import { ErrorBoundary } from "@/components/ErrorBoundary"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 import { Toaster } from "@/components/ui/sonner"
-import { t } from "@/i18n"
+import { useT } from "@/i18n"
 
 export function AppLayout() {
+  // 模块级 t 不触发本组件重渲染：切语言后 skip link 会残留旧语言（子组件各自订阅所以侧栏正常）
+  const t = useT()
   const { cluster } = useParams()
   const location = useLocation()
 
@@ -48,9 +50,19 @@ export function AppLayout() {
         >
           {t('sys:skipToMain')}
         </a>
-        {cluster && <AppSidebar variant="inset" />}
+        {cluster && (
+          // 侧栏/页头在 Outlet 的 ErrorBoundary 之外——它们的渲染期异常
+          // （如集群名衍生 RegExp 构造失败）会卸载整树白屏,无错误页无逃生门
+          <ErrorBoundary key={`chrome-${cluster}`}>
+            <AppSidebar variant="inset" />
+          </ErrorBoundary>
+        )}
         <SidebarInset className="min-h-0">
-          {cluster && <SiteHeader />}
+          {cluster && (
+            <ErrorBoundary key={`header-${cluster}`}>
+              <SiteHeader />
+            </ErrorBoundary>
+          )}
           <div className="flex min-h-0 flex-1 flex-col">
             <div id="k8s-main" tabIndex={-1} className="@container/main flex min-h-0 flex-1 flex-col gap-2 outline-none">
               {/* key=pathname：切换路由重置错误状态，单页崩溃不跨页残留 */}
@@ -62,12 +74,20 @@ export function AppLayout() {
             </div>
           </div>
         </SidebarInset>
+        {/* 全局 AI 聊天：在 SidebarProvider 行内,与 SidebarInset 平级——xl+ dock 为布局内真列,
+            挤压内容区而非遮盖;窄屏退回 fixed 浮层(dock 组件内断点自理)。
+            /ai 整页与 FAB 双实例会各开各的会话,故在 /ai 页隐藏;精确匹配整页路由:
+            endsWith 会误伤名为 ai 的资源页(ns ai / Deployment ai 是高频命名),
+            那些页面的「问 AI」按钮会因 Fab 卸载而哑火; / 重定向期间无 cluster 不挂载 */}
+        {cluster && location.pathname !== `/c/${encodeURIComponent(cluster)}/ai` && (
+          //  纪律补全——FAB 同样挂在 Outlet 边界外,且是 AiChat 面板宿主:
+          // URL 派生/流内数据引发的 render 异常(见 context.ts/MessageParts hasOwn 组)
+          // 曾以「面板收起也白屏」为代价。与 sidebar/header 同口径包边界
+          <ErrorBoundary key={`fab-${cluster}`}>
+            <AiChatFab cluster={cluster} />
+          </ErrorBoundary>
+        )}
       </SidebarProvider>
-
-      {/* 全局 AI 悬浮聊天（任何页面常驻，状态跨路由保持）；/ai 整页与 FAB 双实例会各开各的会话，故在 /ai 页隐藏；
-          精确匹配整页路由：endsWith 会误伤名为 ai 的资源页（ns ai / Deployment ai 是高频命名），
-          那些页面的「问 AI」按钮会因 Fab 卸载而哑火； / 重定向期间无 cluster 不挂载 */}
-      {cluster && location.pathname !== `/c/${encodeURIComponent(cluster)}/ai` && <AiChatFab cluster={cluster} />}
     </>
   )
 }

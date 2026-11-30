@@ -1,0 +1,38 @@
+name: AI Exec
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  typecheck-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ai-exec/package-lock.json
+
+      - name: Typecheck, lint & test (含覆盖率防退化闸)
+        working-directory: ai-exec
+        run: |
+          npm ci
+          npm run typecheck
+          npm run lint
+          npm run test:cov
+
+      - name: Audit (生产依赖高危)
+        working-directory: ai-exec
+        run: npm audit --omit=dev --audit-level=high

@@ -21,6 +21,7 @@ export const STRINGS_SHELL: Record<string, Entry> = {
 
   // ---- 表单 ----
   'shell:namespace': { zh: '命名空间', en: 'Namespace' },
+  'shell:nsListFailed': { zh: '命名空间清单读取失败,列表可能不全', en: 'Failed to load namespaces; list may be incomplete' },
   'shell:image': { zh: 'helper 镜像', en: 'Helper image' },
   'shell:imageHint': {
     zh: '离线集群请换成内网可用的镜像；镜像内需有 sh，nsenter（util-linux）缺失时请用下方 chroot 方式。',

@@ -1,8 +1,9 @@
 // headlamp-server API 客户端：一律 /clusters/:name/... 代理路径，不直连 API server
 // 所有请求同源：生产由 headlamp-server 托管；开发由 vite proxy 转发到 :4467
 
-import { stringify as yamlStringify } from 'yaml'
+import { parse as yamlParse, stringify as yamlStringify } from 'yaml'
 import { RESOURCE_MAP } from '@/resources/registry'
+import { readLs } from '@/lib/storage'
 import { t, tf } from '@/i18n'
 import type { ConfigResponse, K8sObject, ListResult, WatchEvent } from './types'
 
@@ -50,6 +51,21 @@ export function getConfig(): Promise<ConfigResponse> {
 }
 
 /** 列出资源。`params` 原样拼 query；managedFields 已剥离。`signal` 中止在途请求（卸载/切集群）。 */
+/**
+ *  收口闸：REST 出站路径含 `.`/`..` 段一律拒发。
+ * 手写 `${ns}` 拼接散点多处（podsPath/eventsPath/RelatedTab/详情页内联），
+ * 深链 decode 出的 `x%2F..%2F..` 不逐点堵不保完备；合法 k8s 路径永不出现
+ * 点段（RFC1123 名与资源段字符集都不含裸 `.` 段），闸对真实流量恒 no-op。
+ * 中央编码（registry itemPath/listPath、streamLogs、exec WS）是第一道，这里是兜底。
+ */
+function assertNoDotSegments(path: string): string {
+  const p0 = path.split('?')[0] ?? ''
+  if (p0.split('/').some(s => s === '.' || s === '..')) {
+    throw new Error(`api path 含点段（疑似穿越），已拒发: ${p0}`)
+  }
+  return path
+}
+
 export async function list<T extends K8sObject>(
   cluster: string,
   path: string,
@@ -57,7 +73,7 @@ export async function list<T extends K8sObject>(
   signal?: AbortSignal,
 ): Promise<ListResult<T>> {
   const qs = new URLSearchParams(params)
-  const url = `/clusters/${encodeURIComponent(cluster)}${path}${qs.size ? `?${qs}` : ''}`
+  const url = `/clusters/${encodeURIComponent(cluster)}${assertNoDotSegments(path)}${qs.size ? `?${qs}` : ''}`
   const res = await fetch(url, { headers: { Accept: 'application/json' }, signal })
   const data = await json<ListResult<T>>(res)
   for (const item of data.items) stripManagedFields(item)
@@ -69,7 +85,7 @@ export async function get<T extends K8sObject>(
   path: string,
   opts?: { keepManagedFields?: boolean },
 ): Promise<T> {
-  const res = await fetch(`/clusters/${encodeURIComponent(cluster)}${path}`, {
+  const res = await fetch(`/clusters/${encodeURIComponent(cluster)}${assertNoDotSegments(path)}`, {
     headers: { Accept: 'application/json' },
   })
   const data = await json<T>(res)
@@ -80,7 +96,7 @@ export async function get<T extends K8sObject>(
 
 export async function getAsYaml(cluster: string, path: string): Promise<string> {
   const sep = path.includes('?') ? '&' : '?'
-  const res = await fetch(`/clusters/${encodeURIComponent(cluster)}${path}${sep}showManagedFields=false`, {
+  const res = await fetch(`/clusters/${encodeURIComponent(cluster)}${assertNoDotSegments(path)}${sep}showManagedFields=false`, {
     headers: { Accept: 'application/json' },
   })
   if (!res.ok) throw await parseError(res)
@@ -107,7 +123,7 @@ export async function watchStream<T extends K8sObject>(
   signal: AbortSignal,
 ): Promise<void> {
   const qs = new URLSearchParams({ watch: '1', ...params })
-  const res = await fetch(`/clusters/${encodeURIComponent(cluster)}${path}?${qs}`, {
+  const res = await fetch(`/clusters/${encodeURIComponent(cluster)}${assertNoDotSegments(path)}?${qs}`, {
     headers: { Accept: 'application/json' },
     signal,
   })
@@ -127,7 +143,7 @@ export async function watchStream<T extends K8sObject>(
       buf = buf.slice(idx + 1)
       if (!line) continue
       // parse 与回调分离：空 catch 只兜脏帧（半行），onEvent 的业务抛出必须逃逸
-      // ——useWatch 靠它把流内 ERROR 帧送进统一重连（R2 N1：混在一个 try 里
+      // ——useWatch 靠它把流内 ERROR 帧送进统一重连（混在一个 try 里
       // ERROR 帧的 ApiError 会被当脏帧吞掉，RV 过期修复整体失效）
       let ev: WatchEvent<T>
       try {
@@ -165,7 +181,8 @@ export async function streamLogs(
   if (opts.previous) qs.set('previous', 'true')
   // timestamps = 每行前置 RFC3339 时间戳（由 containerd 落盘时间生成）
   if (opts.timestamps) qs.set('timestamps', 'true')
-  const path = `/api/v1/namespaces/${namespace}/pods/${pod}/log?${qs}`
+  // 段级编码——同 registry itemPath 口径,深链参数不得借 `..` 归一穿越
+  const path = `/api/v1/namespaces/${encodeURIComponent(namespace)}/pods/${encodeURIComponent(pod)}/log?${qs}`
   const timeoutMs = opts.connectTimeoutMs ?? LOGS_CONNECT_TIMEOUT_MS
 
   // 嵌套 controller 中止 fetch：不能直接 abort 调用方的 signal（它可能还用于调用方的其他逻辑）
@@ -180,22 +197,24 @@ export async function streamLogs(
   }, timeoutMs)
 
   try {
-    const res = await fetch(`/clusters/${encodeURIComponent(cluster)}${path}`, { signal: ctrl.signal })
+    const res = await fetch(`/clusters/${encodeURIComponent(cluster)}${assertNoDotSegments(path)}`, { signal: ctrl.signal })
+    // 响应头一到即撤定时器：拨号挂死的表现是无响应头；headers 已到、
+    // 首块迟迟不来是 follow 流的正常态（安静容器 90s 不产日志），旧口径把正常态
+    // 掐死并谎报「连接超时」，LogsView/聚合日志对话框双双红框且流只能手动重开
+    clearTimeout(connectTimer)
     if (!res.ok) throw await parseError(res)
     if (!res.body) throw new Error(t('sys:logsNoBody'))
 
     const reader = res.body.getReader()
     const decoder = new TextDecoder()
-    let first = true
     for (;;) {
       const { done, value } = await reader.read()
       if (done) break
-      if (first) {
-        first = false
-        clearTimeout(connectTimer) // 首 chunk 到达 → 超时使命完成
-      }
       onChunk(decoder.decode(value, { stream: true }))
     }
+    // 流终冲刷解码器残段(多字节字符恰被切断时不吞尾)
+    const tail = decoder.decode()
+    if (tail) onChunk(tail)
   } catch (err) {
     // 区分「用户取消」（原样抛 AbortError）与「首 chunk 超时」（给可读错误）
     if (timedOut && !signal.aborted) {
@@ -210,7 +229,7 @@ export async function streamLogs(
 
 /** PUT 更新（带 resourceVersion 乐观锁）。409 抛 ApiError.isConflict。 */
 export async function putObject<T extends K8sObject>(cluster: string, path: string, obj: T, note?: string): Promise<T> {
-  const res = await fetch(`/clusters/${encodeURIComponent(cluster)}${path}`, {
+  const res = await fetch(`/clusters/${encodeURIComponent(cluster)}${assertNoDotSegments(path)}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify(obj),
@@ -222,7 +241,7 @@ export async function putObject<T extends K8sObject>(cluster: string, path: stri
 
 /** POST 创建（YAML/JSON 对象 → collection 路径）。非 2xx 抛 ApiError。 */
 export async function postObject<T extends K8sObject>(cluster: string, path: string, obj: T, note?: string): Promise<T> {
-  const res = await fetch(`/clusters/${encodeURIComponent(cluster)}${path}`, {
+  const res = await fetch(`/clusters/${encodeURIComponent(cluster)}${assertNoDotSegments(path)}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify(obj),
@@ -266,7 +285,7 @@ export function getMetrics<T extends K8sObject & MetricsUsage>(
 
 /** DELETE 删除。404 抛 ApiError。 */
 export async function deleteObject(cluster: string, path: string, note?: string): Promise<void> {
-  const res = await fetch(`/clusters/${encodeURIComponent(cluster)}${path}`, {
+  const res = await fetch(`/clusters/${encodeURIComponent(cluster)}${assertNoDotSegments(path)}`, {
     method: 'DELETE',
     headers: { Accept: 'application/json' },
   })
@@ -276,7 +295,7 @@ export async function deleteObject(cluster: string, path: string, note?: string)
 
 /** 战略合并 PATCH（cordon 等局部字段更新用；返回更新后的对象）。 */
 export async function patchObject<T extends K8sObject>(cluster: string, path: string, patch: unknown, note?: string): Promise<T> {
-  const res = await fetch(`/clusters/${encodeURIComponent(cluster)}${path}`, {
+  const res = await fetch(`/clusters/${encodeURIComponent(cluster)}${assertNoDotSegments(path)}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/strategic-merge-patch+json', Accept: 'application/json' },
     body: JSON.stringify(patch),
@@ -289,7 +308,7 @@ export async function patchObject<T extends K8sObject>(cluster: string, path: st
 /** Pod 驱逐（Eviction API，尊重 PDB）；服务端不支持 eviction 时调用方可回退 deleteObject。 */
 export async function evictPod(cluster: string, ns: string, name: string, gracePeriodSeconds = 30, note?: string): Promise<void> {
   const path = podsPath(ns) + `/${encodeURIComponent(name)}/eviction`
-  const res = await fetch(`/clusters/${encodeURIComponent(cluster)}${path}`, {
+  const res = await fetch(`/clusters/${encodeURIComponent(cluster)}${assertNoDotSegments(path)}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({
@@ -309,7 +328,9 @@ export async function evictPod(cluster: string, ns: string, name: string, graceP
  * 审计页自我声明是「UI 与 AI 写操作的合流留痕」，helm uninstall 不能在账上是空白。
  */
 export function auditExtra(cluster: string, verb: string, target: string, summary?: string, kind?: string): void {
-  const actor = localStorage.getItem('k8s-oncall')
+  // 守卫读（r7 L-2）：值班名只是 actor 附注，存储禁用（Safari 隐私模式等）时 getItem 同步
+  // throw 会让 helm 写已生效却向调用方抛「删除失败」——审计旁路绝不反噬业务
+  const actor = readLs('k8s-oncall')
   void fetch('/ai/audit', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -362,12 +383,16 @@ function reportWrite(cluster: string, verb: string, rawPath: string, summary?: s
   const nameSeg = isNamespaced ? seg[nsIdx + 3] : (isNsSelf ? seg[nsIdx + 1] : seg[resourceIdx + 1])
   const name = nameSeg ? decodeURIComponent(nameSeg) : ''
   const target = [ns || undefined, resource || undefined, name || undefined].filter(Boolean).join('/')
-  // Secret 载荷（data 为 base64、stringData 为明文）一律不落审计盘——名字可查，值不可存
-  // Secret 写不记内容，但固定意图（「UI 删除 Secret」这类 note，值在被截掉的 payload 半边）
-  // 仍可安全入账——整体丢弃会让审计页对 Secret 操作只剩 verb（质量审计18#8）。
+  // Secret 载荷（data 为 base64、stringData 为明文）一律不落审计盘——名字可查，值不可存。
+  // summary 形如「note｜payload」(withNote),取意图半边后按 JSON 起始判丢弃;
+  // 旧式 `includes('｜')` 判据把 note-only(DELETE 无 payload,如「UI 删除 Secret」)
+  // 整体误弃,而注释宣称该场景已入账——实跑 DELETE Secret summary 恒 undefined
   const safeSummary = /\/secrets(\/|$)/.test(rawPath)
-    ? (summary?.includes('｜') ? summary.split('｜')[0] : undefined)
+    ? ((s => (s && !s.startsWith('{') ? s : undefined))(summary?.split('｜')[0]))
     : summary
+  // 守卫读（r7 L-2，同 auditExtra）：写请求已成功，这里 throw 会把成功的删除/更新
+  // 报成失败——值班名读不到只降级为 actor 缺省
+  const actor = readLs('k8s-oncall')
   void fetch('/ai/audit', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -380,21 +405,25 @@ function reportWrite(cluster: string, verb: string, rawPath: string, summary?: s
       name: name || undefined,
       kind: kindOf(resource),
       // 值班名（设置页一次性填写）：多人轮值时「谁改的」必须答得出（审计 actor）
-      ...(localStorage.getItem('k8s-oncall') ? { actor: localStorage.getItem('k8s-oncall') } : {}),
+      ...(actor ? { actor } : {}),
     }),
   }).catch(() => {})
 }
 
-/** plural resource → Kind（审计跳详情要用 def；RESOURCE_MAP 值上带 resource 字段，惰性反查） */
-let KIND_BY_RESOURCE: Record<string, string> | null = null
+/** plural resource → Kind（审计跳详情要用 def；RESOURCE_MAP 值上带 resource 字段，反查） */
 function kindOf(resource: string): string | undefined {
   if (!resource) return undefined
-  KIND_BY_RESOURCE ??= Object.fromEntries(
+  // 曾终身缓存——CRD 在运行期才注册进 RESOURCE_MAP(crds.ts 明示),首条写上报
+  // 早于注册落定即永久定格,该会话所有 CR 审计条目 kind 缺失、无法一跳详情。
+  // 表仅数十键,每次现建
+  const map = Object.fromEntries(
     Object.entries(RESOURCE_MAP)
       .filter(([, def]) => typeof (def as { resource?: string }).resource === 'string')
       .map(([kind, def]) => [(def as { resource: string }).resource, kind]),
   )
-  return KIND_BY_RESOURCE[resource]
+  // resource 可来自审计/接口的任意串:'constructor' 命中原型会把 Function 当 kind 用
+  // (JSON.stringify 静默丢字段,审计跳详情链接失效)。同纪律
+  return Object.hasOwn(map, resource) ? map[resource] : undefined
 }
 
 /**
@@ -434,6 +463,19 @@ export async function canI(
 // 后端把 kubeconfig 持久化进 headlamp 自己的 kubeconfig 文件（非挂载的只读源），
 // 之后 /clusters/:name/* 代理与内置集群完全同路径，前端 API 层零特判。
 
+/** 两条 P2 的公共闸——`.`/`..` 名在 WHATWG URL 层连 %2E 都按点段
+ * 移除,路由不可达(点击即整站 404)。addCluster 有两处写入口(设置页/首屏
+ * FirstRun),校验必须在 POST 之前于两处同卡;文案由调用方生成(错误消息
+ * 判据不得依赖语言前缀)。解析失败返回 null 放行,坏 kubeconfig 由后端报原文。 */
+export function findUnroutableClusterName(kubeconfigText: string): string | null {
+  try {
+    const kc = yamlParse(kubeconfigText) as { contexts?: { name?: string }[] } | null
+    return (kc?.contexts ?? []).find(x => x?.name === '.' || x?.name === '..')?.name ?? null
+  } catch {
+    return null
+  }
+}
+
 /** 粘贴的 kubeconfig 文本 → base64 → POST /cluster；后端导入其中全部 context，返回新 config */
 export async function addCluster(kubeconfigText: string): Promise<void> {
   const b64 = btoa(unescape(encodeURIComponent(kubeconfigText)))
@@ -452,8 +494,11 @@ export async function deleteCluster(name: string): Promise<void> {
   if (!res.ok) throw new Error((await res.text()).trim().slice(0, 200) || `HTTP ${res.status}`)
 }
 
-export const podsPath = (ns: string) => `/api/v1/namespaces/${ns}/pods`
-export const eventsPath = (ns: string) => `/api/v1/namespaces/${ns}/events`
+// 段级编码补齐——ns 来自 useParams 解码原文(深链 x%3Fq%3D1 → "x?q=1"),
+// 裸插值把路径截断且向代理注入任意 query(assertNoDotSegments 只查 ? 前,拦不住);
+// 与 listPath/itemPath/streamLogs 的口径对齐
+export const podsPath = (ns: string) => `/api/v1/namespaces/${encodeURIComponent(ns)}/pods`
+export const eventsPath = (ns: string) => `/api/v1/namespaces/${encodeURIComponent(ns)}/events`
 export const namespacesPath = '/api/v1/namespaces'
 
 export type { WatchEvent }

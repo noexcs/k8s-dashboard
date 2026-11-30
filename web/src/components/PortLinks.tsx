@@ -17,7 +17,7 @@ export interface PortItem {
 }
 
 /** API 代理 URL：Service 支持 :命名端口（已实测），Pod 仅数字端口 */
-export function proxyUrl(
+function proxyUrl(
   cluster: string,
   target: { kind: 'Pod' | 'Service'; ns: string; name: string },
   p: PortItem,

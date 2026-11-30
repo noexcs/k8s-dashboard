@@ -17,7 +17,6 @@ import {
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
@@ -29,8 +28,15 @@ import {
   InputGroupTextarea,
 } from '@/components/ui/input-group'
 import { Kbd } from '@/components/ui/kbd'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import { tf, useT } from '@/i18n'
+import { useFileDrop } from '@/hooks/use-file-drop'
 
 /** 传给 onSend 的附件：content 仅文本类文件有值（二进制/超限不带该字段） */
 export interface PromptInputFile {
@@ -94,22 +100,70 @@ export function PromptInput({
 }: PromptInputProps) {
   const t = useT()
   const [files, setFiles] = useState<InternalFile[]>([])
-  // 「完全权限」需菜单内二次确认：pendingFull = 已点选但未确认
-  const [pendingFull, setPendingFull] = useState(false)
   const formRef = useRef<HTMLFormElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const attachUid = useRef(0)
-  const canSend = value.trim().length > 0 && !busy && !disabled
+  const sendSeq = useRef(0) // 发送世代,f.text() 慢读取不得盖过发送清空
+  const [pendingCount, setPendingCount] = useState(0) // 在途附件读取数(chip 未成形的那批;state 才能驱动置灰)
+  const canSend = value.trim().length > 0 && !busy && !disabled && pendingCount === 0
+  // 置灰钮必须自带原因（persona 以为没反应连按 3 次）。置灰现场两种：没输入内容 /
+  // 附件在途读取(此时发送会作废在途批次,必须拦);AI 未就绪（disabled 属性）
+  // 时输入框整体禁用，由 serviceNotReady 区域统一说明，不给发送钮安假承诺
+  const sendEmptyHint = !busy && !canSend && !disabled
+    ? pendingCount > 0 ? t('ui:attachReading') : t('ai:sendHintEmpty')
+    : ''
 
   const onSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     if (!canSend) return
     // 无内容的附件不带 content 字段，由调用方决定如何呈现
     onSend(value, files.map(({ name, content }) => (content == null ? { name } : { name, content })))
+    sendSeq.current += 1 // 在途附件读取的落笔自此作废
     setFiles([])
   }
 
+  // 在途批次计数——canSend 闸见上;读取无论成败最终计数归零
   // 附件：文本类文件（≤50KB）读入内容；二进制/超限只留文件名（k8s 场景：贴 YAML 问 AI）
+  const addFiles = (list: File[]) => {
+    const seq = sendSeq.current
+    setPendingCount(n => n + list.length)
+    void (async () => {
+      try {
+        const items: InternalFile[] = []
+        for (const f of list) {
+          let content: string | null = null
+          const name = f.name.toLowerCase()
+          const textLike =
+            f.type.startsWith('text/') || f.type === '' || /\.(ya?ml|json|md|txt|log|csv)$/.test(name)
+          if (textLike && f.size <= MAX_ATTACH_BYTES) {
+            try {
+              // -f.text() 走 OS 读,iCloud 未本地化/挂死网络盘可永不 settle——
+              // 无超时则 finally 不跑、pendingCount 恒 >0、发送钮无出口永久置灰。
+              // 10s 超时按「仅文件名」收尾(与超限同形态),计数必归零
+              const timeout = Promise.withResolvers<never>()
+              const timer = setTimeout(() => timeout.reject(new Error('attach-read-timeout')), 10_000)
+              try {
+                const t = await Promise.race([f.text(), timeout.promise])
+                content = t.includes('\uFFFD') ? null : t // 替换符 = 二进制被误标为文本
+              } finally {
+                clearTimeout(timer)
+              }
+            } catch {
+              content = null
+            }
+          }
+          attachUid.current += 1
+          items.push({ id: `attach-${attachUid.current}`, name: f.name, content: content ?? undefined })
+        }
+        // iCloud 占位文件等慢读取可达秒级;期间发送→setFiles([]) 已清空,
+        // 无条件落笔会把已发送附件挂回输入框并随下一条重发
+        if (seq === sendSeq.current) setFiles(cur => [...cur, ...items])
+      } finally {
+        setPendingCount(n => Math.max(0, n - list.length))
+      }
+    })()
+  }
+
   const onAttach = (e: ChangeEvent<HTMLInputElement>) => {
     const selected = e.target.files
     if (!selected) return
@@ -117,30 +171,14 @@ export function PromptInput({
     const list = Array.from(selected)
     e.target.value = ''
     if (list.length === 0) return
-    void (async () => {
-      const items: InternalFile[] = []
-      for (const f of list) {
-        let content: string | null = null
-        const name = f.name.toLowerCase()
-        const textLike =
-          f.type.startsWith('text/') || f.type === '' || /\.(ya?ml|json|md|txt|log|csv)$/.test(name)
-        if (textLike && f.size <= MAX_ATTACH_BYTES) {
-          try {
-            const t = await f.text()
-            content = t.includes('\uFFFD') ? null : t // 替换符 = 二进制被误标为文本
-          } catch {
-            content = null
-          }
-        }
-        attachUid.current += 1
-        items.push({ id: `attach-${attachUid.current}`, name: f.name, content: content ?? undefined })
-      }
-      setFiles(cur => [...cur, ...items])
-    })()
+    addFiles(list)
   }
 
+  // 拖放附加（chatcn use-chatcn-file-drop 裁剪版）：文本拖拽放行给 textarea，仅拦文件
+  const { over: dropOver, rootProps: dropProps } = useFileDrop({ disabled, onFiles: addFiles })
+
   return (
-    <form ref={formRef} onSubmit={onSubmit} className="w-full">
+    <form ref={formRef} onSubmit={onSubmit} className="w-full" {...dropProps}>
       {/* 附件选择：sr-only（pattern 同款），multiple，点击 Plus 触发 */}
       <input
         ref={fileRef}
@@ -152,6 +190,15 @@ export function PromptInput({
         onChange={onAttach}
       />
       <InputGroup className="has-[[data-slot=input-group-control]:focus-visible]:border-transparent has-[[data-slot=input-group-control]:focus-visible]:ring-2 has-[[data-slot=input-group-control]:focus-visible]:ring-ring">
+        {/* 拖放提示层：文件拖到输入区时出现（文本拖拽不触发）；pointer-events-none 不挡落点 */}
+        {dropOver && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-10 grid place-items-center rounded-[inherit] border-2 border-dashed border-ring/60 bg-background/80 text-xs text-muted-foreground backdrop-blur-xs"
+          >
+            {t('ui:dropToAttach')}
+          </div>
+        )}
         {files.length > 0 && (
           <InputGroupAddon align="block-start" className="flex-wrap">
             {files.map(f => (
@@ -210,7 +257,10 @@ export function PromptInput({
                   variant="ghost"
                   aria-label={tf('ui:modelAria', { v: selectedModel })}
                 >
-                  {selectedModel}
+                  {/* 随机前缀的模型全名可达 30+ 字符：截断，否则 addon 行 min-content 撑爆 dock */}
+                  <span className="max-w-[8.5rem] truncate" title={selectedModel}>
+                    {selectedModel}
+                  </span>
                   <ChevronDown />
                 </InputGroupButton>
               </DropdownMenuTrigger>
@@ -225,8 +275,9 @@ export function PromptInput({
               </DropdownMenuContent>
             </DropdownMenu>
           )}
-          {/* 工具执行权限：只读（写操作拒绝）/ 写确认（写操作逐个批准）/ 完全权限（直接执行） */}
-          <DropdownMenu onOpenChange={o => { if (!o) setPendingFull(false) }}>
+          {/* 工具执行权限：只读（写操作拒绝）/ 写确认（写操作逐个批准）/ 完全权限（直接执行）
+              产品决定：删去「完全权限」菜单内二次确认，点选即生效（服务端审批分级仍在，非安全边界变化） */}
+          <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <InputGroupButton
                 type="button"
@@ -243,62 +294,73 @@ export function PromptInput({
               </InputGroupButton>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-44">
-              <DropdownMenuRadioGroup
-                value={permission}
-                onValueChange={v => {
-                  // Radix 点击 RadioItem 的 onClick 会直接推 onValueChange，onSelect 的
-                  // preventDefault 拦不住值变更，只拦得住关菜单——档位生效必须在这层挡（ux#36）
-                  if (v === 'full' && permission !== 'full') return
-                  setPendingFull(false)
-                  onPermissionChange(v as AiPermission)
-                }}
-              >
+              <DropdownMenuRadioGroup value={permission} onValueChange={v => onPermissionChange(v as AiPermission)}>
                 {PERMISSION_OPTIONS.map(p => (
-                  <DropdownMenuRadioItem
-                    key={p.id}
-                    value={p.id}
-                    className={p.id === 'full' ? 'text-caution' : undefined}
-                    // full 首次点选：不关菜单，就地露出确认项，点确认才真正生效
-                    onSelect={p.id === 'full' && permission !== 'full' ? e => { e.preventDefault(); setPendingFull(true) } : undefined}
-                  >
+                  <DropdownMenuRadioItem key={p.id} value={p.id} className={p.id === 'full' ? 'text-caution' : undefined}>
                     <p.icon className="size-3.5" />
                     {t(p.label)}
                   </DropdownMenuRadioItem>
                 ))}
               </DropdownMenuRadioGroup>
-              {pendingFull && (
-                <DropdownMenuItem className="gap-1.5 text-caution focus:text-caution" onClick={() => { setPendingFull(false); onPermissionChange('full') }}>
-                  <Zap className="size-3.5" />
-                  {t('ui:permFullConfirm')}
-                </DropdownMenuItem>
-              )}
             </DropdownMenuContent>
           </DropdownMenu>
-          {!compact && (
-            // 与全局搜索 ⌘K 同一 keycap 签名(仓库已有 Kbd + index.css keycap 样式),纯文本会读成正文
-            <span className="ml-auto hidden items-center gap-1 text-[11px] text-muted-foreground md:flex">
-              <Kbd className="h-4 text-[10px]">Enter</Kbd> {t('ui:kbdSend')} ·{' '}
-              <Kbd className="h-4 px-1 text-[10px]">⇧</Kbd>
-              <Kbd className="h-4 px-1 text-[10px]">⏎</Kbd> {t('ui:kbdNewline')}
-            </span>
-          )}
-          {/* 发送↔停止单按钮双图标叠放：纯 opacity crossfade（键盘触发路径,去 scale） */}
-          <InputGroupButton
-            type={busy ? 'button' : 'submit'}
-            variant={busy ? 'secondary' : 'default'}
-            size="icon-sm"
-            className="rounded-full"
-            aria-label={busy ? t('ui:stopGeneration') : t('ui:send')}
-            disabled={!busy && !canSend}
-            onClick={busy ? onStop : undefined}
-          >
-            <span aria-hidden className="relative inline-grid place-items-center">
-              <ArrowUp className={cn('col-start-1 row-start-1 transition-opacity duration-100', busy ? 'opacity-0' : 'opacity-100')} />
-              <Square className={cn('col-start-1 row-start-1 transition-opacity duration-100', busy ? 'opacity-100' : 'opacity-0')} />
-            </span>
-          </InputGroupButton>
+          {/* 右缘组：ml-auto 容器让发送钮任何形态（含 compact dock 无键帽提示时）都贴右缘；
+              busy 态提示必须随状态变字（审计#7：流式期回车被提交守卫静默吞）：键帽位换成
+              「Enter 暂不发送」说明；非 busy 恢复键帽——与全局搜索 ⌘K 同一 keycap 签名
+              (仓库已有 Kbd + index.css keycap 样式),纯文本会读成正文 */}
+          <span className="ml-auto flex min-w-0 items-center gap-2">
+            {!compact &&
+              (busy ? (
+                <span className="hidden items-center gap-1 text-[11px] text-muted-foreground md:flex">
+                  {t('ai:busyInputHint')}
+                </span>
+              ) : pendingCount > 0 ? (
+                // -在途读取期回车同被提交守卫吞——键帽位如实改字(审计#7 同口径),
+                // 原因文案不能只藏钮的 tooltip(键盘用户拿不到)
+                <span className="hidden items-center gap-1 text-[11px] text-muted-foreground md:flex">
+                  {t('ui:attachReading')}
+                </span>
+              ) : (
+                <span className="hidden items-center gap-1 text-[11px] text-muted-foreground md:flex">
+                  <Kbd className="h-4 text-[10px]">Enter</Kbd> {t('ui:kbdSend')} ·{' '}
+                  <Kbd className="h-4 px-1 text-[10px]">⇧</Kbd>
+                  <Kbd className="h-4 px-1 text-[10px]">⏎</Kbd> {t('ui:kbdNewline')}
+                </span>
+              ))}
+          {/* 发送↔停止单按钮双图标叠放：纯 opacity crossfade（键盘触发路径,去 scale）。
+              aria-label + tooltip 双标识（M3：裸 ↑ 图标此前无声无名）；置灰/busy 两态标识
+              换原因文案（置灰=「输入内容后可发送」、busy=「回答中可停止」；disabled 钮拿不到
+              焦点，aria-label 是读屏唯一通道，hover 由 span 承接 tooltip 照样触发）。 */}
+          <TooltipProvider delayDuration={300}>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span className="inline-flex shrink-0">
+                  <InputGroupButton
+                    type={busy ? 'button' : 'submit'}
+                    variant={busy ? 'secondary' : 'default'}
+                    size="icon-sm"
+                    className="rounded-full"
+                    aria-label={busy ? t('ui:stopGeneration') : sendEmptyHint || t('ui:send')}
+                    disabled={!busy && !canSend}
+                    onClick={busy ? onStop : undefined}
+                  >
+                    <span aria-hidden className="relative inline-grid place-items-center">
+                      <ArrowUp className={cn('col-start-1 row-start-1 transition-opacity duration-100', busy ? 'opacity-0' : 'opacity-100')} />
+                      <Square className={cn('col-start-1 row-start-1 transition-opacity duration-100', busy ? 'opacity-100' : 'opacity-0')} />
+                    </span>
+                  </InputGroupButton>
+                </span>
+              </TooltipTrigger>
+              <TooltipContent>{busy ? t('ai:sendHintBusy') : sendEmptyHint || t('ui:send')}</TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+          </span>
         </InputGroupAddon>
       </InputGroup>
+      {/* compact 窄容器（dock 420px）放不下 addon 行提示（md: 是视口断点不随容器）：流式期 busy 提示独立一行 */}
+      {compact && (busy || pendingCount > 0) && (
+        <p className="mt-1 text-[11px] text-muted-foreground">{busy ? t('ai:busyInputHint') : t('ui:attachReading')}</p>
+      )}
     </form>
   )
 }

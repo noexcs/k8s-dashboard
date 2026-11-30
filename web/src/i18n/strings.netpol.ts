@@ -91,6 +91,7 @@ export const STRINGS_NETPOL: Record<string, Entry> = {
   'np:addPort': { zh: '添加端口', en: 'Add port' },
   'np:portPlaceholder': { zh: '端口号或名称，如 80 / http', en: 'Port number or name, e.g. 80 / http' },
   'np:invalidPort': { zh: '端口无效：{value}（需 1-65535 数字或小写命名端口）', en: 'Invalid port: {value} (1-65535 number or lowercase named port)' },
+  'np:cidrRequired': { zh: 'ipBlock 来源必须填 CIDR：留空会被静默丢弃，规则退化为放行全部来源', en: 'ipBlock source needs a CIDR: empty values are silently dropped, making the rule allow all sources' },
 
   // ---- YAML 预览 ----
   'np:preview': { zh: 'YAML 预览', en: 'YAML preview' },

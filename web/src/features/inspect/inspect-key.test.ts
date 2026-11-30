@@ -4,7 +4,7 @@
  * 任何一侧改格式而不改本样本 → 两测试必有一红，杜绝「已处置仍显示未认领」的静默错位。
  */
 import { describe, expect, it } from 'vitest'
-import { dispKey } from './InspectPage'
+import { diffKeyRoute, dispKey } from './InspectPage'
 
 type Entry = { ns?: string; name?: string; kind?: string; reason?: string; metadata?: { name: string }; status?: unknown }
 
@@ -32,5 +32,21 @@ describe('homeDispKeys Job 双候选', () => {
     const ids = samples.map(([, , k]) => k.split('/')[0])
     expect(ids).toContain('failed-jobs')
     expect(ids).toContain('running-jobs')
+  })
+})
+
+// 键是处置粒度（warning 段带 |reason），路由是对象粒度——reason 混进 GET 必 404
+describe('diffKeyRoute 剥 reason 段', () => {
+  it('warning-events 键的路由不含 reason', () => {
+    const r = diffKeyRoute('warning-events/default/Pod/p1|BackOff', 'c1')
+    expect(r).not.toContain('|')
+    expect(r).toContain('/Pod/default/p1')
+  })
+  it('普通键不受影响', () => {
+    expect(diffKeyRoute('unready-workloads/default/Deployment/web', 'c1')).toContain('/Deployment/default/web')
+  })
+  it('job 两段不产路由（既有口径回归）', () => {
+    expect(diffKeyRoute('failed-jobs/batch/Job/etl', 'c1')).toBeNull()
+    expect(diffKeyRoute('running-jobs/x//j', 'c1')).toBeNull()
   })
 })

@@ -3,7 +3,7 @@
 // 再用既有 Pod 终端 exec 进去，默认命令 nsenter 进 PID1 命名空间；镜像缺 nsenter 时切 chroot /host。
 // 终端不重写：完全复用 features/pods/Terminal.tsx（xterm + exec WS），本文件只管 helper Pod 生命周期。
 import { Loader2, SquareTerminal, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { ApiError, list, namespacesPath } from '@/api/client'
@@ -48,15 +48,21 @@ export function NodeShell({
   cluster,
   nodeName,
   allowed,
+  reason,
 }: {
   cluster: string
   nodeName: string
   /** 目标 ns 的 create pods 权限（父页面权限门传入） */
   allowed: boolean
+  /** 禁用原因点名文案（deniedReason，与父页面 SSAR 参数同源） */
+  reason?: string
 }) {
   const t = useT()
   const qc = useQueryClient()
   const [ns, setNs] = useState('default')
+  // doCreate 续体的身份闸数据源(渲染期同步最新 ns)
+  const nsRef = useRef(ns)
+  nsRef.current = ns
   const [image, setImage] = useState(DEFAULT_SHELL_IMAGE)
   /** 「创建并连接」显式指定的 Pod 名（含刚 POST 回来的那个）；null = 按标签认领集群里既有的 */
   const [picked, setPicked] = useState<string | null>(null)
@@ -68,7 +74,7 @@ export function NodeShell({
   const [confirmDestroy, setConfirmDestroy] = useState(false)
   const [destroying, setDestroying] = useState(false)
 
-  const { data: nsData } = useQuery({
+  const { data: nsData, isError: nsListFailed } = useQuery({
     queryKey: ['namespaces', cluster],
     queryFn: () => list<K8sObject>(cluster, namespacesPath),
     staleTime: 60_000,
@@ -104,6 +110,11 @@ export function NodeShell({
   const podErr: unknown = podQuery.error
   const gone = podErr instanceof ApiError && podErr.status === 404
   const running = phase === 'Running' && !gone
+  // 曾 Running 过的 helper Pod 后进 Failed/Unknown(驱逐、容器被杀)不该再挂
+  // 「等待超时」横幅引着去查镜像拉取——超时语义只对「从未启动」成立,启动即撤闸
+  useEffect(() => {
+    if (running && deadline !== null) setDeadline(null)
+  }, [running, deadline])
   // 超时判定搭轮询便车（未 Running 时每 2s 一次重渲染），不另起计时器
   // oxlint-disable-next-line react/purity -- 同上：靠轮询重渲染推进超时，取当前时刻即语义本体
   const timedOut = !running && !gone && deadline !== null && Date.now() > deadline
@@ -116,9 +127,15 @@ export function NodeShell({
 
   const doCreate = async () => {
     setCreating(true)
+    const nsAtStart = ns
     try {
       const reused = findQuery.data?.metadata.name
       const body = await createNodeShellPod(cluster, ns, nodeName, { image })
+      // 创建在途时切了 ns——特权 helper 已在旧 ns 落地,不得认领进新 ns 界面:
+      // picked 旧名在新 ns 轮询必 404 → 页面谎报「已在别处被删除」、销毁钮消失,
+      // 真在跑的 hostPID/rootfs 特权 Pod 与视图断联(execPod 在途切页同型,
+      // create 续体缺上下文再验证)。helper 留给旧 ns 按标签认领;新 ns 上下文不许收编
+      if (nsRef.current !== nsAtStart) return
       setPicked(body.metadata.name)
       setCreated(body)
       setDeadline(Date.now() + WAIT_MS)
@@ -180,6 +197,11 @@ export function NodeShell({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
+              {/* ns 清单 403/5xx 此前全吞——下拉静默只剩硬编码 default,
+                  用户以为集群没别的 ns;失败必须可见 */}
+              {nsListFailed && (
+                <div className="px-2 py-1.5 text-xs text-caution">{t('shell:nsListFailed')}</div>
+              )}
               <SelectItem value="default">default</SelectItem>
               {namespaces
                 .filter(n => n !== 'default')
@@ -214,7 +236,7 @@ export function NodeShell({
             </Button>
           ))}
         </div>
-        <GatedButton allowed={allowed} busy={creating} onClick={() => void doCreate()} className="h-7">
+        <GatedButton allowed={allowed} reason={reason} busy={creating} onClick={() => void doCreate()} className="h-7">
           {creating ? <Loader2 className="size-3.5 animate-spin" /> : <SquareTerminal className="size-3.5" />}
           {creating ? t('shell:creating') : t('shell:create')}
         </GatedButton>
@@ -239,6 +261,7 @@ export function NodeShell({
                 </Badge>
                 <GatedButton
                   allowed={allowed}
+                  reason={reason}
                   variant="ghost"
                   destructive
                   busy={destroying}

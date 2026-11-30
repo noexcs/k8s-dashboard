@@ -67,14 +67,19 @@ async function json(res) {
  * 背景：k8s_get/k8s_request 的 apiPath 来自模型。WHATWG URL 会规整点段逃出代理
  * 前缀（/clusters/x/../../config → /config），且 fetch（undici）发送时还会先解
  * %2e（大小写不敏感）、把 \ 当 / ——只看原始字符串的 R1 版被 %2e%2e/反斜杠实测
- * 绕过（R2 判定表 #3-#6）。k8s 合法透传路径（资源名走 encodeURIComponent 后）
+ * 绕过（判定表 #3-#6）。k8s 合法透传路径（资源名走 encodeURIComponent 后）
  * 本就不该含 % 或 \，一律拒绝最安全；再对归一化结果复跑同组检查兜底。
  * @param {string} path @throws {Error} 不合规
  */
 export function assertClusterPath(path) {
   const clean = path.split('?')[0] ?? ''
-  if (/[%\\]/.test(clean)) {
-    throw new Error(`apiPath 含百分号编码或反斜杠（合法 k8s 路径不需要），已拒绝：${path}`)
+  // WHATWG URL 解析会静默删除 TAB/LF/CR——`secre<LF>ts` 拼段既过旧 %\ 闸,
+  // 归一化复跑又正好把它抹成 secrets(绕过 smart 审批门)。控制字符/空白在
+  // 合法透传路径（资源名 encodeURIComponent 后）永不调用,连同 DEL 一律拒
+  // `#` 同理——发送端片段整体丢弃,`secrets#x` 分段不命中判据、上线路却是
+  // secrets 集合。片段在透传路径同样无合法用途,一并拒
+  if (/[%\\\x00-\x20\x7f#]/.test(clean)) {
+    throw new Error(`apiPath 含百分号编码、反斜杠、控制字符、空白或 #（合法 k8s 路径不需要），已拒绝：${path}`)
   }
   /** @param {string} p @returns {boolean} */
   const checks = (p) =>
@@ -111,6 +116,29 @@ export async function list(cluster, path, params = {}, signal) {
 }
 
 /**
+ * 分页全量 list（limit=500 + continue 轮转；inspect.js:49 同款口径的通用版）。
+ * 大集群全量 /api/v1/pods 是数百 MB 响应（10k pods × managedFields），聚合类只读
+ * 工具曾无界 list 直接把容器推近 OOM。PAGE_CAP=80 防 continue 死循环，
+ * 触顶仍有 continue → truncated=true，调用方不许把截断结果当全量。
+ * @template T
+ * @param {string} cluster @param {string} path @param {QueryParams} [extra] @param {AbortSignal | undefined} [signal]
+ * @returns {Promise<{ items: T[], truncated: boolean }>}
+ */
+export async function listAllPaged(cluster, path, extra = {}, signal) {
+  /** @type {T[]} */
+  const out = []
+  /** @type {string|undefined} */
+  let cont
+  for (let i = 0; i < 80; i++) {
+    const res = await list(cluster, path, { limit: '500', ...(cont ? { continue: cont } : {}), ...extra }, signal)
+    out.push(...(res.items ?? []))
+    cont = /** @type {{ metadata?: { continue?: string } }} */ (/** @type {unknown} */ (res))?.metadata?.continue || undefined
+    if (!cont) break
+  }
+  return { items: out, truncated: Boolean(cont) }
+}
+
+/**
  * 取单个资源。
  * @template T
  * @param {string} cluster @param {string} path @param {AbortSignal | undefined} [signal]
@@ -141,6 +169,26 @@ export async function request(cluster, method, path, opts = {}) {
   const qs = new URLSearchParams(opts.params ?? {})
   const q = qs.toString()
   return doFetch(`${config.backendBase}/clusters/${encodeURIComponent(cluster)}${path}${q ? `?${q}` : ''}`, method, opts, opts.signal)
+}
+
+/** 写动作单发自持超时预算：写副作用已落服务端而客户端在 undici 分钟级
+ *  headers/bodyTimeout 上数十分钟不可见，是唯一出口只剩人工「停止」的病灶。
+ *  不在 doFetch 中心化加默认——listReleases 120s/streamLogs 90s/inspect 90s
+ *  各有长预算，中心化 30s 缺省会误伤大集群分页（评审定稿：逐写点夹逼） */
+export const WRITE_TIMEOUT_MS = 30_000
+/** @param {AbortSignal | undefined} signal @param {number} [timeoutMs] */
+export function writeSignal(signal, timeoutMs = WRITE_TIMEOUT_MS) {
+  const t = AbortSignal.timeout(timeoutMs)
+  return signal ? AbortSignal.any([signal, t]) : t
+}
+
+/** writeSignal 到点 reason 判定（G-3 同族共用）：AbortSignal.timeout 的 reason 是
+ *  DOMException（Node 非 Error 子类），只能按 name 判。命中=「请求已发出、结果
+ *  未确认」场景（丢的是响应不是写），不得折成裸 timeout 文案 */
+/** @param {unknown} e */
+export function isWriteTimeout(e) {
+  const nm = e && typeof e === 'object' ? String(/** @type {{ name?: string }} */ (e).name) : ''
+  return nm === 'TimeoutError' || nm === 'AbortError'
 }
 
 /**

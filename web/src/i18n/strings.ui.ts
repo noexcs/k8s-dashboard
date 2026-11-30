@@ -7,9 +7,10 @@ export const STRINGS_UI: Record<string, Entry> = {
   'ui:copied': { zh: '已复制', en: 'Copied' },
   'ui:kbdSend': { zh: '发送', en: 'to send' },
   'ui:kbdNewline': { zh: '换行', en: 'for newline' },
-  'ui:permFullConfirm': { zh: '确认开启：写操作不再逐个批准', en: 'Confirm: writes run without approval' },
   'ui:copyFailed': { zh: '复制失败', en: 'Copy failed' },
   'ui:customResources': { zh: '自定义资源', en: 'Custom Resources' },
+  'ui:crdsPartial': { zh: '自定义资源（部分组读取失败）', en: 'Custom resources (some groups failed)' },
+  'ui:crdsPartialEmpty': { zh: '自定义资源读取失败,重新进入本页或稍后刷新重试', en: 'Custom resources failed to load — revisit this page or retry later' },
   'ui:settings': { zh: '设置', en: 'Settings' },
   // nav-main
   'ui:overview': { zh: '总览', en: 'Overview' },
@@ -42,6 +43,7 @@ export const STRINGS_UI: Record<string, Entry> = {
   'ui:sampling': { zh: '采样中（15s 一次，至少 2 个点后出图）', en: 'Sampling (every 15s; chart appears after at least 2 points)' },
   'ui:mem': { zh: '内存', en: 'Memory' },
   // prompt-input
+  // 三档标准术语（产品定位=运维人员，恢复常规用语；full 危险色与二次确认保留）
   'ui:permReadonly': { zh: '只读', en: 'Read-only' },
   'ui:permConfirm': { zh: '写确认', en: 'Confirm writes' },
   'ui:permFull': { zh: '完全权限', en: 'Full access' },
@@ -49,6 +51,7 @@ export const STRINGS_UI: Record<string, Entry> = {
   'ui:modelAria': { zh: '模型：{v}', en: 'Model: {v}' },
   'ui:promptPlaceholder': { zh: '输入问题', en: 'Ask a question' },
   'ui:attachFile': { zh: '附加文件', en: 'Attach file' },
+  'ui:dropToAttach': { zh: '松开以附加文件', en: 'Drop files to attach' },
   'ui:attachNoContent': { zh: '未附内容（二进制文件，或超过 50KB）', en: 'No content attached (binary file, or over 50KB)' },
   'ui:removeFile': { zh: '移除 {name}', en: 'Remove {name}' },
   'ui:message': { zh: '消息', en: 'Message' },
@@ -57,4 +60,5 @@ export const STRINGS_UI: Record<string, Entry> = {
   // command
   'ui:searchResources': { zh: '搜索资源', en: 'Search resources' },
   'ui:searchResourcesHint': { zh: '输入资源名称、Kind 或集群', en: 'Enter a resource name, Kind or cluster' },
+  'ui:attachReading': { zh: '附件读取中，读完后即可发送', en: 'Reading attachments — sending unlocks when they finish' },
 }

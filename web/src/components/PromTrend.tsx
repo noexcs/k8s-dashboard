@@ -31,17 +31,29 @@ export function PromTrend({
 }) {
   const t = useT()
   const { rows, keys } = useMemo(() => {
-    const keys = series.map((s, i) => s.name || `s${i}`)
+    // 序列名=Prometheus 标签值,经 config 键原样插进 ChartStyle 的 <style>
+    // innerHTML——含 `}` 即从属性名位逃出声明块生成任意规则(整页隐藏/属性外带)。
+    // 图表数据键一律消毒(白名单 [\w.:-]),展示名走 config.label(React 文本通道)。
+    const used = new Set<string>()
+    const safeKey = (raw: string) => {
+      let k = raw.replace(/[^\w.:-]/g, '_')
+      for (let i = 2; used.has(k); i++) k = `${raw.replace(/[^\w.:-]/g, '_')}-${i}`
+      used.add(k)
+      return k
+    }
     const byT = new Map<number, Record<string, number | string>>()
-    for (const s of series) {
+    const labelOf = new Map<string, string>()
+    series.forEach((s, i) => {
+      const k = safeKey(s.name || `s${i}`)
+      labelOf.set(k, s.name || `s${i}`)
       for (const p of s.points) {
         const row = byT.get(p.t) ?? { time: fmtHM(p.t) }
-        row[s.name] = Math.round(p.v * 100) / 100
+        row[k] = Math.round(p.v * 100) / 100
         byT.set(p.t, row)
       }
-    }
+    })
     const rows = [...byT.entries()].sort((a, b) => a[0] - b[0]).map(([, r]) => r)
-    return { rows, keys }
+    return { rows, keys: [...labelOf.entries()] }
   }, [series])
 
   if (error) {
@@ -51,7 +63,7 @@ export function PromTrend({
     return <div className={`flex ${height} w-full items-center justify-center text-[13px] text-muted-foreground`}>{t('sys:promNoData')}</div>
   }
 
-  const config = Object.fromEntries(keys.map((k, i) => [k, { label: k, color: color(i) }]))
+  const config = Object.fromEntries(keys.map(([k, label], i) => [k, { label, color: color(i) }]))
 
   return (
     <ChartContainer config={config} className={`${height} w-full`}>
@@ -69,12 +81,14 @@ export function PromTrend({
         <ChartTooltip
           content={
             <ChartTooltipContent
-              formatter={(value, name) => [valueFmt ? valueFmt(Number(value ?? 0)) : `${value ?? 0}${unit}`, name]}
+              // formatter 先于 itemConfig.label 分支短路,name=消毒键原样
+              // 回吐——图例显正名 tooltip 显残键,同卡两名;与图例同走 label 通道
+              formatter={(value, name) => [valueFmt ? valueFmt(Number(value ?? 0)) : `${value ?? 0}${unit}`, config[name as string]?.label ?? name]}
             />
           }
         />
         <ChartLegend content={<ChartLegendContent />} />
-        {keys.map((k, i) => (
+        {keys.map(([k], i) => (
           <Line key={k} dataKey={k} stroke={color(i)} strokeWidth={1.8} dot={false} connectNulls isAnimationActive={false} />
         ))}
       </LineChart>

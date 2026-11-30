@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Download, Loader2, Pause, Play } from 'lucide-react'
 import { streamLogs } from '@/api/client'
+import { downloadBlob } from '@/lib/download'
 import { tf, useT } from '@/i18n'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -58,22 +59,22 @@ export function WorkloadLogsDialog({
   const [podsCount, setPodsCount] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [following, setFollowing] = useState(true)
+  const [ended, setEnded] = useState(false)
+  // 重连代际——本对话框流生命周期由 open effect 管,follow 流被掐断后
+  // 「播放」按钮只翻滚动态不能重开流,需显式 gen 重启
+  const [gen, setGen] = useState(0)
   const boxRef = useRef<HTMLDivElement>(null)
 
-  // 打开时重置：经 onOpenChange 入口做（effect 内同步 setState 会级联渲染）；
-  // 流生命周期仍由 open effect 管（cleanup 即停流）
-  const handleOpenChange = (v: boolean) => {
-    if (v) {
-      setRows([])
-      setPodsCount(null)
-      setError(null)
-      setFollowing(true)
-    }
-    onOpenChange(v)
-  }
-
+  // 打开时重置：effect 开头同步复位（旧实现挂在 handleOpenChange,而三个
+  // 常驻宿主全部 setLogsOpen(true) 直开、不经 Radix onOpenChange,复位分支永不
+  // 执行→第二次打开 mergeRows 把两会话的行叠双份、上会话 error 框冒充本会话）
   useEffect(() => {
     if (!open) return
+    setRows([])
+    setPodsCount(null)
+    setError(null)
+    setEnded(false)
+    setFollowing(true)
     const ac = new AbortController()
     // 缓冲 + 定时 flush：多流并发逐行 setState 会渲染风暴；200ms 批 + 归并保持时间序
     let buf: Row[] = []
@@ -108,11 +109,15 @@ export function WorkloadLogsDialog({
             streams.push({ pod: p.metadata.name, container: c })
           }
         }
-        for (const s of streams) {
+        const streamPromises = streams.map(s => {
           // chunk 边界残段跨块保留（LogsView 同款 buf 模式）：follow 流 TCP 在任意
           // 字节切开是常态，直接 pop 丢弃 = 每次切在行中丢半行 + 后半截错序到队首
           let carry = ''
-          void streamLogs(
+          // carry 落账行曾用 ts:''——mergeRows 升序归并把它顶到视图最前,
+          // 且缓冲满 3000 行截尾时即刻被削掉;改用该流最后一条带戳行的 ts,
+          // 末行落回本 Pod 末尾(取证场景真正在意的时间位)
+          let lastTs = ''
+          return streamLogs(
             cluster,
             ns,
             s.pod,
@@ -120,16 +125,38 @@ export function WorkloadLogsDialog({
             chunk => {
               const parts = (carry + chunk).split('\n')
               carry = parts.pop() ?? ''
+              // 纯 \r 进度条类输出无 \n,carry 无界增长+每块全串扫描 O(n²)
+              // ——超 64KB 强制结算一段(截尾防内存,首行防静默丢失)
+              if (carry.length > 65_536) {
+                buf.push({ ts: lastTs, pod: s.pod, line: carry.slice(0, 200) + '…' })
+                carry = carry.slice(-1024)
+              }
               for (const raw of parts) {
                 // timestamps=true 行形如 `2026-...Z main: log line`：切 ts，其余归正文
                 const m = /^(\S+Z?)\s(.*)$/.exec(raw)
+                if (m?.[1]) lastTs = m[1]
                 buf.push({ ts: m?.[1] ?? '', pod: s.pod, line: m?.[2] ?? raw })
               }
             },
             ac.signal,
-          ).catch((e: unknown) => {
+          )
+            .then(() => {
+              // 流正常结束时的 carry 残段=容器退出前不带 \n 的最后一行,
+              // kubectl 可见、这里曾永久丢弃——崩溃取证最在意的一行必须落账
+              if (carry) {
+                buf.push({ ts: lastTs, pod: s.pod, line: carry })
+                carry = ''
+              }
+            })
+            .catch((e: unknown) => {
             if (!ac.signal.aborted) setError(e instanceof Error ? e.message : String(e))
           })
+        })
+        // 全部 follow 流「正常 resolve」= 服务端关流(Pod 删除/重启/代理掐断)
+        // ——LogsView同款如实收尾:旧实现静默,视图与「没有新日志」不可区分
+        if (!allDone) {
+          await Promise.allSettled(streamPromises)
+          if (!ac.signal.aborted) setEnded(true)
         }
       } catch (e) {
         if (!ac.signal.aborted) setError(e instanceof Error ? e.message : String(e))
@@ -139,7 +166,7 @@ export function WorkloadLogsDialog({
       clearInterval(timer)
       ac.abort()
     }
-  }, [open, cluster, ns, path])
+  }, [open, cluster, ns, path, gen])
 
   // 跟随底部：仅 following 时贴底（暂停后可自由回滚翻查）
   useEffect(() => {
@@ -148,16 +175,12 @@ export function WorkloadLogsDialog({
 
   const download = () => {
     const text = rows.map(r => `${r.ts} [${r.pod}] ${r.line}`).join('\n')
-    const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }))
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `${name}-combined.log`
-    a.click()
-    URL.revokeObjectURL(url)
+    // 延迟 revoke 统一走 downloadBlob
+    downloadBlob(`${name}-combined.log`, new Blob([text], { type: 'text/plain;charset=utf-8' }))
   }
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[85vh] max-w-5xl flex-col sm:max-w-5xl">
         <DialogHeader>
           <DialogTitle className="font-mono text-sm">{tf('res:aggLogsTitle', { name })}</DialogTitle>
@@ -182,6 +205,14 @@ export function WorkloadLogsDialog({
         </div>
         {error && (
           <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-[13px] text-destructive">{error}</div>
+        )}
+        {ended && !error && (
+          <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-[13px] text-muted-foreground">
+            {t('res:aggStreamEnded')}
+            <Button size="xs" variant="outline" onClick={() => { setEnded(false); setGen(g => g + 1) }}>
+              {t('res:aggReconnect')}
+            </Button>
+          </div>
         )}
         <div ref={boxRef} className="min-h-[300px] flex-1 overflow-auto rounded-md border bg-muted/30 p-2">
           {podsCount === null ? (

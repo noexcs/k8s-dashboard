@@ -81,6 +81,9 @@ export function DebugDialog({
       // 同名已存在（上次打开的 debug 容器还在）→ 直接复用
       if (e instanceof ApiError && e.status === 422 && /already in use|exists/i.test(e.message)) {
         setCreatedName(name)
+        // 复用不许静默吞掉「复制文件系统」：旧容器是上次发起时 patch 的，
+        // 本次勾的 targetContainerName 并未生效，用户进去才发现拿不到 rootfs
+        toast.info(tf('pods:debugReusedCopy', { name }))
         onStarted(name)
         return
       }

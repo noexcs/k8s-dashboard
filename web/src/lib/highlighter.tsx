@@ -45,6 +45,11 @@ function getHighlighter() {
     ],
     langs: [],
     engine: createJavaScriptRegexEngine({ forgiving: true }),
+    // rejected promise 永久缓存=一次弱网/换 hash 旧 chunk 404 让此后整个
+    // SPA 会话全部代码块无高亮,且被两处 .catch(()=>{}) 吞净,只有刷新能救;失败即复位
+  }).catch((e: unknown) => {
+    highlighter = undefined
+    throw e
   })
 
   return highlighter

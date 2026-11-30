@@ -1,4 +1,7 @@
 // 语义密度渲染：把 Pod 模板及相关 spec 字段翻译成人眼直接可读的信息。
+/* eslint-disable react/jsx-key -- 本文件 rows 一律是 [label, ReactNode] 元组(数据),
+   非数组 children;oxlint 对一切数组内 JSX 要 key,35 处全误报。全局闸在 .oxlintrc
+   保留,真 children 数组漏 key 仍会被抓 */
 // 设计红线（unslop/impeccable 评审后）：三档字阶 13/12/11；4px 栅格；值列固定 96px 网格对齐；
 // 颜色只承载语义（caution=异常，来源统一签名=细箭头 ←）；默认值不显示、系统注入字段不冒充用户配置；
 // 无折叠交互，长值折行全文（title+复制兜底）。非工作负载退化为平铺，但 Service 有专属语义视图。
@@ -150,7 +153,8 @@ function volumeSum(v: Rec): string {
   const ed = v.emptyDir as Rec | undefined
   const hp = v.hostPath as Rec | undefined
   const pj = v.projected as Rec | undefined
-  const t = cm ? `cm:${cm.name}` : sc ? `secret:${sc.name}` : pvc ? `pvc:${pvc.claimName}` : ed ? `emptyDir${ed.sizeLimit ? `(${ed.sizeLimit})` : ''}` : hp ? `host:${hp.path}` : v.downwardAPI ? 'downwardAPI' : pj ? `projected[${((pj.sources as unknown[]) ?? []).length}]` : v.persistentVolume ? 'hostPV' : Object.keys(v).filter(x => x !== 'name')[0] ?? '?'
+  // secret 卷的字段是 secretName 不是 name（读错字段=挂载行显「secret:undefined」）
+  const t = cm ? `cm:${cm.name}` : sc ? `secret:${sc.secretName}` : pvc ? `pvc:${pvc.claimName}` : ed ? `emptyDir${ed.sizeLimit ? `(${ed.sizeLimit})` : ''}` : hp ? `host:${hp.path}` : v.downwardAPI ? 'downwardAPI' : pj ? `projected[${((pj.sources as unknown[]) ?? []).length}]` : v.persistentVolume ? 'hostPV' : Object.keys(v).filter(x => x !== 'name')[0] ?? '?'
   return t
 }
 
@@ -169,7 +173,7 @@ function affinityRows(podSpec: Rec, t: (k: string) => string): [string, ReactNod
         ...(((term.matchFields as Rec[]) ?? []).map(exprStr)),
       ])
       const pref = (((na.preferred as Rec | undefined)?.preferredDuringSchedulingIgnoredDuringExecution as Rec[]) ?? []).length
-      // must/preferred 必须可辨：hard 约束被当成建议读 = 「能不能挤同一节点」误判（产品复审 N2）
+      // must/preferred 必须可辨：hard 约束被当成建议读 = 「能不能挤同一节点」误判
       const val = [terms.length > 0 ? `must ${terms.join(' · ')}` : '', pref > 0 ? tf('res:affinityPref', { n: pref }) : ''].filter(Boolean).join(' · ') || t('res:affinitySeen')
       out.push(['nodeAffinity', <span className={MONO}>{val}</span>])
     }
@@ -256,7 +260,9 @@ export function PodSpecSection({ obj, kind: kindProp, cluster }: { obj: Rec; kin
   const work: [string, ReactNode][] = []
   if (!isPod) {
     if (spec.replicas !== undefined) work.push(['replicas', <span className={MONO}>{String(spec.replicas)}</span>])
-    if (spec.paused === true) work.push(['paused', <span className="font-medium">{t('res:pausedVal')}</span>])
+    // 状态词悬停一句「暂停的是什么、后果是什么」——「已暂停」单看读不出动的是
+    // rollout 还是调度，两套语义各自的口径
+    if (spec.paused === true) work.push(['paused', <span className="font-medium" title={t('res:pausedValTip')}>{t('res:pausedVal')}</span>])
     const st = spec.strategy as Rec | undefined
     if (st) {
       const ru = st.rollingUpdate as Rec | undefined
@@ -273,7 +279,7 @@ export function PodSpecSection({ obj, kind: kindProp, cluster }: { obj: Rec; kin
     if (spec.completions !== undefined || spec.parallelism !== undefined) work.push(['completions', <span className={MONO}>{`${spec.completions ?? 'auto'} / ${spec.parallelism ?? 1}`}</span>])
     if (spec.backoffLimit !== undefined) work.push(['backoffLimit', <span className={MONO}>{String(spec.backoffLimit)}</span>])
     if (spec.schedule) work.push(['schedule', <span className={MONO}>{String(spec.schedule)}</span>])
-    if (spec.suspend === true) work.push(['suspend', <span className="font-medium">{t('res:pausedVal')}</span>])
+    if (spec.suspend === true) work.push(['suspend', <span className="font-medium" title={t(kind === 'CronJob' ? 'res:valSuspendedTip' : 'res:jobSuspendTip')}>{t('res:pausedVal')}</span>])
     const sel = spec.selector as Rec | undefined
     if (sel?.matchLabels) {
       const entries = Object.entries(sel.matchLabels as Rec)
@@ -437,6 +443,8 @@ function ContainerBody({ c, t, volType, isPod }: { c: Container; t: (k: string) 
 // ---- 非工作负载：Service 语义视图 + 通用平铺（折行全文+复制，默认值过滤） ----
 
 const SVC_CONSUMED = new Set(['ports', 'selector', 'type', 'clusterIP', 'clusterIPs', 'externalName', 'sessionAffinity', 'ipFamilyPolicy', 'ipFamilies', 'internalTrafficPolicy', 'externalTrafficPolicy', 'healthCheckNodePort', 'allocateLoadBalancerNodePorts', 'loadBalancerIP', 'publishNotReadyAddresses'])
+// rules/tls/defaultBackend 由概览「流量入口」卡结构化渲染（含诚实警示）：此处只回显类名与未识别键，不再吐 JSON 串
+const ING_CONSUMED = new Set(['ingressClassName', 'rules', 'tls', 'defaultBackend'])
 // 默认值=配置里没有这一行等价：展示它们只是把 YAML 噪声搬进 UI
 const DEFAULTS_SKIP: Record<string, unknown> = { sessionAffinity: 'None', ipFamilyPolicy: 'SingleStack', internalTrafficPolicy: 'Cluster', externalTrafficPolicy: 'Cluster', publishNotReadyAddresses: false, allocateLoadBalancerNodePorts: true }
 
@@ -473,6 +481,21 @@ function FlatOrService({ obj, kind, t }: { obj: Rec; kind: string; t: (k: string
     if (spec.loadBalancerIP) rows.push(['loadBalancerIP', <span className={MONO}>{String(spec.loadBalancerIP)}</span>])
     const rest = entries.filter(([k]) => !SVC_CONSUMED.has(k))
     return <FlatCard rows={rows} rest={rest} title={t('res:secSvcSpec')} />
+  }
+  if (kind === 'Ingress') {
+    const rows: [string, ReactNode][] = []
+    if (spec.ingressClassName) rows.push(['ingressClassName', <span className={MONO}>{String(spec.ingressClassName)}</span>])
+    const rest = entries.filter(([k]) => !ING_CONSUMED.has(k))
+    // rules/tls/defaultBackend 全被流量入口卡接管且无其他键时，空卡不渲
+    if (rows.length === 0 && rest.length === 0) return null
+    return <FlatCard rows={rows} rest={rest} title={t('res:secIngressSpec')} />
+  }
+  if (kind === 'ResourceQuota') {
+    // hard 全表已由概览「配额用量」卡结构化（hard/used 逐行+水位），spec.hard 截断 JSON 串退役；
+    // 其余 spec 键（scopeSelector 这类）仍走通用兜底卡，无剩余键时不渲空卡
+    const rest = entries.filter(([k]) => k !== 'hard')
+    if (rest.length === 0) return null
+    return <FlatCard rows={[]} rest={rest} title={t('res:secSpecFields')} />
   }
   return <FlatCard rows={[]} rest={entries} title={t('res:secSpecFields')} />
 }

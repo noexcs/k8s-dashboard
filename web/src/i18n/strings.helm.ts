@@ -23,6 +23,10 @@ export const STRINGS_HELM: Record<string, Entry> = {
     en: 'The chart list comes from indexes of added repositories (the backend errors out when none are configured). Add one under "Repositories" first (e.g. bitnami → https://charts.bitnami.com/bitnami), then come back here.',
   },
   'helm:goToRepositories': { zh: '去添加仓库', en: 'Go to Repositories' },
+  'helm:reposStaleNotice': {
+    zh: '本次仓库列表探测失败，下表来自上一次成功的快照（可能已过期）；点「刷新」重新探测。',
+    en: 'The repository list probe failed this time; the table below is from the last successful snapshot (it may be stale). Click "Refresh" to probe again.',
+  },
   'helm:chartsLoadFailed': {
     zh: '图表列表加载失败（也可能是仓库索引尚未下载成功）：{msg}',
     en: 'Failed to load charts (the repository index may not have been downloaded yet): {msg}',

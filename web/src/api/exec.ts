@@ -18,11 +18,14 @@
 // tailnet 集群的代理拨号在 101 之前同步完成,可长达 60s+ → 30s 上限太紧,取 90s。
 import { t } from '@/i18n'
 
-export interface ExecOptions {
+interface ExecOptions {
   /** 是否分配 pty。默认 true。 */
   tty?: boolean
   /** exec 命令。默认 ['sh']。 */
   command?: string[]
+  /** 取消信号覆盖**握手期**——CONNECTING 中 abort 直接 close 掐断拨号
+   * （tailnet 拨号 5–65s 是本仓实测常态,取消此前只在 execPod resolve 后生效) */
+  signal?: AbortSignal
 }
 
 export interface ExecHandle {
@@ -50,23 +53,41 @@ export function execCapture(
   container: string,
   command: string[],
   timeoutMs = 60_000,
+  signal?: AbortSignal,
 ): Promise<{ code: number | null; chunks: Uint8Array[]; reason: string }> {
   const { promise, resolve, reject } = Promise.withResolvers<{ code: number | null; chunks: Uint8Array[]; reason: string }>()
-  void execPod(cluster, namespace, pod, container, { tty: false, command })
+  void execPod(cluster, namespace, pod, container, { tty: false, command, signal })
     .then(handle => {
       const chunks: Uint8Array[] = []
       let settled = false
       const timer = setTimeout(() => {
         if (settled) return
         settled = true
+        // 超时路径同样摘监听：{once:true} 只在事件真触发时自摘，
+        // 反复超时会把 onAbort 闭包（持 handle+chunks）挂满 signal 直到切页
+        signal?.removeEventListener('abort', onAbort)
         handle.close()
         reject(new Error(t('pods:execTimeout')))
       }, timeoutMs)
+      // 调用方取消要拔 WS：execCapture 此前无取消路径，切页/导航后僵尸 exec
+      // 最长跑到 120s 超时——api/exec 头注「调用方切页后自行 close」的约定这里断了
+      const onAbort = () => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        handle.close()
+        reject(new DOMException('execCapture aborted', 'AbortError'))
+      }
+      if (signal) {
+        if (signal.aborted) return onAbort()
+        signal.addEventListener('abort', onAbort, { once: true })
+      }
       handle.onOutput(c => chunks.push(c))
       handle.onExit((code, reason) => {
         if (settled) return
         settled = true
         clearTimeout(timer)
+        signal?.removeEventListener('abort', onAbort)
         resolve({ code, chunks, reason })
       })
     })
@@ -150,7 +171,8 @@ export function execPod(
   for (const c of command) qs.append('command', c)
   const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws'
   const url = `${scheme}://${window.location.host}/clusters/${encodeURIComponent(cluster)}` +
-    `/api/v1/namespaces/${namespace}/pods/${pod}/exec?${qs}`
+    // 段级编码,同 streamLogs/itemPath 口径
+    `/api/v1/namespaces/${encodeURIComponent(namespace)}/pods/${encodeURIComponent(pod)}/exec?${qs}`
 
   const { promise, resolve, reject } = Promise.withResolvers<ExecHandle>()
   let settled = false
@@ -164,12 +186,28 @@ export function execPod(
   let wsOpen = false
   const openTimer = setTimeout(() => fail(t('pods:dialTimeout')), WS_OPEN_TIMEOUT_MS)
 
-  const fail = (reason: string) => {
+  const fail = (reason: string, err?: Error) => {
+    // 非-abort 收尾(拨号超时/网络失败)也要摘握手监听——once 不会自摘,
+    // 复用 signal 上不摘就按次累积(闭包持 ws+输出缓冲)到组件卸载
+    opts.signal?.removeEventListener('abort', handshakeAbort)
     if (settled) return
     settled = true
     clearTimeout(openTimer)
     ws.close()
-    reject(new Error(reason))
+    reject(err ?? new Error(reason))
+  }
+
+  // 握手期取消监听必须在 ws 创建处挂——execCapture 的 abort 接线在
+  // execPod resolve 之后,≤90s 握手窗口内用户切页,拨号照做、容器里命令起跑、
+  // WS 白占 90s。AbortError 形状与 capture 路径一致(调用方按 name 静默)
+  // once 只在 abort 真触发时自摘——复用 signal(FilesTab 整段挂载共用一个
+  // controller)上每次成功/超时握手都滞留一条监听+其闭包(整段输出字节不回落),
+  // 修过的 onAbort 滞留同型。改具名函数,收尾三径统一摘(见 detachHandshakeAbort)
+  const handshakeAbort = () => fail('exec aborted', new DOMException('execPod aborted', 'AbortError'))
+  const detachHandshakeAbort = () => opts.signal?.removeEventListener('abort', handshakeAbort)
+  if (opts.signal) {
+    if (opts.signal.aborted) handshakeAbort()
+    else opts.signal.addEventListener('abort', handshakeAbort, { once: true })
   }
 
   const emitExit = (code: number | null, reason: string) => {
@@ -214,6 +252,8 @@ export function execPod(
 
   ws.onopen = () => {
     clearTimeout(openTimer)
+    // 握手成功=取消职责移交(此后由 execCapture 接线管),同 signal 复用不累积
+    detachHandshakeAbort()
     wsOpen = true
     // 101 = 通道建立；命令失败（如容器无 sh）随后以 ch3 帧送达
     if (!settled) {

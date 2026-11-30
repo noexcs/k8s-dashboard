@@ -1,46 +1,12 @@
 // @ts-check
 /**
  * 节点视角工具（契约 T1）：node_view 只读诊断 + drain 驱逐编排（写，走权限门）。
- * 纯导出模块：不 import tools.js，自带 result/safe/parseQty 等价小函数；
- * 导出 committedByNode 供 tools.js 的 top 在 metrics-server 缺失时退化用。
+ * 纯导出模块：不 import tools.js；result/safe/parseQty 直接 import tools-helpers（逐字同实现）。
+ * 导出 committedByNode 供 capacity.js/tools-overview.js 在 metrics-server 缺失时退化用（改正：原注谎报 tools.js）。
  */
 import { Type } from 'typebox'
-import { list, get, request, BackendError } from './k8s.js'
-
-// ---------- 模块本地 helper（tools.js 私有，不能 import，按契约复制最小等价实现） ----------
-
-/** 工具统一出口：结果同时给模型（JSON 文本）与 UI（details 结构化） */
-/** @template T @param {T} value @returns {{ content: Array<{ type: 'text'; text: string }>, details: T }} */
-const result = (value) => ({
-  content: [{ type: 'text', text: JSON.stringify(value) }],
-  details: value,
-})
-
-/** 出错不抛：返回 { error } 供模型如实转述 */
-/** @template T @param {() => Promise<T>} fn @returns {Promise<T | { error: string }>} */
-async function safe(fn) {
-  try {
-    return await fn()
-  } catch (e) {
-    return { error: e instanceof Error ? e.message : String(e) }
-  }
-}
-
-/** K8s quantity → 数值（cpu 毫核归一为核，内存归一为字节；与 tools.js 同口径） */
-/** @type {Record<string, number>} */
-const QTY_MULT = {
-  '': 1, n: 1e-9, u: 1e-6, m: 1e-3, k: 1e3, M: 1e6, G: 1e9, T: 1e12, P: 1e15,
-  Ki: 1024, Mi: 1024 ** 2, Gi: 1024 ** 3, Ti: 1024 ** 4, Pi: 1024 ** 5,
-}
-/** @param {string | undefined} v @returns {number | null} */
-function parseQty(v) {
-  if (!v) return null
-  const m = /^([0-9]+(?:\.[0-9]+)?)([A-Za-z]*)$/.exec(v.trim())
-  if (!m) return null
-  const suffix = m[2]
-  const mult = suffix === undefined ? undefined : QTY_MULT[suffix]
-  return mult === undefined ? null : Number(m[1]) * mult
-}
+import { list, get, request, listAllPaged, BackendError, writeSignal, isWriteTimeout } from './k8s.js'
+import { result, safe, parseQty, sleep } from './tools-helpers.js'
 
 /** @param {number | null} v @returns {string} */
 function fmtCpuQty(v) {
@@ -68,7 +34,7 @@ function pct(part, whole) {
 
 // ---------- K8s 最小类型（只声明本模块用到的字段） ----------
 
-/** @typedef {object} K8sCondition @property {string} type @property {string} status @property {string} [reason] @property {string} [message] @property {string} [lastHeartbeatTime] */
+/** @typedef {object} K8sCondition @property {string} type @property {string} status @property {string} [reason] @property {string} [message] @property {string} [lastHeartbeatTime] @property {string} [lastTransitionTime] */
 
 /**
  * @typedef {object} K8sNode
@@ -91,22 +57,29 @@ function pct(part, whole) {
  */
 
 /**
- * 本集群 metricsserver 只暴露 v1beta1（k3s）；v1 优先失败回退，全失败 null。
+ * 节点实时用量（v1 优先）。仅双 404（API 组未注册=真没装）返回 null；
+ * 403/429/5xx/超时原样抛——调用方拿得到原因，「RBAC 未授权」不再被伪装成「metrics-server 不可用」。
  * @param {string} cluster @param {AbortSignal | undefined} [signal]
  */
 async function listNodeMetrics(cluster, signal) {
+  let firstErr
   try {
-    return /** @type {{ items: Array<{ metadata: { name: string }; usage?: { cpu?: string; memory?: string } }> }} */ (
+    return /** @type {{ items: Array<{ metadata: { name: string }; usage?: { cpu?: string; memory: string } }> }} */ (
       await list(cluster, '/apis/metrics.k8s.io/v1/nodes', {}, signal)
     ).items
-  } catch {
-    try {
-      return /** @type {{ items: Array<{ metadata: { name: string }; usage?: { cpu?: string; memory?: string } }> }} */ (
-        await list(cluster, '/apis/metrics.k8s.io/v1beta1/nodes', {}, signal)
-      ).items
-    } catch {
-      return null
-    }
+  } catch (e) {
+    firstErr = e
+  }
+  const s1 = firstErr && typeof firstErr === 'object' && 'status' in firstErr ? /** @type {{ status?: number }} */ (firstErr).status : undefined
+  if (s1 !== 404) throw firstErr
+  try {
+    return /** @type {{ items: Array<{ metadata: { name: string }; usage?: { cpu?: string; memory: string } }> }} */ (
+      await list(cluster, '/apis/metrics.k8s.io/v1beta1/nodes', {}, signal)
+    ).items
+  } catch (e2) {
+    const s2 = e2 && typeof e2 === 'object' && 'status' in e2 ? /** @type {{ status?: number }} */ (e2).status : undefined
+    if (s2 === 404) return null
+    throw e2
   }
 }
 
@@ -157,18 +130,32 @@ function podRequests(p) {
       }
     }
     for (const c of spec.containers ?? []) add(c.resources)
-    // init 容器取各资源维度的最大值（restart=Always 的 sidecar 已由 kubelet 并入 containers 口径，跳过）
+    // init 容器语义（两半都补齐）：restartPolicy=Always 的 native sidecar
+    // 常驻运行，requests 计入 Σcontainers 总和（spec.containers 永不含 init 容器，此前
+    // 两条路径同时跳过 = sidecar 资源凭空消失）；普通 init 串行执行，取各维度最大值
     let ic = 0
     let im = 0
     for (const c of spec.initContainers ?? []) {
-      if (c.restartPolicy === 'Always') continue
       const c1 = parseQty(c.resources?.[kind]?.cpu)
       const m1 = parseQty(c.resources?.[kind]?.memory)
+      if (c.restartPolicy === 'Always') {
+        if (c1 != null) {
+          cpu += c1
+          anyCpu = true
+        }
+        if (m1 != null) {
+          mem += m1
+          anyMem = true
+        }
+        continue
+      }
       if (c1 != null) ic = Math.max(ic, c1)
       if (m1 != null) im = Math.max(im, m1)
     }
     // 没声明过该维度时保持 null（显示 '-'），别冒充 0 承诺
-    return { cpu: anyCpu || ic > 0 ? cpu + ic : null, memory: anyMem || im > 0 ? mem + im : null }
+    // kubelet 有效请求 = max(Σcontainers, max(initContainers))，不是两者相加：
+    // init 串行执行完才起主容器；相加把「还能塞几个副本」系统性算少、容量卡跟着错
+    return { cpu: anyCpu || ic > 0 ? Math.max(cpu ?? 0, ic) : null, memory: anyMem || im > 0 ? Math.max(mem ?? 0, im) : null }
   }
   return { requests: sum('requests'), limits: sum('limits') }
 }
@@ -177,12 +164,24 @@ function podRequests(p) {
  * 按节点聚合 Pod requests/limits 承诺水位（cpu 核、内存字节）。
  * 排除 Succeeded/Failed——已终结的 Pod 不占调度容量（与 kubectl describe node 的 Allocated resources 同口径）。
  * @param {string} cluster @param {AbortSignal | undefined} [signal]
+ * @param {string[]} [notes] 可选告警收集器：分页触顶等口径告警 push 于此
  * @returns {Promise<Record<string, {pods: number, requestsCpu: number, requestsMem: number, limitsCpu: number, limitsMem: number}>>}
  */
-export async function committedByNode(cluster, signal) {
-  const { items } = /** @type {{ items: K8sPod[] }} */ (await list(cluster, '/api/v1/pods', {}, signal))
+export async function committedByNode(cluster, signal, notes) {
+  // 分页拉取：无界全量 /api/v1/pods 在数千 Pod 集群是数百 MB 瞬时响应
+  const { items, truncated } = await listAllPaged(cluster, '/api/v1/pods', {}, signal)
+  // 触顶不许静默当全量（k8s.js listAllPaged 契约）：水位按截断集会系统性偏小
+  if (truncated) notes?.push('Pod 清单触分页上限（80×500），承诺水位按截断集计算，实际更高')
+  return committedFromPods(/** @type {K8sPod[]} */ (/** @type {unknown} */ (items)))
+}
+
+/** 内部聚合 helper：仅本模块 committedByNode 消费（曾 export 而零外部导入） */
+/** @param {K8sPod[]} items */
+function committedFromPods(items) {
   /** @type {Record<string, {pods: number, requestsCpu: number, requestsMem: number, limitsCpu: number, limitsMem: number}>} */
-  const out = {}
+  // null 原型——节点名叫 constructor/__proto__ 时 {} 表让读取命中原型、
+  // 写入直接污染全局 Object.*（NaN 水位 + 跨请求串数据），同 parseQty 的 hasOwn 纪律
+  const out = Object.create(null)
   for (const p of items) {
     const node = p.spec?.nodeName
     if (!node) continue
@@ -221,17 +220,20 @@ export function buildNodeTools(clusterRef) {
       async execute(_toolCallId, params, signal) {
         const data = await safe(async () => {
           if (!params.name) {
-            const [nodesRes, podsRes, committed] = await Promise.all([
+            // 一份分页 Pod 列表喂两件事：曾并发 committedByNode(全量) + podsRes(全量)
+            // 拉两遍 /api/v1/pods；字段过滤与服务端同集合（排除 Succeeded/Failed），聚合复用
+            const [nodesRes, podsRes] = await Promise.all([
               /** @type {Promise<{ items: K8sNode[] }>} */ (list(cluster(), '/api/v1/nodes', {}, signal)),
-              /** @type {Promise<{ items: K8sPod[] }>} */ (
-                list(cluster(), '/api/v1/pods', { fieldSelector: 'status.phase!=Succeeded,status.phase!=Failed' }, signal)
-              ),
-              committedByNode(cluster(), signal),
+              listAllPaged(cluster(), '/api/v1/pods', { fieldSelector: 'status.phase!=Succeeded,status.phase!=Failed' }, signal),
             ])
+            const committed = committedFromPods(/** @type {any} */ (podsRes.items))
             // DS pod 数：ownerReferences kind=DaemonSet（从上面已拉的 pods 里筛，不再发一次全量 list）
             /** @type {Record<string, number>} */
-            const dsByNode = {}
-            for (const p of podsRes.items) {
+            // null 原型——节点名=constructor 读命中 Object ctor、=__proto__ 写静默
+            // 丢计数,committedFromPods 完全同构的毒表,同纪律补齐
+            const dsByNode = Object.create(null)
+            const pods = /** @type {K8sPod[]} */ (/** @type {unknown} */ (podsRes.items))
+            for (const p of pods) {
               const node = p.spec?.nodeName
               if (!node) continue
               if ((p.metadata.ownerReferences ?? []).some((o) => o.kind === 'DaemonSet')) {
@@ -264,33 +266,39 @@ export function buildNodeTools(clusterRef) {
                   pods: c?.pods ?? 0,
                 }
               }),
+              // 触顶时明示口径：committed/dsPods 按截断集算，不报等于谎称全量
+              ...(podsRes.truncated ? { note: 'Pod 清单触分页上限（80×500），committed/DS 计数按截断集计算，实际更高' } : {}),
             }
           }
           const name = params.name
           const base = `/api/v1/nodes/${encodeURIComponent(name)}`
+          let nodeMetricsErr = ''
           const [node, podsRes, eventsRes, metrics, podMetrics] = await Promise.all([
             /** @type {Promise<K8sNode>} */ (get(cluster(), base, signal)),
             /** @type {Promise<{ items: K8sPod[] }>} */ (
               list(cluster(), '/api/v1/pods', { fieldSelector: `spec.nodeName=${name},status.phase!=Succeeded` }, signal)
             ),
-            /** @type {Promise<{ items: Array<{ type?: string; reason?: string; message?: string; lastTimestamp?: string; count?: number }> }>} */ (
+            /** @type {Promise<{ items: Array<{ type?: string; reason?: string; message?: string; lastTimestamp?: string; eventTime?: string; count?: number }> }>} */ (
               list(cluster(), '/api/v1/events', { fieldSelector: `involvedObject.kind=Node,involvedObject.name=${name}` }, signal)
             ),
-            // metrics 缺失是常态（metrics-server 未装）：失败置 null，不让整个 view 失败
-            listNodeMetrics(cluster(), signal).catch(() => null),
+            // metrics 缺失是常态（metrics-server 未装）：失败置 null，不让整个 view 失败；
+            // 非 404 失败原因记下，note 区分「未安装」与「RBAC/网络失败」
+            listNodeMetrics(cluster(), signal).catch((e) => {
+              if (signal?.aborted) throw e
+              nodeMetricsErr = e instanceof Error ? e.message : String(e)
+              return null
+            }),
             listPodMetrics(cluster(), undefined, signal).catch(() => null),
           ])
           const allocCpu = parseQty(node.status?.allocatable?.cpu)
           const allocMem = parseQty(node.status?.allocatable?.memory)
-          const c = (await committedByNode(cluster(), signal))[name]
-          /** @type {{ requests: { cpu: number; memory: number }, limits: { cpu: number; memory: number } }} */
-          const agg = { requests: { cpu: 0, memory: 0 }, limits: { cpu: 0, memory: 0 } }
+          // 曾再经 committedByNode 拉满整集群 Pod(80×500 分页)只为索引
+          // [name],与上面 fieldSelector 已拿到的本节点 podsRes 重复——node_list
+          // 路径同款迁移本支漏网;本节点 podsRes 直接喂同一聚合。
+          // 原 agg 累加为半截重构死变量(全文件零读取),一并删
+          const c = committedFromPods(/** @type {K8sPod[]} */ (/** @type {unknown} */ (podsRes.items)))[name]
           const podRows = podsRes.items.map((p) => {
             const r = podRequests(p)
-            agg.requests.cpu += r.requests.cpu ?? 0
-            agg.requests.memory += r.requests.memory ?? 0
-            agg.limits.cpu += r.limits.cpu ?? 0
-            agg.limits.memory += r.limits.memory ?? 0
             const cs = /** @type {Array<{ ready?: boolean; restartCount?: number }>} */ (
               /** @type {any} */ (p.status)?.containerStatuses ?? []
             )
@@ -337,8 +345,27 @@ export function buildNodeTools(clusterRef) {
             }
           }
           const readyCond = (node.status?.conditions ?? []).find((cd) => cd.type === 'Ready')
+          // 曾两处各写一个 note 键——metrics 缺失分支后写覆盖前写,
+          // 「截断集冒充全量」最需要告警的组合(无 metrics-server + Pod 触分页上限)反而静默
+          /** @type {string[]} */
+          const viewNotes = []
+          // 「metrics-server 不可用」与「服务端正常但本节点无采样」是两个
+          // 病因——后者（刚 join/kubelet 未上报,恰是 NotReady 关键信号）曾被统一定性
+          // 成前者,指错了处方
+          if (!metricBlock)
+            viewNotes.push(
+              nodeMetricsErr
+                ? `metrics.k8s.io 读取失败（${nodeMetricsErr.slice(0, 100)}）——可能是 RBAC/网络而非未安装，已用承诺水位`
+                : metrics === null
+                  ? 'metrics-server 未注册（API 组 404），已用承诺水位'
+                  : 'metrics-server 无本节点采样（未上报/刚加入），已用承诺水位',
+            )
+          // node 级有采样但 pod 级整表缺失曾是静默空洞——topPods 空数组
+          // 被读成「本节点没有 Pod」；缺失必须自报
+          if (metricBlock && podMetrics === null) viewNotes.push('Pod 级实时用量不可得（metrics.k8s.io pods），topPods 缺省——不代表本节点无 Pod')
           return {
             name,
+            ...(viewNotes.length ? { note: viewNotes.join('；') } : {}),
             ready: readyCond?.status === 'True',
             conditions: (node.status?.conditions ?? []).map((cd) => ({
               type: cd.type,
@@ -347,7 +374,8 @@ export function buildNodeTools(clusterRef) {
               message: cd.message?.slice(0, 200) ?? null,
               lastHeartbeat: cd.lastHeartbeatTime ?? null,
             })),
-            readySince: readyCond?.lastHeartbeatTime ?? node.metadata.creationTimestamp ?? null,
+            // lastHeartbeat 稳态下持续刷新，「就绪时长」恒显示刚刚；翻转时刻才是语义
+            readySince: readyCond?.lastTransitionTime ?? node.metadata.creationTimestamp ?? null,
             nodeInfo: node.status?.nodeInfo ?? null,
             addresses: node.status?.addresses ?? [],
             capacity: node.status?.capacity ?? null,
@@ -366,11 +394,13 @@ export function buildNodeTools(clusterRef) {
               limitsMemPercent: pct(c?.limitsMem ?? null, allocMem),
             },
             metrics: metricBlock,
-            ...(metricBlock ? {} : { note: 'metrics-server 不可用，已用承诺水位' }),
             pods: podRows,
             warningEvents: eventsRes.items
               .filter((e) => e.type === 'Warning')
-              .slice(-10)
+              // 最近 N 条必须先排序：apiserver 不保证 events 按时间返回，
+              // 未排序 slice(-10) 拿到的是「随机 10 条」而非最近
+              .sort((a, b) => String(b.lastTimestamp ?? b.eventTime ?? '').localeCompare(String(a.lastTimestamp ?? a.eventTime ?? '')))
+              .slice(0, 10)
               .map((e) => ({ reason: e.reason, message: e.message?.slice(0, 200), count: e.count ?? 1, last: e.lastTimestamp ?? null })),
           }
         })
@@ -415,7 +445,7 @@ export function buildNodeTools(clusterRef) {
             targets.push(p)
           }
           // 每 ns 拉一次 PDB（list 不支持跨 ns 按 selector 匹配 pod，只能在候选 PDB 里逐个 match）
-          /** @type {Array<{ ns: string; name: string; selector: Record<string, string> | null; allowed: number }>} */
+          /** @type {Array<{ ns: string; name: string; selector: Record<string, string> | null; expressions: Array<{ key: string; operator: string; values?: string[] }>; allowed: number }>} */
           const pdbs = []
           /** @param {K8sPod} p @returns {{ name: string; allowed: number } | null} */
           const blockingPdb = (p) => {
@@ -424,20 +454,36 @@ export function buildNodeTools(clusterRef) {
             )
             for (const pdb of pdbs) {
               if (pdb.ns !== p.metadata.namespace) continue
-              // selector null = 空选择器（labelSelector 为 '' 已过滤），不匹配任何 pod
-              if (!pdb.selector) continue
-              const hit = Object.entries(pdb.selector).every(([k, v]) => labels[k] === v)
-              if (hit && pdb.allowed <= 0) return { name: pdb.name, allowed: pdb.allowed }
+              // k8s LabelSelector 语义：selector 缺失/空对象=匹配本 ns 全部 Pod
+              // （此前当「不匹配」，drain dryRun 把必被挡的 Pod 列进 wouldEvict）；
+              // matchExpressions 必须求值，只有 matchLabels 的 PDB 不再被忽略
+              // matchLabels 部分：空/缺失 selector 不在此判（下面 expressions 一并处理）
+              const matchLabels = !pdb.selector || Object.entries(pdb.selector).every(([k, v]) => labels[k] === v)
+              if (!matchLabels) continue
+              const exprHit = pdb.expressions.every((e) => {
+                const lv = labels[e.key]
+                const vals = e.values ?? []
+                switch (e.operator) {
+                  case 'In': return lv !== undefined && vals.includes(lv)
+                  case 'NotIn': return lv === undefined || !vals.includes(lv)
+                  case 'Exists': return lv !== undefined
+                  case 'DoesNotExist': return lv === undefined
+                  default: return true
+                }
+              })
+              if (exprHit && pdb.allowed <= 0) return { name: pdb.name, allowed: pdb.allowed }
             }
             return null
           }
           const nsScope = params.namespaces?.length
             ? params.namespaces
             : [...new Set(targets.flatMap((p) => (p.metadata.namespace ? [p.metadata.namespace] : [])))]
+          /** PDB 读取失败的 ns——403/429/500/超时 ≠「无 PDB」，dryRun 不许据缺数放行 @type {string[]} */
+          const pdbFailedNs = []
           await Promise.all(
             nsScope.map(async (ns) => {
               try {
-                const r = /** @type {{ items: Array<{ metadata: { name: string; namespace?: string }; spec?: { selector?: { matchLabels?: Record<string, string> } }; status?: { disruptionsAllowed?: number } }> }} */ (
+                const r = /** @type {{ items: Array<{ metadata: { name: string; namespace?: string }; spec?: { selector?: { matchLabels?: Record<string, string>; matchExpressions?: Array<{ key: string; operator: string; values?: string[] }> } }; status?: { disruptionsAllowed?: number } }> }} */ (
                   await list(cluster(), `/apis/policy/v1/namespaces/${encodeURIComponent(ns)}/poddisruptionbudgets`, {}, signal)
                 )
                 for (const b of r.items) {
@@ -445,11 +491,15 @@ export function buildNodeTools(clusterRef) {
                     ns: b.metadata.namespace ?? ns,
                     name: b.metadata.name,
                     selector: b.spec?.selector?.matchLabels ?? null,
+                    expressions: b.spec?.selector?.matchExpressions ?? [],
                     allowed: b.status?.disruptionsAllowed ?? 0,
                   })
                 }
-              } catch {
-                // policy/v1 不可用（极老集群）：视为无 PDB，Eviction API 429 仍会兜底拦截
+              } catch (e) {
+                if (signal?.aborted) throw e
+                // policy/v1 整 ns 读失败：404=老集群无此 API（Eviction 429 兜底，可当无 PDB）；
+                // 403/429/5xx 是缺数——记账并在结果点名，「PDB 通过」不许覆盖没证明的 ns
+                if (!(e instanceof BackendError && e.status === 404)) pdbFailedNs.push(ns)
               }
             }),
           )
@@ -470,16 +520,38 @@ export function buildNodeTools(clusterRef) {
               wouldEvict,
               blocked,
               skippedDs: skippedDs.map((p) => `${p.metadata.namespace}/${p.metadata.name}`),
-              note: 'dryRun：未 cordon 未驱逐。PDB 尊重是默认行为：blocked 中的 Pod 驱逐会被拒。执行时节点会先被 cordon 且不自动 uncordon（kubectl drain 语义），恢复调度需 patch unschedulable=false。',
+              // 403/429/5xx 读不到 PDB 的 ns 显式落字段——wouldEvict 含「PDB 未核」
+              // 的 Pod 时模型曾据「blocked 空」断言驱逐全安全，实际 Eviction 429 当场被拒
+              ...(pdbFailedNs.length ? { pdbUnverifiedNamespaces: pdbFailedNs } : {}),
+              note:
+                'dryRun：未 cordon 未驱逐。PDB 尊重是默认行为：blocked 中的 Pod 驱逐会被拒。执行时节点会先被 cordon 且不自动 uncordon（kubectl drain 语义），恢复调度需 patch unschedulable=false。' +
+                (pdbFailedNs.length
+                  ? `注意：${pdbFailedNs.join('、')} 的 PDB 读取失败（RBAC/限流/超时），这些 ns 未做 PDB 预检——wouldEvict 不代表驱逐一定成功，真实驱逐仍由 Eviction API 按 PDB 拦截。`
+                  : ''),
             }
           }
 
           // cordon：merge patch（Node 无 strategic 语义差异，unschedulable 是标量）
-          const { status: cordonStatus, body: cordonBody } = await request(cluster(), 'PATCH', `/api/v1/nodes/${encodeURIComponent(params.node)}`, {
-            body: { spec: { unschedulable: true } },
-            contentType: 'application/merge-patch+json',
-            signal,
-          })
+          /** @type {{ status: number; body: unknown }} */
+          let cordon
+          try {
+            cordon = await request(cluster(), 'PATCH', `/api/v1/nodes/${encodeURIComponent(params.node)}`, {
+              body: { spec: { unschedulable: true } },
+              contentType: 'application/merge-patch+json',
+              signal: writeSignal(signal),
+            })
+          } catch (e) {
+            // G-3 同族（四轮附带）：30s 到点 PATCH 很可能已被 apiserver 受理
+            // （丢的是响应不是写）——裸 timeout 文案不提「节点可能已 cordon」，
+            // cordoned/note 全不产出、审计无条目，节点带 unschedulable 沉默悬着
+            if (!signal?.aborted && isWriteTimeout(e)) {
+              throw new Error(
+                'cordon 请求 30s 超时中断：PATCH 可能已被 apiserver 受理（节点可能已 cordon）。先用 node_view 复查 spec.unschedulable，必要时 patch 回 false，再重发 drain',
+              )
+            }
+            throw e
+          }
+          const { status: cordonStatus, body: cordonBody } = cordon
           if (cordonStatus >= 300) {
             const b = cordonBody && typeof cordonBody === 'object' ? /** @type {{ message?: string }} */ (cordonBody) : {}
             throw new Error(typeof b.message === 'string' ? b.message : `cordon 失败（HTTP ${cordonStatus}）`)
@@ -488,13 +560,29 @@ export function buildNodeTools(clusterRef) {
           /** @type {string[]} */ const evicted = []
           /** @type {Array<{ pod: string; pdb?: string; reason: string }>} */ const blocked = []
           /** @type {Array<{ pod: string; reason: string }>} */ const failed = []
+          // G-2:预算跳过 ≠ 尝试失败——进 failed 会被 attempted 计入，notAttempted
+          // 少报、note 落成功分支，与干净排空逐字相同（病灶回归形状）
+          /** @type {string[]} */ const phaseSkipped = []
+          let abortedInFlight = false
+          // 驱逐阶段总预算 5min——单发 Eviction POST 已由 writeSignal 夹到
+          // ≤30s,但黑洞后端 × Pod 数串行仍会数十分钟结果不可见(节点已 cordon)。
+          const evictPhaseDeadline = Date.now() + 300_000
           for (const p of targets) {
+            // 逐 Pod Eviction 必须 per-pod 容错：cordon 已落地，中途网络错/取消
+            // 若裸逃到 safe()，evicted/blocked/failed 全清单丢失、审计 changed 判 false——
+            // 已 cordon + 已驱逐若干 Pod 却零条目，AI 转述「drain 失败」
+            if (signal?.aborted) break
             const pod = `${p.metadata.namespace}/${p.metadata.name}`
+            if (Date.now() > evictPhaseDeadline) {
+              phaseSkipped.push(pod)
+              continue
+            }
             const b = blockingPdb(p)
             if (b) {
               blocked.push({ pod, pdb: `${p.metadata.namespace}/${b.name}`, reason: `disruptionsAllowed=${b.allowed}` })
               continue
             }
+            try {
             // 宽限期走 Eviction.deleteOptions（k8s Eviction 契约），不是 query
             const { status, body } = await request(
               cluster(),
@@ -509,30 +597,73 @@ export function buildNodeTools(clusterRef) {
                     ? { deleteOptions: { gracePeriodSeconds: params.gracePeriodSeconds } }
                     : {}),
                 },
-                signal,
+                signal: writeSignal(signal),
               },
             )
             if (status < 300) evicted.push(pod)
             else if (status === 429) {
               const msg = body && typeof body === 'object' ? /** @type {{ message?: string }} */ (body).message : undefined
               blocked.push({ pod, reason: typeof msg === 'string' ? msg.slice(0, 200) : 'Eviction API 拒绝（PDB 预算不足）' })
-            } else if (status === 404) evicted.push(pod) // 已消失算成功
+            } else if (status === 404) {
+              // 404 不许直接下结论：policy/v1 未注册的 404 也带 reason:'NotFound'，
+              // 与「该 Pod 不存在」同形——GET 复核 Pod 真没了才算驱逐成功
+              try {
+                await get(cluster(), `/api/v1/namespaces/${encodeURIComponent(p.metadata.namespace ?? '')}/pods/${encodeURIComponent(p.metadata.name)}`, signal)
+                failed.push({ pod, reason: 'Eviction 404 但 Pod 仍存在（集群可能未注册 policy/v1），未执行驱逐' })
+              } catch (e) {
+                if (e instanceof BackendError && e.status === 404) evicted.push(pod)
+                else failed.push({ pod, reason: `Eviction 404 且复核 Pod 状态失败：${e instanceof Error ? e.message.slice(0, 160) : String(e)}` })
+              }
+            }
             else {
               const msg = body && typeof body === 'object' ? /** @type {{ message?: string }} */ (body).message : undefined
               failed.push({ pod, reason: typeof msg === 'string' ? msg.slice(0, 200) : `HTTP ${status}` })
             }
+            } catch (e) {
+              // 网络错/5xx 抛异常：记该 Pod 失败继续下一个；abort 则带已完成清单出循环
+              if (signal?.aborted) {
+                // Eviction 在途被 abort——请求早已发出（apiserver 通常已
+                // 受理），直接 break 会让该 Pod 落进 notAttempted 差集，返回体
+                // 「尚未发出驱逐、仍在运行」双重不实；单独归类，等待循环口径不变
+                failed.push({ pod, reason: '中止时驱逐请求已发出、结果未确认（apiserver 可能已受理，用 node_view 复查）' })
+                // 在途 abort 独立成态——单 Pod/全已尝试现场 notAttempted 与
+                // remaining 皆空,abortedEarly 判 false,note 与「干净排空」逐字相同,
+                // e25be84 修的病灶就此回归（当时 note 至少明说「收到中止」）
+                abortedInFlight = true
+                break
+              }
+              // G-3:writeSignal 的 30s 自持超时是非用户 abort——落通用 e.message
+              // （"This operation was aborted"）丢了「请求已发出、apiserver 可能已受理」
+              // 的  口径，会被转述成确定的「驱逐失败」
+              failed.push({
+                pod,
+                reason: isWriteTimeout(e)
+                  ? 'Eviction 请求 30s 超时中断（请求已发出、apiserver 可能已受理，用 node_view 复查）'
+                  : e instanceof Error ? e.message.slice(0, 200) : String(e),
+              })
+            }
           }
 
-          // 等 evicted 消失：轮询 get 404，总预算 timeoutSeconds 均摊到每 500ms 一轮
+          // 等 evicted 消失：轮询 get 404，总预算 timeoutSeconds 均摊到每 500ms 一轮。
+          // abort 必须出循环：否则 get 抛 AbortError 被下 catch 判「仍存在」，
+          // 空转满 timeoutSeconds 还把「探针被取消」谎报成「驱逐超时」；session.abort()
+          // 等 idle 也一起挂住（pi waitForIdle）
           const deadline = Date.now() + timeoutSeconds * 1000
           /** @type {string[]} */ let remaining = [...evicted]
-          while (remaining.length > 0 && Date.now() < deadline) {
+          while (remaining.length > 0 && Date.now() < deadline && !signal?.aborted) {
             const checked = await Promise.all(
               remaining.map(async (pod) => {
                 const [ns, n] = pod.split('/')
                 if (!ns || !n) return true
+                if (signal?.aborted) return false
+                // 探测 get 自持剩余额度——黑洞上游让 Promise.all 卡死单拍,
+                // timeoutSec 只在轮次边界判被击穿(wait_rollout 同型修法)。超时按
+                // 「未证实消失」计(非 404 分支),循环 deadline 收口,不虚报排空
+                const left = deadline - Date.now()
+                if (left <= 0) return false
+                const tickSig = signal ? AbortSignal.any([signal, AbortSignal.timeout(left)]) : AbortSignal.timeout(left)
                 try {
-                  await get(cluster(), `/api/v1/namespaces/${encodeURIComponent(ns)}/pods/${encodeURIComponent(n)}`, signal)
+                  await get(cluster(), `/api/v1/namespaces/${encodeURIComponent(ns)}/pods/${encodeURIComponent(n)}`, tickSig)
                   return false // 仍存在
                 } catch (e) {
                   // 仅 404 算已消失：403/5xx/网络超时是探测失败，不能虚报驱逐成功
@@ -541,11 +672,23 @@ export function buildNodeTools(clusterRef) {
               }),
             )
             remaining = remaining.filter((_, i) => !checked[i])
-            if (remaining.length > 0 && Date.now() < deadline) {
-              // sleep 不超预算剩余（timeoutSeconds 均摊到 500ms 轮询间隔）
-              await new Promise((r) => setTimeout(r, Math.min(500, Math.max(50, deadline - Date.now()))))
+            if (remaining.length > 0 && Date.now() < deadline && !signal?.aborted) {
+              // sleep 不超预算剩余且随 abort 早醒（复用与 gate 同源的 sleep(ms, signal)）
+              await sleep(Math.min(500, Math.max(50, deadline - Date.now())), signal)
             }
           }
+          // abort 出循环 ≠ 驱逐超时：语义分开，note 不许谎报病因
+          // abort 早于首个驱逐落地时 evicted=[]⇒remaining=[]——旧判据
+          // 要求 remaining>0，中止现场与「干净排空」返回体逐字相同（节点已
+          // cordon、Pod 全在、三清单全空、note 成功口径，模型只能报排空完成）。
+          // 差集=从未尝试的 targets，并入 abortedEarly 判据与返回体
+          const attempted = new Set([
+            ...evicted,
+            ...blocked.map((b) => b.pod),
+            ...failed.map((f) => f.pod),
+          ])
+          const notAttempted = targets.filter((p) => !attempted.has(`${p.metadata.namespace}/${p.metadata.name}`))
+          const abortedEarly = signal?.aborted === true && (remaining.length > 0 || notAttempted.length > 0 || abortedInFlight)
           return {
             cordoned: true,
             node: params.node,
@@ -554,12 +697,21 @@ export function buildNodeTools(clusterRef) {
             skippedDs: skippedDs.map((p) => `${p.metadata.namespace}/${p.metadata.name}`),
             failed,
             remaining,
-            timedOut: remaining.length > 0,
+            timedOut: remaining.length > 0 && !abortedEarly,
             uncordoned: false,
-            note:
-              remaining.length > 0
-                ? `超时（${timeoutSeconds}s）仍有 ${remaining.length} 个 Pod 未消失，可稍后用 node_view 复查`
-                : '节点已 cordon 且不会自动 uncordon（kubectl drain 语义）；恢复调度用 patch_resource Node spec.unschedulable=false',
+            // 未发出驱逐的 Pod 必须进清单（键缺省=无此项，成功形态不变）
+            ...(notAttempted.length ? { notAttempted: notAttempted.map((p) => `${p.metadata.namespace}/${p.metadata.name}`) } : {}),
+            note: abortedEarly && notAttempted.length > 0
+              ? `收到中止：${notAttempted.length} 个 Pod 尚未发出驱逐（notAttempted，节点已 cordon 但它们仍在运行），其余见各清单；继续排空请重发 drain 或 node_view 复查`
+              : abortedEarly && remaining.length > 0
+                ? `收到中止，停止等待 ${remaining.length} 个 Pod 消失（驱逐已发出，不代表驱逐失败；可稍后用 node_view 复查）`
+                : abortedEarly
+                  ? '收到中止：已发出的驱逐结果未确认（见 failed 清单），节点已 cordon 但排空未完成；用 node_view 复查或重发 drain'
+                  : phaseSkipped.length > 0
+                    ? `驱逐阶段预算（300s）耗尽：${phaseSkipped.length} 个 Pod 未发出 Eviction（见 notAttempted，节点已 cordon 且仍在运行）；重发 drain 继续排空`
+                    : remaining.length > 0
+                      ? `超时（${timeoutSeconds}s）仍有 ${remaining.length} 个 Pod 未消失，可稍后用 node_view 复查`
+                    : '节点已 cordon 且不会自动 uncordon（kubectl drain 语义）；恢复调度用 patch_resource Node spec.unschedulable=false',
           }
         })
         return result(data)

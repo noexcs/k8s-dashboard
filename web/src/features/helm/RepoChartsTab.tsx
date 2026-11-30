@@ -15,6 +15,8 @@ import {
 } from '@/api/helm'
 import { tf, useT } from '@/i18n'
 import { cn } from '@/lib/utils'
+import { LIST_GRID_HEADER, LIST_GRID_ROW } from '@/lib/listGrid'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
@@ -30,6 +32,10 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { InstallChartDialog, compareVersionsDesc, type HelmDialogTarget } from './InstallChartDialog'
+
+// grid 列模板（布局专属，表头/行样式统一走 lib/listGrid 共享常量）
+const CHART_COLS = 'grid-cols-[28px_minmax(160px,1.4fr)_minmax(200px,2fr)_110px_90px_minmax(120px,1fr)_72px]'
+const REPO_COLS = 'grid-cols-[minmax(120px,0.8fr)_minmax(240px,2fr)_180px]'
 
 const CHARTS_STALE_MS = 60_000
 
@@ -98,7 +104,10 @@ export function ChartsTab({
     staleTime: CHARTS_STALE_MS,
     retry: false,
   })
-  const noRepos = (repoData != null && repoData.repositories.length === 0) || reposProbeFailed
+  // refetch 失败时 v5 保留 data 同时置 isError——「确证空仓」与「有仓但这次
+  // 没探成」必须分岔：后者保留表格（曾把可用图表整表掀成「还没有添加仓库」引导页,
+  // 还关掉 charts 查询;:105-106 注释自述口径即如此）
+  const noRepos = repoData != null ? repoData.repositories.length === 0 : reposProbeFailed
 
   // 未加仓库（或索引缺失）时 /charts 会 500：等 repos 探测结果，空则不发必挂的请求
   const { data, isLoading, error, isFetching, refetch } = useQuery({
@@ -115,7 +124,10 @@ export function ChartsTab({
     mode: 'install',
     repo,
     name: g.name,
-    versions: g.versions.map(v => v.version),
+    // repo 在打开瞬间冻结(pickRepo=该版本来源仓库),版本下拉却是同名
+    // chart 的跨仓库并集——双仓镜像并列时选到只属另一仓库的版本必 LocateChart
+    // 失败且对话框内无处修正;下拉限定冻结仓库真实提供的版本集
+    versions: g.versions.filter(v => v.repos.includes(repo)).map(v => v.version),
     version,
   })
 
@@ -134,9 +146,12 @@ export function ChartsTab({
         <Button
           variant="outline"
           onClick={() => {
-            // 引导态下 charts 查询是禁用/无意义的：刷新 = 重新探测仓库列表
-            if (noRepos) void refetchRepos()
-            else void refetch()
+            // 引导态下 charts 查询是禁用/无意义的：刷新 = 重新探测仓库列表。
+            // -repoData 在场但这次探测失败(noRepos=false)时表格照跑、
+            // reposProbeFailed 无 Alert 出口——刷新必须同时命中失败的 repos
+            // 查询,否则本 tab 存活期内永不重试
+            if (noRepos || reposProbeFailed) void refetchRepos()
+            if (!noRepos) void refetch()
           }}
           disabled={isFetching || reposFetching}
         >
@@ -157,6 +172,14 @@ export function ChartsTab({
         </div>
       ) : (
         <>
+          {reposProbeFailed && (
+            // -「有仓但这次没探成」此前完全静默——表格照渲染过期快照,
+            // 选刚删的仓库装图表必失败且无病因线索
+            <Alert className="mb-3">
+              <AlertTriangle />
+              <AlertDescription>{t('helm:reposStaleNotice')}</AlertDescription>
+            </Alert>
+          )}
           {error != null && (
             <Alert variant="destructive" className="mb-3">
               <AlertTriangle />
@@ -168,17 +191,17 @@ export function ChartsTab({
               </AlertAction>
             </Alert>
           )}
-          <div className="min-h-0 flex-1 overflow-auto rounded-lg border bg-card">
+          <div className="min-h-0 flex-1 overflow-auto">
             {isLoading || (repoData == null && !reposProbeFailed) ? (
-              <div className="flex h-full min-h-32 items-center justify-center gap-2 text-[13px] text-muted-foreground">
-                <Loader2 className="size-4 animate-spin" />
-                {t('sys:loadingSlow')}
+              <div className="space-y-2 rounded-lg border bg-card p-3 motion-safe:transition-opacity motion-safe:duration-100">
+                <Skeleton className="h-5 w-full" />
+                <Skeleton className="h-5 w-11/12" />
+                <Skeleton className="h-5 w-5/6" />
+                <Skeleton className="h-5 w-2/3" />
               </div>
-            ) : groups.length === 0 ? (
-              <div className="flex h-full min-h-32 items-center justify-center p-8 text-center text-[13px] text-muted-foreground">{t('helm:emptyCharts')}</div>
             ) : (
               <>
-                <div className="grid h-8 grid-cols-[28px_minmax(160px,1.4fr)_minmax(200px,2fr)_110px_90px_minmax(120px,1fr)_72px] items-center gap-2 border-b bg-muted/40 px-3 text-[13px] font-medium text-muted-foreground">
+                <div className={cn('grid', CHART_COLS, LIST_GRID_HEADER)}>
                   <span />
                   <span>{t('sys:colName')}</span>
                   <span>{t('sys:colDescription')}</span>
@@ -187,12 +210,15 @@ export function ChartsTab({
                   <span>{t('helm:colRepos')}</span>
                   <span className="text-right">{t('helm:install')}</span>
                 </div>
+                {groups.length === 0 && (
+                  <div className="py-8 text-center text-sm text-muted-foreground">{t('helm:emptyCharts')}</div>
+                )}
                 {groups.map(g => {
                   const open = expanded === g.name
                   const latest = g.versions[0]
                   return (
                     <div key={g.name} className="border-b border-border/40 last:border-b-0">
-                      <div className="grid h-8 grid-cols-[28px_minmax(160px,1.4fr)_minmax(200px,2fr)_110px_90px_minmax(120px,1fr)_72px] items-center gap-2 px-3 text-[13px] transition-colors hover:bg-accent/50">
+                      <div className={cn('grid', CHART_COLS, LIST_GRID_ROW)}>
                         <button
                           type="button"
                           aria-label={open ? t('helm:collapseVersions') : t('helm:expandVersions')}
@@ -350,16 +376,22 @@ export function RepositoriesTab({ cluster }: { cluster: string }) {
       <div className="rounded-lg border bg-card p-3">
         <div className="mb-2 text-[13px] font-medium">{t('helm:addRepo')}</div>
         <div className="flex flex-wrap items-start gap-2">
+          {/* add 同步下载索引最长 120s,pending 期输入框/复选框不禁用+
+              onSuccess 读最新 render 闭包——慢仓库等待期敲下一个仓库名,toast 报的
+              是此刻正在敲的名字(谎报成功对象),未提交输入还被清空;同文件
+              refreshIndex/remove 的 pending 期都有 UI 约束,本表单独漏 */}
           <Input
             value={name}
             onChange={e => setName(e.target.value)}
             placeholder={t('helm:repoNamePlaceholder')}
+            disabled={add.isPending}
             className="w-40 font-mono"
           />
           <Input
             value={url}
             onChange={e => setUrl(e.target.value)}
             placeholder={t('helm:repoUrlPlaceholder')}
+            disabled={add.isPending}
             className="min-w-0 flex-1 font-mono @sm/main:w-80 @sm/main:flex-none"
           />
           <Button variant="outline" onClick={() => void refetch()} disabled={isFetching}>
@@ -372,7 +404,7 @@ export function RepositoriesTab({ cluster }: { cluster: string }) {
           </Button>
         </div>
         <label className="mt-2 flex items-start gap-2 text-[13px]">
-          <Checkbox checked={insecure} onCheckedChange={v => setInsecure(v === true)} className="mt-0.5" />
+          <Checkbox checked={insecure} onCheckedChange={v => setInsecure(v === true)} disabled={add.isPending} className="mt-0.5" />
           <span>
             <span className="font-medium">{t('helm:repoInsecure')}</span>
             <span className="block text-muted-foreground">{t('helm:repoInsecureHint')}</span>
@@ -392,26 +424,31 @@ export function RepositoriesTab({ cluster }: { cluster: string }) {
         </Alert>
       )}
 
-      <div className="min-h-0 flex-1 overflow-auto rounded-lg border bg-card">
+      <div className="min-h-0 flex-1 overflow-auto">
         {isLoading ? (
-          <div className="flex h-full min-h-32 items-center justify-center gap-2 text-[13px] text-muted-foreground">
-            <Loader2 className="size-4 animate-spin" />
-            {t('sys:loadingSlow')}
+          <div className="space-y-2 rounded-lg border bg-card p-3 motion-safe:transition-opacity motion-safe:duration-100">
+            <Skeleton className="h-5 w-full" />
+            <Skeleton className="h-5 w-11/12" />
+            <Skeleton className="h-5 w-5/6" />
+            <Skeleton className="h-5 w-2/3" />
           </div>
-        ) : repos.length === 0 ? (
-          <div className="flex h-full min-h-32 items-center justify-center p-8 text-center text-[13px] text-muted-foreground">{t('helm:emptyRepos')}</div>
         ) : (
           <>
-            <div className="grid h-8 grid-cols-[minmax(120px,0.8fr)_minmax(240px,2fr)_180px] items-center gap-2 border-b bg-muted/40 px-3 text-[13px] font-medium text-muted-foreground">
+            <div className={cn('grid', REPO_COLS, LIST_GRID_HEADER)}>
               <span>{t('sys:colName')}</span>
               <span>{t('helm:repoUrl')}</span>
               <span className="text-right">{t('helm:colAction')}</span>
             </div>
+            {repos.length === 0 && (
+              <div className="py-8 text-center text-sm text-muted-foreground">{t('helm:emptyRepos')}</div>
+            )}
             {repos.map(r => (
               <div
                 key={r.name}
                 className={cn(
-                  'grid h-8 grid-cols-[minmax(120px,0.8fr)_minmax(240px,2fr)_180px] items-center gap-2 border-b border-border/40 px-3 text-[13px] last:border-b-0',
+                  'grid last:border-b-0',
+                  REPO_COLS,
+                  LIST_GRID_ROW,
                   refreshIndex.isPending && refreshIndex.variables?.name === r.name && 'opacity-60',
                 )}
               >

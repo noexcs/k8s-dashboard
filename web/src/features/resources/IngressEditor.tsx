@@ -9,7 +9,7 @@
 //   - rule.host 留空 = 匹配所有 host（仅按 path 转发），预览里不写 host 键；
 //   - defaultBackend 与 rules 可共存（未命中规则的请求兜底），不是二选一。
 // 保存：编辑先 GET 最新 resourceVersion 再 PUT（乐观锁，409 明确提示重开）；新建 POST collection。
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { stringify as yamlStringify } from 'yaml'
 import { AlertTriangle, Globe, Loader2, Plus, X } from 'lucide-react'
@@ -34,6 +34,16 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import {
+  CodeBlock,
+  CodeBlockActions,
+  CodeBlockContent,
+  CodeBlockCopyButton,
+  CodeBlockHeader,
+  CodeBlockLine,
+  CodeBlockTitle,
+} from '@/components/ui/code-block'
+import { useHighlightedCode } from '@/hooks/use-highlighted-code'
 import {
   Dialog,
   DialogContent,
@@ -350,6 +360,7 @@ function BackendFields({
   port,
   onService,
   onPort,
+  grid,
 }: {
   services: ServiceOpt[]
   servicesFailed: boolean
@@ -357,8 +368,12 @@ function BackendFields({
   port: string
   onService: (v: string) => void
   onPort: (v: string) => void
+  /** 一行制规则行内：display:contents 让 Service/端口直接落进外层网格列，与上下行对齐 */
+  grid?: boolean
 }) {
   const t = useT()
+  const cell = grid ? 'w-full min-w-0' : 'w-36'
+  const cellPort = grid ? 'w-full min-w-0' : 'w-32'
   // 数字端口用 `number:` 前缀、命名端口 `name:` 前缀做选项 value，避免同名/同值歧义；回填时同样编码
   const encode = (v: string) => (/^\d+$/.test(v.trim()) ? `number:${v.trim()}` : `name:${v.trim()}`)
   const svc = services.find(s => s.name === service)
@@ -375,10 +390,10 @@ function BackendFields({
   // 已选服务不在列表里（服务已删/加载不全）：同样保留
   const serviceOptions = service && !services.some(s => s.name === service) ? [service, ...services.map(s => s.name)] : services.map(s => s.name)
   return (
-    <div className="flex flex-wrap items-center gap-1">
+    <div className={grid ? 'contents' : 'flex flex-wrap items-center gap-1'}>
       {servicesFailed ? (
         <Input
-          className="w-36 font-mono text-[13px]"
+          className={`${cell} font-mono text-[13px]`}
           value={service}
           placeholder={t('ing:serviceManualPlaceholder')}
           onChange={e => onService(e.target.value)}
@@ -392,7 +407,7 @@ function BackendFields({
             onService(v === NONE ? '' : v)
           }}
         >
-          <SelectTrigger className="w-36">
+          <SelectTrigger className={cell}>
             <SelectValue placeholder={t('ing:servicePlaceholder')} />
           </SelectTrigger>
           <SelectContent>
@@ -407,14 +422,14 @@ function BackendFields({
       )}
       {servicesFailed ? (
         <Input
-          className="w-32 font-mono text-[13px] tabular-nums"
+          className={`${cellPort} font-mono text-[13px] tabular-nums`}
           value={port}
           placeholder={t('ing:portManualPlaceholder')}
           onChange={e => onPort(e.target.value)}
         />
       ) : (
         <Select value={port ? encode(port) : NONE} onValueChange={v => onPort(v === NONE ? '' : v.slice(v.indexOf(':') + 1))}>
-          <SelectTrigger className="w-32">
+          <SelectTrigger className={cellPort}>
             <SelectValue placeholder={t('ing:portPlaceholder')} />
           </SelectTrigger>
           <SelectContent>
@@ -450,51 +465,47 @@ function RuleSection({
     <section className="space-y-2">
       <div className="flex items-center gap-2">
         <span className="text-[13px] font-medium">{t('ing:rules')}</span>
-        <RowButton label={t('ing:addRule')} onClick={() => onChange([...rules, emptyRule()])} />
+        {rules.length > 0 && <span className="text-[13px] text-muted-foreground">{t('ing:hostHint')}</span>}
+        <div className="ml-auto">
+          <RowButton label={t('ing:addRule')} onClick={() => onChange([...rules, emptyRule()])} />
+        </div>
       </div>
       {rules.map((r, i) => (
-        <div key={i} className="space-y-2 rounded-md border p-2">
-          <div className="flex items-center gap-2">
+        <div key={i} className="space-y-1.5 rounded-md border p-2">
+          <div className="flex items-center gap-1.5">
             <span className="shrink-0 text-[13px] font-medium text-muted-foreground">{tf('ing:ruleN', { n: i + 1 })}</span>
             <Input
               className="min-w-0 flex-1 font-mono text-[13px]"
               value={r.host}
               placeholder={t('ing:hostPlaceholder')}
+              title={t('ing:hostHint')}
               onChange={e => set(i, { host: e.target.value })}
             />
-            <Button
-              variant="ghost"
-              className="shrink-0 text-muted-foreground hover:text-destructive"
-              onClick={() => onChange(rules.filter((_, j) => j !== i))}
-            >
-              {t('ing:deleteRule')}
-            </Button>
+            <RemoveButton className="shrink-0 text-muted-foreground hover:text-destructive" onClick={() => onChange(rules.filter((_, j) => j !== i))} />
           </div>
-          <p className="text-[13px] text-muted-foreground">{t('ing:hostHint')}</p>
+          {/* 一行一路径：路径│匹配类型│Service│端口│删除，全规则卡共用同一列模板保证上下对齐 */}
           {r.paths.map((p, j) => (
-            <div key={j} className="space-y-1 rounded-md border border-dashed bg-muted/20 p-2">
-              <div className="flex flex-wrap items-center gap-1">
-                <Input
-                  className="w-40 font-mono text-[13px]"
-                  value={p.path}
-                  placeholder={t('ing:pathPlaceholder')}
-                  onChange={e => setPath(i, j, { path: e.target.value })}
-                />
-                <Select value={p.pathType} onValueChange={v => setPath(i, j, { pathType: v as PathType })}>
-                  <SelectTrigger className="w-48">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {PATH_TYPES.map(pt => (
-                      <SelectItem key={pt} value={pt}>
-                        {pt}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <RemoveButton className="ml-auto shrink-0 text-muted-foreground hover:text-destructive" onClick={() => set(i, { paths: r.paths.filter((_, m) => m !== j) })} />
-              </div>
+            <div key={j} className="grid grid-cols-[6.25rem_6.25rem_minmax(0,1fr)_6rem_1.75rem] items-center gap-1.5">
+              <Input
+                className="min-w-0 font-mono text-[13px]"
+                value={p.path}
+                placeholder={t('ing:pathPlaceholder')}
+                onChange={e => setPath(i, j, { path: e.target.value })}
+              />
+              <Select value={p.pathType} onValueChange={v => setPath(i, j, { pathType: v as PathType })}>
+                <SelectTrigger className="w-full min-w-0">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {PATH_TYPES.map(pt => (
+                    <SelectItem key={pt} value={pt}>
+                      {pt}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
               <BackendFields
+                grid
                 services={services}
                 servicesFailed={servicesFailed}
                 service={p.service}
@@ -502,6 +513,7 @@ function RuleSection({
                 onService={v => setPath(i, j, { service: v })}
                 onPort={v => setPath(i, j, { port: v })}
               />
+              <RemoveButton className="shrink-0 text-muted-foreground hover:text-destructive" onClick={() => set(i, { paths: r.paths.filter((_, m) => m !== j) })} />
             </div>
           ))}
           <RowButton label={t('ing:addPath')} onClick={() => set(i, { paths: [...r.paths, emptyPath()] })} />
@@ -529,26 +541,24 @@ function TlsSection({
         <RowButton label={t('ing:addTls')} onClick={() => onChange([...tls, { secretName: '', hosts: '' }])} />
       </div>
       {tls.map((x, i) => (
-        <div key={i} className="space-y-1 rounded-md border p-2">
-          <div className="flex items-center gap-2">
+        <div key={i} className="space-y-1.5 rounded-md border p-2">
+          <div className="grid grid-cols-[2.75rem_minmax(0,1fr)_minmax(0,1.1fr)_1.75rem] items-center gap-1.5">
             <span className="shrink-0 text-[13px] font-medium text-muted-foreground">{tf('ing:tlsN', { n: i + 1 })}</span>
-            <span className="shrink-0 text-[13px] text-muted-foreground">{t('ing:secretName')}</span>
             <Input
-              className="min-w-0 flex-1 font-mono text-[13px]"
+              className="min-w-0 font-mono text-[13px]"
               value={x.secretName}
               placeholder={t('ing:secretNamePlaceholder')}
+              title={t('ing:secretName')}
               onChange={e => set(i, { secretName: e.target.value })}
             />
-            <RemoveButton className="shrink-0" onClick={() => onChange(tls.filter((_, j) => j !== i))} />
-          </div>
-          <div className="flex items-center gap-1">
-            <span className="shrink-0 text-[13px] text-muted-foreground">{t('ing:tlsHosts')}</span>
             <Input
-              className="min-w-0 flex-1 font-mono text-[13px]"
+              className="min-w-0 font-mono text-[13px]"
               value={x.hosts}
               placeholder={t('ing:tlsHostsPlaceholder')}
+              title={t('ing:tlsHosts')}
               onChange={e => set(i, { hosts: e.target.value })}
             />
+            <RemoveButton className="shrink-0" onClick={() => onChange(tls.filter((_, j) => j !== i))} />
           </div>
           {hostCandidates.length > 0 && (
             <div className="flex flex-wrap items-center gap-1">
@@ -558,6 +568,7 @@ function TlsSection({
                 return (
                   <Button
                     key={h}
+                    className="h-7 px-2 text-[13px]"
                     variant={picked ? 'secondary' : 'outline'}
                     onClick={() =>
                       set(i, {
@@ -585,7 +596,7 @@ export function IngressEditor({
   name,
   obj,
   allowed,
-  onSaved,
+  reason,
 }: {
   cluster: string
   ns: string
@@ -594,7 +605,8 @@ export function IngressEditor({
   /** 既有 Ingress 裸对象；缺省 = 新建模式 */
   obj?: Record<string, unknown>
   allowed: boolean
-  onSaved?: () => void
+  /** 禁用原因点名文案（调用方 deniedReason 派生） */
+  reason?: string
 }) {
   const t = useT()
   const queryClient = useQueryClient()
@@ -606,10 +618,13 @@ export function IngressEditor({
   const isEdit = obj !== undefined
 
   // 打开瞬间才回填（不用 effect 跟随 obj 身份变化）：编辑中途 watch/refetch 不能把用户已改的表单冲掉
+  const baseRvRef = useRef('')
   const openEditor = () => {
     const next = obj ? parseObj(obj) : defaultForm()
     if (obj && name) next.name = name
     setForm(next)
+    // 乐观锁凭据=表单所属版本：save 现取最新 RV 会静默覆盖并发编辑者
+    baseRvRef.current = (obj?.metadata as { resourceVersion?: string } | undefined)?.resourceVersion ?? ''
     setConfirm(false)
     setOpen(true)
   }
@@ -624,7 +639,9 @@ export function IngressEditor({
   })
   const serviceQuery = useQuery({
     queryKey: ['ing-editor-services', cluster, ns],
-    queryFn: () => list<K8sObject>(cluster, '/api/v1/services'),
+    // 曾用集群全域 LIST 再客户端滤 ns——ns 级 RBAC 账号(本仓 HpaEditor
+    // 头注释自认常见)恒 403,端口下拉永久退化手输;与 HpaEditor/RelatedTab 同用 namespaced
+    queryFn: () => list<K8sObject>(cluster, `/api/v1/namespaces/${encodeURIComponent(ns)}/services`),
     enabled: open,
     staleTime: 60_000,
     retry: 1,
@@ -636,6 +653,8 @@ export function IngressEditor({
 
   const { body, issues } = useMemo(() => buildBody(form, ns), [form, ns])
   const yamlText = useMemo(() => yamlStringify(body, { lineWidth: 0 }), [body])
+  // 与详情 YAML tab 同一 shiki 高亮链路（hook 内部未加载完时回退纯文本行）
+  const yamlLines = useHighlightedCode(yamlText, 'yaml')
   const warnings = useMemo(() => (obj ? collectLossy(obj) : []), [obj])
   const hostCandidates = useMemo(() => [...new Set(form.rules.map(r => r.host.trim()).filter(Boolean))], [form.rules])
 
@@ -659,17 +678,19 @@ export function IngressEditor({
         // 表单不带 resourceVersion：保存前取服务端最新值，避免覆盖他人刚做的改动；
         // PUT 是整体替换，labels/annotations/表单未涉及的 spec 键（如未来新增字段）从现值带过去
         const cur = await get<K8sObject>(cluster, path)
-        const { labels, annotations } = cur.metadata
+        // r10 低-1：metadata 整体透传(仅去 managedFields)——曾重组为只留 labels/annotations,
+        // 每次保存静默丢 ownerReferences/finalizers 断属主管控链;同 KeyValueEditor「PUT 不静默丢字段」姿势
+        const { managedFields: _mf, ...meta } = cur.metadata as unknown as Record<string, unknown>
+        void _mf
         const curSpec = asRecord(asRecord(cur)?.spec) ?? {}
         const passthrough = Object.fromEntries(Object.entries(curSpec).filter(([k]) => !FORM_SPEC_KEYS.includes(k)))
         await putObject(cluster, path, {
           ...body,
           metadata: {
-            ...(labels ? { labels } : {}),
-            ...(annotations ? { annotations } : {}),
+            ...meta,
             name: cur.metadata.name,
             namespace: ns,
-            resourceVersion: cur.metadata.resourceVersion,
+            resourceVersion: baseRvRef.current || cur.metadata.resourceVersion,
           },
           spec: { ...passthrough, ...(asRecord(body.spec) ?? {}) },
         } as unknown as K8sObject, 'Ingress 表单保存')
@@ -681,7 +702,6 @@ export function IngressEditor({
       queryClient.invalidateQueries({ queryKey: ['yaml', cluster, path] })
       setConfirm(false)
       setOpen(false)
-      onSaved?.()
     } catch (e) {
       const detail = e instanceof ApiError && e.isConflict ? t('ing:conflict') : e instanceof Error ? e.message : String(e)
       toast.error(tf('ing:saveFailed', { error: detail }))
@@ -689,6 +709,13 @@ export function IngressEditor({
       setBusy(false)
     }
   }
+
+  // 类回显诚实：现值不在集群类列表（类已删/集群没装 controller）时追加一项保住现值选中，
+  // 不静默清空（此前 Radix Select 无匹配项=显示空白，用户顺手选「不指定」保存即抹掉类名）；
+  // 列表拉取成功后才标注「集群中不存在」——加载中不得断言不存在
+  const classValue = form.className.trim()
+  const classStale = classValue !== '' && !classes.includes(classValue)
+  const classOptions = classStale ? [classValue, ...classes] : classes
 
   // class 输入区：加载成功=下拉（可空），失败=手输退化
   const classField = classesFailed ? (
@@ -709,9 +736,9 @@ export function IngressEditor({
         </SelectTrigger>
         <SelectContent>
           <SelectItem value={NONE}>{t('ing:classUnset')}</SelectItem>
-          {classes.map(c => (
+          {classOptions.map(c => (
             <SelectItem key={c} value={c}>
-              {c}
+              {classStale && c === classValue && classQuery.isSuccess ? tf('ing:classStaleOption', { name: c }) : c}
             </SelectItem>
           ))}
         </SelectContent>
@@ -721,13 +748,13 @@ export function IngressEditor({
 
   return (
     <>
-      <GatedButton allowed={allowed} variant="outline" onClick={openEditor}>
+      <GatedButton allowed={allowed} reason={reason} variant="outline" onClick={openEditor}>
         <Globe />
         {isEdit ? t('ing:edit') : t('ing:create')}
       </GatedButton>
 
       <Dialog open={open} onOpenChange={v => !busy && setOpen(v)}>
-        <DialogContent className="max-w-3xl sm:max-w-3xl">
+        <DialogContent className="max-w-4xl sm:max-w-4xl">
           <DialogHeader>
             <DialogTitle className="text-sm">
               {isEdit ? tf('ing:titleEdit', { name: name ?? form.name }) : t('ing:titleCreate')}
@@ -737,7 +764,7 @@ export function IngressEditor({
             </DialogDescription>
           </DialogHeader>
 
-          <div className="grid max-h-[70vh] min-h-0 gap-3 overflow-y-auto md:grid-cols-[minmax(0,1fr)_288px]">
+          <div className="grid max-h-[70vh] min-h-0 gap-3 overflow-y-auto md:grid-cols-[minmax(0,1fr)_320px]">
             <div className="space-y-3 text-[13px]">
               {!isEdit && (
                 <label className="block space-y-1">
@@ -801,7 +828,6 @@ export function IngressEditor({
             </div>
 
             <div className="flex min-h-0 flex-col gap-2 md:sticky md:top-0">
-              <span className="text-[13px] font-medium text-muted-foreground">{t('ing:preview')}</span>
               {warnings.length > 0 && (
                 <p className="flex gap-1.5 rounded-md border border-caution/40 bg-caution/10 p-2 text-[13px] text-caution">
                   <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
@@ -815,9 +841,19 @@ export function IngressEditor({
                   ))}
                 </ul>
               )}
-              <pre className="max-h-[46vh] overflow-auto rounded-md bg-muted p-2 font-mono text-[13px]">
-                {yamlText}
-              </pre>
+              <CodeBlock size="sm" className="min-h-0">
+                <CodeBlockHeader>
+                  <CodeBlockTitle className="text-xs font-medium text-muted-foreground">{t('ing:preview')}</CodeBlockTitle>
+                  <CodeBlockActions>
+                    <CodeBlockCopyButton value={yamlText} />
+                  </CodeBlockActions>
+                </CodeBlockHeader>
+                <CodeBlockContent wrap className="max-h-[46vh]">
+                  {yamlLines.map((line, i) => (
+                    <CodeBlockLine key={i}>{line}</CodeBlockLine>
+                  ))}
+                </CodeBlockContent>
+              </CodeBlock>
             </div>
           </div>
 

@@ -1,7 +1,8 @@
-import { Check, FileQuestion, FileText, Loader2, PencilLine, RotateCcw } from 'lucide-react'
-import { useMemo, useState, type ReactNode } from 'react'
-import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { eventsPath, podsPath } from '@/api/client'
+import { Check, FileQuestion, FileText, Loader2, PencilLine, RotateCcw, Trash2 } from 'lucide-react'
+import { useCallback, useMemo, useState, type ReactNode } from 'react'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { deleteObject, eventsPath, podsPath } from '@/api/client'
+import { toast } from 'sonner'
 import type { Event, Pod } from '@/api/types'
 import { usePermissions, type PermissionCheck } from '@/hooks/usePermissions'
 import { usePodMetric } from '@/hooks/useMetrics'
@@ -49,8 +50,9 @@ import { TerminalView } from './Terminal'
 export function PodDetailPage() {
   const t = useT()
   const { lang } = useLang()
+  const navigate = useNavigate()
   const { cluster, ns, pod } = useParams()
-  const { items, error, lastSync } = useWatch<Pod>({
+  const { items, error, lastSync, reconnecting } = useWatch<Pod>({
     cluster: cluster!,
     path: podsPath(ns!),
     params: { fieldSelector: `metadata.name=${pod}` },
@@ -63,13 +65,15 @@ export function PodDetailPage() {
     params: { fieldSelector: `involvedObject.name=${pod}` },
   })
 
-  // YAML tab：RBAC（Apply 需 pods update）+ 共享 YAML 状态（查询/编辑/Apply/冲突）
+  // YAML tab：RBAC（Apply 需 pods update；头部处置需 pods delete）+ 共享 YAML 状态（查询/编辑/Apply/冲突）
   // 注意：与 useWatch 一样必须位于早退分支之前，否则 podObj 出现/消失时 hook 数量变化
   const checks = useMemo<PermissionCheck[]>(() => [
     { verb: 'update', group: '', version: 'v1', resource: 'pods', namespace: ns! },
+    { verb: 'delete', group: '', version: 'v1', resource: 'pods', namespace: ns! },
   ], [ns])
   const { can } = usePermissions(cluster!, checks)
   const canUpdate = can(checks[0])
+  const canDelete = can(checks[1])
   // tab ↔ URL 双向：?tab= 派生 + replace 写回。此前只挂载时读一次——PortLinks 同页
   // 跳「端口转发」的链接、刷新、分享链接全部失效（同路由 query 变化不 remount）。
   const [sp, setSp] = useSearchParams()
@@ -81,6 +85,22 @@ export function PodDetailPage() {
   const yaml = useYamlEdit({ cluster: cluster!, path: `${podsPath(ns!)}/${pod}` })
   // metrics-server 实时用量（Resources 卡 Usage 列）；无 metrics-server → 该列 '-'
   const podMetric = usePodMetric(cluster!, ns!, pod!)
+
+  // 删除处置：与通用详情同一套原语（deleteObject + 确认框 + toast），成功后回列表
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const doDelete = useCallback(async () => {
+    setDeleting(true)
+    try {
+      await deleteObject(cluster!, `${podsPath(ns!)}/${pod}`, 'UI 删除 Pod')
+      toast.success(tf('res:deleted', { kind: 'Pod', name: pod }))
+      navigate(`/c/${encodeURIComponent(cluster ?? '')}/ns/${encodeURIComponent(ns ?? '')}/pods`)
+    } catch (e) {
+      toast.error(tf('res:deleteFailed', { msg: e instanceof Error ? e.message : String(e) }))
+    } finally {
+      setDeleting(false)
+    }
+  }, [cluster, ns, pod, navigate])
 
   // 三态：error（RBAC/网络）→ 错误条；已同步但查无此 Pod → 404 空态；未同步 → 骨架
   if (error && !podObj) {
@@ -96,7 +116,7 @@ export function PodDetailPage() {
         <NotFound
           title={t('pods:podNotFound')}
           desc={tf('pods:podMaybeDeleted', { pod: `${ns}/${pod}` })}
-          to={`/c/${cluster}/ns/${ns}/pods`}
+          to={`/c/${encodeURIComponent(cluster ?? '')}/ns/${encodeURIComponent(ns ?? '')}/pods`}
         />
       )
     }
@@ -124,6 +144,14 @@ export function PodDetailPage() {
         <Badge variant="secondary" className={cn('shrink-0', toneChip[chipTone])}>
           {h.label}
         </Badge>
+        {/* 主 watch 断线可见——Phase 徽标会冻结在断线瞬间的状态,
+            无标时「没有变化」被读成「真的没变化」(events 区同款断线可见口径) */}
+        {reconnecting && (
+          <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs text-caution">
+            <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-caution" />
+            {t('pods:reconnecting')}
+          </span>
+        )}
         {restarts > 0 && (
           <Badge variant="secondary" className={cn('shrink-0 tabular-nums', toneChip[restarts >= 3 ? 'negative' : 'caution'])}>
             <FlashVal v={restarts}>{tf('pods:restartsCount', { n: restarts })}</FlashVal>
@@ -187,6 +215,16 @@ export function PodDetailPage() {
               <PencilLine />
               {t('res:editYaml')}
             </GatedButton>
+            <GatedButton
+              allowed={canDelete}
+              variant="ghost"
+              destructive
+              className="shrink-0"
+              onClick={() => setConfirmDelete(true)}
+            >
+              <Trash2 />
+              {t('res:delete')}
+            </GatedButton>
           </>
         )}
       </div>
@@ -223,7 +261,24 @@ export function PodDetailPage() {
               <dl className="grid grid-cols-1 gap-x-8 gap-y-0 text-[13px] leading-5 sm:grid-cols-2">
                 <Item k="Phase" v={<FlashVal v={podObj.status.phase}>{podObj.status.phase}</FlashVal>} />
                 <Item k="Pod IP" v={podObj.status.podIP ?? '-'} mono copy />
-                <Item k="ServiceAccount" v={podObj.spec.serviceAccountName ?? '-'} />
+                {/* SA 名可跳（RBAC 报告 Top3#3）：「这个 Pod 能不能干 X」的动线起点，
+                    纯文本时代要侧栏→过滤→点击 3 击才到 SA 详情 */}
+                <Item
+                  k="ServiceAccount"
+                  v={
+                    podObj.spec.serviceAccountName ? (
+                      <Link
+                        to={detailRoute(RESOURCE_MAP.ServiceAccount!, cluster!, podObj.metadata.namespace ?? '', podObj.spec.serviceAccountName)}
+                        className="truncate font-mono text-xs hover:underline"
+                        title={`ServiceAccount/${podObj.spec.serviceAccountName}`}
+                      >
+                        {podObj.spec.serviceAccountName}
+                      </Link>
+                    ) : (
+                      '-'
+                    )
+                  }
+                />
                 <Item k="QoS" v={podObj.status.qosClass ?? '-'} />
                 <Item k={t('pods:createdAt')} v={fmtTime(podObj.metadata.creationTimestamp)} />
                 <Item k="Owner" v={owner ? `${owner.kind}/${owner.name}` : '-'} />
@@ -426,6 +481,10 @@ export function PodDetailPage() {
 
         <TabsContent value="logs" className="min-h-0 flex-1">
           <LogsView
+            // Pod->Pod 同路由 pattern 复用实例--container 只在首挂载取
+            // containers[0],带着旧 Pod 的容器名直连新 Pod -> apiserver 400 假故障红框
+            // ClusterSwitcher 保后缀切集群同样复用,旧容器名跨集群照撞 400 → key 并入 cluster
+            key={`${cluster!}/${ns!}/${pod!}`}
             cluster={cluster!}
             ns={ns!}
             pod={pod!}
@@ -435,7 +494,7 @@ export function PodDetailPage() {
 
         <TabsContent value="terminal" className="min-h-0 flex-1">
           <TerminalView
-            key={debugName ?? 'main'}
+            key={`${cluster!}/${ns!}/${pod!}-${debugName ?? 'main'}`}
             initial={debugName ?? undefined}
             cluster={cluster!}
             ns={ns!}
@@ -446,6 +505,10 @@ export function PodDetailPage() {
 
         <TabsContent value="files" className="min-h-0 flex-1">
           <FilesTab
+            // 与 LogsView/TerminalView 同款实例 key——container/目录只首挂载
+            // 取,⌘K 跨 Pod/切集群复用实例时列表停旧 Pod、操作打新 Pod+旧容器名
+            // (mv 覆盖静默落 B Pod);key 变化强制重挂载
+            key={`${cluster!}/${ns!}/${pod!}`}
             cluster={cluster!}
             ns={ns!}
             pod={pod!}
@@ -513,6 +576,28 @@ export function PodDetailPage() {
           </AlertDialog>
         </TabsContent>
       </Tabs>
+
+      {/* 删除确认：形态同通用详情页（size=sm + destructive 动作钮）。文案按有无控制器属主
+          分岔——有属主如实说明「删除后由 XX 重建」，裸 Pod 明确「不会重建」，不粉饰后果 */}
+      <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
+        <AlertDialogContent size="sm">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="whitespace-nowrap">{tf('res:deleteTitle', { name: pod })}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {owner
+                ? tf('pods:deleteDescOwner', { name: pod, owner: `${owner.kind}/${owner.name}` })
+                : tf('pods:deleteDescBare', { name: pod })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('res:cancel')}</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" disabled={deleting} onClick={() => void doDelete()}>
+              {deleting ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}
+              {t('res:delete')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }
@@ -520,7 +605,7 @@ export function PodDetailPage() {
 /** 监控 tab：Prometheus 按容器的 CPU/内存区间趋势。未配置/不可达 → 引导空态。 */
 function PodMonitor({ cluster, ns, pod }: { cluster: string; ns: string; pod: string }) {
   const t = useT()
-  const { cfg, reachable } = usePrometheus(cluster)
+  const { cfg, reachable, checking } = usePrometheus(cluster)
   const RANGE = 3600
   const cpu = usePromRange(cluster, reachable ? cfg : null, reachable ? Q.podCpu(ns, pod) : null, RANGE)
   const mem = usePromRange(cluster, reachable ? cfg : null, reachable ? Q.podMem(ns, pod) : null, RANGE)
@@ -532,13 +617,16 @@ function PodMonitor({ cluster, ns, pod }: { cluster: string; ns: string; pod: st
           <EmptyDescription>{t('sys:promConfigHint')}</EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
-          <Link to={`/c/${cluster}/settings`} className="text-[13px] text-primary underline">
+          <Link to={`/c/${encodeURIComponent(cluster ?? '')}/settings`} className="text-[13px] text-primary underline">
             {t('sys:promGoSettings')}
           </Link>
         </EmptyContent>
       </Empty>
     )
   }
+  // 探测在途不得喊「不可达」——checking 分支先行(PromSettingsCard:174 同口径),
+  // 首访/缓存过期秒级窗口内整 tab 谎报病因
+  if (checking) return <div className="px-2 py-6 text-center text-[13px] text-muted-foreground">{t('sys:promChecking')}</div>
   if (!reachable) return <div className="px-2 py-6 text-center text-[13px] text-muted-foreground">{t('sys:promUnreachable')}</div>
   return (
     <div className="space-y-3">
@@ -601,7 +689,7 @@ function ResourcesCard({ pod, usage }: { pod: Pod; usage?: Array<{ name: string;
               <th className="py-1 font-medium">{t('pods:colContainer')}</th>
               <th className="py-1 font-medium">{t('pods:colCpuReqLimit')}</th>
               <th className="py-1 font-medium">{t('pods:colMemory')}</th>
-              <th className="py-1 text-right font-medium">{t('sys:colUsage')}</th>
+              <th className="py-1 text-right font-medium">{t('res:colUsage')}</th>
             </tr>
           </thead>
           <tbody className="font-mono text-xs">

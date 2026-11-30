@@ -128,8 +128,10 @@ type stat struct {
 }
 
 // getReleaseStatus returns the status of the release.
-func (h *Handler) getReleaseStatus(actionName, releaseName string) (*stat, error) {
-	key := "helm_" + actionName + "_" + releaseName
+// Key 含 namespace：helm release 名是命名空间作用域的，跨 ns/跨集群同名（如两个 ns
+// 各有一个 web）曾共用 helm_<action>_<name> 一键，A 的 install 状态会被 B 的轮询读走。
+func (h *Handler) getReleaseStatus(actionName, releaseName, namespace string) (*stat, error) {
+	key := "helm_" + actionName + "_" + namespace + "_" + releaseName
 
 	value, err := h.Cache.Get(context.Background(), key)
 	if err != nil {
@@ -161,11 +163,11 @@ func (h *Handler) getReleaseStatus(actionName, releaseName string) (*stat, error
 }
 
 // setReleaseStatus sets the status of the release
-// Key of the object is action_name + "_" + release_name
+// Key of the object is action_name + "_" + namespace + "_" + release_name
 // action_name is the name of the action, e.g. install, upgrade, delete
 // status is one of the following: processing, success, failed.
-func (h *Handler) setReleaseStatus(actionName, releaseName, status string, err error) error {
-	key := "helm_" + actionName + "_" + releaseName
+func (h *Handler) setReleaseStatus(actionName, releaseName, namespace, status string, err error) error {
+	key := "helm_" + actionName + "_" + namespace + "_" + releaseName
 
 	stat := stat{
 		Status: status,
@@ -187,8 +189,8 @@ func (h *Handler) setReleaseStatus(actionName, releaseName, status string, err e
 	return nil
 }
 
-func (h *Handler) setReleaseStatusSilent(actionName, releaseName, status string, err error) {
-	cacheErr := h.setReleaseStatus(actionName, releaseName, status, err)
+func (h *Handler) setReleaseStatusSilent(actionName, releaseName, namespace, status string, err error) {
+	cacheErr := h.setReleaseStatus(actionName, releaseName, namespace, status, err)
 	if cacheErr != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldReleaseName: releaseName, "status": status},
 			cacheErr, "unable to set status")

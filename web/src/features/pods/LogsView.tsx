@@ -5,6 +5,7 @@
 import { Clock, Download, Filter, History, Maximize2, Minimize2, Pause, Play, RefreshCw, Trash2, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { streamLogs } from '@/api/client'
+import { downloadBlob } from '@/lib/download'
 import { ansiToNode, hasAnsi, stripAnsi } from '@/lib/ansi'
 import { Button } from '@/components/ui/button'
 import { Alert } from '@/components/ui/alert'
@@ -38,25 +39,75 @@ export function LogsView(props: {
   const [fontPx, setFontPx] = useState(12)
   const [lines, setLines] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
+  // follow 流被服务端正常结束的一次性说明（独立于 error：跟随开关翻转会让 effect
+  // 重跑并清 error，说明必须活过那次重跑）
+  const [ended, setEnded] = useState(false)
   const [stick, setStick] = useState(true)
   const containerRef = useRef<HTMLDivElement>(null)
+  const bufRef = useRef('')
   const filterInputRef = useRef<HTMLInputElement>(null)
 
+  const toggleFollow = () => {
+    setEnded(false) // 「流已结束」说明随用户主动续流退场
+    setFollowing(f => !f)
+  }
+
+  // 「流正常结束→following 翻 false」会触发本 effect 重跑——旧 5000 行被
+  // tail=500 快照整体替换、刚补账的末行作废;该路径既不清屏也不重连(流已结束),
+  // 用一次性旗标跳过这一次重挂;真·切参重挂照常清屏
+  const justEndedRef = useRef(false)
+  // 刷新代际——跟随中点刷新旧实现调 toggleFollow() 静默关掉跟随;
+  // gen 重开同参数流,跟随态不变
+  const [refreshGen, setRefreshGen] = useState(0)
+  // 切容器/previous/时间戳等同样重开全新拉流——「流已结束」说明必须一并退场,
+  // 否则新流已在跑顶部还挂着「跟随中断」(此前仅 toggleFollow 清,其余入口全漏)
   useEffect(() => {
+    setEnded(false)
+  }, [cluster, ns, pod, container, previous, timestamps])
+
+  useEffect(() => {
+    if (justEndedRef.current) {
+      justEndedRef.current = false
+      return
+    }
     setError(null)
     setLines([])
     const ac = new AbortController()
-    let buf = ''
+    // 残段入 ref——曾为 effect 闭包 let,「清空」按钮只清 setLines,闭包 buf
+    // 存活,下一 chunk 到达即把清空前的旧行尾巴补全成清空后的首行
+    bufRef.current = ''
 
     const append = (text: string) => {
-      buf += text
-      const nl = buf.lastIndexOf('\n')
+      bufRef.current += text
+      // 纯 \r(进度条/覆写类输出)永不结算——bufRef 无界增长且 lastIndexOf
+      // 每次全串扫 O(n²);\r 也作行界结算,超 64KB 无行界则强制切断防无界
+      if (bufRef.current.length > 65_536) {
+        // \n 优先于 \r——CRLF 大块日志按 \r 切会让每段以 \n 开头,
+        // 视图双倍行距+下载插入源不存在的空行;缓冲内无 \n 才退 \r
+        const nl = bufRef.current.lastIndexOf('\n')
+        const cut = nl >= 0 ? nl : bufRef.current.lastIndexOf('\r')
+        if (cut >= 0) {
+          const chunk = bufRef.current.slice(0, cut + 1)
+          bufRef.current = bufRef.current.slice(cut + 1)
+          emitLines(chunk.split(cut === nl ? '\n' : '\r'))
+          return
+        }
+        const hard = bufRef.current.slice(0, 32_768)
+        bufRef.current = bufRef.current.slice(32_768)
+        // 末尾补 '' 喂 emitLines 的 pop 契约(丢的是补位,不是数据行)
+        emitLines([hard + '…', ''])
+        return
+      }
+      const nl = bufRef.current.lastIndexOf('\n')
       if (nl < 0) return
-      const chunk = buf.slice(0, nl + 1)
-      buf = buf.slice(nl + 1)
+      const chunk = bufRef.current.slice(0, nl + 1)
+      bufRef.current = bufRef.current.slice(nl + 1)
       // 只丢 chunk 尾部残段（下一条 delta 会补全），不 filter(Boolean)——日志里的
       // 真实空行必须保留（kubectl logs/Headlamp 口径，堆栈与 YAML 的排版依赖空行）
-      const parts = chunk.split('\n')
+      emitLines(chunk.split('\n'))
+    }
+    /** \n 与 \r 两路共用的落行出口(保空行、丢尾残段由调用方保证) */
+    const emitLines = (parts: string[]) => {
       parts.pop()
       if (parts.length === 0) return
       setLines(prev => {
@@ -76,12 +127,29 @@ export function LogsView(props: {
           append,
           ac.signal,
         )
+        // follow 流「正常 resolve」= 服务端关流(重启/代理掐断/apiserver 关流/Pod 删除)
+        // ——不处理则 following 仍 true,UI 谎报跟随中,值班读成「容器没有新日志」。
+        // 如实收尾:末行残段落账(W6)、跟随转关(一次点击即可续流)、给出结束说明
+        if (!ac.signal.aborted && following && !previous) {
+          // /尾段直排结算,不经 append——append 的 >64KB 强制切断
+          // 分支切完即 return,留尾死在 bufRef(流已关永不落账,≥64KB 末行尾部
+          // 永久丢);直排与「阈值内 append('\n')」逐字等价:按 \n 拆全行、
+          // 补位喂 pop 契约、\r 留在行内(与阈值内正常路径一致)
+          if (bufRef.current) {
+            const tail = bufRef.current
+            bufRef.current = ''
+            emitLines([...tail.split('\n'), ''])
+          }
+          justEndedRef.current = true
+          setFollowing(false)
+          setEnded(true)
+        }
       } catch (err) {
         if (!ac.signal.aborted) setError(err instanceof Error ? err.message : String(err))
       }
     })()
     return () => ac.abort()
-  }, [cluster, ns, pod, container, following, previous, timestamps])
+  }, [cluster, ns, pod, container, following, previous, timestamps, refreshGen])
 
   // 快捷键（仅本视图挂载期间；焦点在输入框内不拦 ⌘F）：⌘/Ctrl+F 过滤框，⌘/Ctrl+Enter 全屏，
   // ⌘/Ctrl ±/0 字号（参考 CLI 日志面板）
@@ -163,12 +231,8 @@ export function LogsView(props: {
 
   const downloadLogs = () => {
     const blob = new Blob([shownText.endsWith('\n') ? shownText : shownText + '\n'], { type: 'text/plain;charset=utf-8' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `${pod}-${container || 'all'}${timestamps ? '-ts' : ''}.log`
-    a.click()
-    URL.revokeObjectURL(url)
+    // 延迟 revoke 统一走 downloadBlob（旧立即 revoke 与 ExportButton 实测结论互斥）
+    downloadBlob(`${pod}-${container || 'all'}${timestamps ? '-ts' : ''}.log`, blob)
   }
 
   return (
@@ -190,7 +254,7 @@ export function LogsView(props: {
         )}
         <Button
           variant={following ? 'default' : 'outline'}
-          onClick={() => setFollowing(f => !f)}
+          onClick={toggleFollow}
         >
           {following ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
           {following ? t('pods:logsPause') : t('pods:logsFollow')}
@@ -200,6 +264,7 @@ export function LogsView(props: {
           onClick={() => {
             setLines([])
             setError(null)
+            bufRef.current = ''
           }}
         >
           <Trash2 className="size-3.5" />
@@ -209,9 +274,12 @@ export function LogsView(props: {
           variant="ghost"
           size="icon"
           onClick={() => {
+            // 旧实现 toggleFollow()——跟随中点刷新=静默暂停跟随,
+            // 用户预期「重拉且继续跟随」;改为 gen 重开,跟随态不动
             setLines([])
             setError(null)
-            setFollowing(f => !f)
+            setEnded(false)
+            setRefreshGen(g => g + 1)
           }}
         >
           <RefreshCw className="size-3.5" />
@@ -296,6 +364,9 @@ export function LogsView(props: {
         <Alert variant="destructive" className="mb-2">
           {error}
         </Alert>
+      )}
+      {ended && !error && (
+        <Alert className="mb-2">{t('pods:logsStreamEnded')}</Alert>
       )}
 
       <div ref={containerRef} className="min-h-0 flex-1">

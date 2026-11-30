@@ -4,7 +4,7 @@
 // - StatefulSet/DaemonSet：ControllerRevision（data.template）
 // 回滚：把选中 revision 的 PodTemplate PATCH 回工作负载，等价 kubectl rollout undo
 // （生成新 revision 而非删除旧的）。
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { stringify as yamlStringify } from 'yaml'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeftRight, History, Loader2, Undo2 } from 'lucide-react'
@@ -13,8 +13,10 @@ import { deleteObject, get, list, putObject } from '@/api/client'
 import { tf, useT } from '@/i18n'
 import type { K8sObject } from '@/api/types'
 import { itemPath, type AnyResourceDef } from '@/resources/registry'
-import { usePermissions, type PermissionCheck } from '@/hooks/usePermissions'
+import { shortTime } from '@/lib/format'
+import { usePermissions, deniedReason, type PermissionCheck } from '@/hooks/usePermissions'
 import { Button } from '@/components/ui/button'
+import { GatedButton } from '@/components/GatedButton'
 import { Card, CardContent } from '@/components/ui/card'
 import {
   AlertDialog,
@@ -93,7 +95,7 @@ function foldEq(rows: { t: 'eq' | 'add' | 'del'; s: string }[]): ({ t: 'eq' | 'a
   return out
 }
 
-interface Revision extends K8sObject {
+export interface Revision extends K8sObject {
   revision: number
   /** ControllerRevision 的模板在 data.spec.template；ReplicaSet 在 spec.template（此处归一） */
   data?: { template?: unknown }
@@ -111,8 +113,9 @@ function readChangeCause(annotations: Record<string, string> | undefined, templa
 
 export const REVISION_KINDS: Record<string, true> = { Deployment: true, StatefulSet: true, DaemonSet: true }
 
-/** 按 ownerRef.uid 归属工作负载（同 ns 全量 list 后过滤，量小） */
-function useRevisions(def: AnyResourceDef, cluster: string, ns: string, name: string, enabled: boolean) {
+/** 按 ownerRef.uid 归属工作负载（同 ns 全量 list 后过滤，量小）。
+ *  详情页头部的「回滚到上一版」菜单项共用本查询与缓存键判定置灰态 */
+export function useRevisions(def: AnyResourceDef, cluster: string, ns: string, name: string, enabled: boolean) {
   const q = useQuery({
     queryKey: ['revisions', cluster, ns, def.kind, name],
     enabled,
@@ -150,11 +153,34 @@ function useRevisions(def: AnyResourceDef, cluster: string, ns: string, name: st
         .sort((a, b) => (b.revision ?? 0) - (a.revision ?? 0))
     },
   })
-  return { revisions: q.data ?? [], isLoading: q.isLoading, isError: q.isError, error: q.error }
+  return { revisions: q.data ?? [], isLoading: q.isLoading, isSuccess: q.isSuccess, isError: q.isError, error: q.error }
 }
 
-/** 详情页「历史」tab：revision 列表（镜像摘要）+ 回滚确认 */
-export function RevisionsTab({ def, cluster, ns, name }: { def: AnyResourceDef; cluster: string; ns: string; name: string }) {
+/** 「回滚到上一版」的目标 = 当前版之下最新的带模板 revision（无模板的坏快照跳过）。
+ *  菜单项置灰判定与 tab 内自动弹确认共用这一份口径，两处不互矛盾 */
+export function findPrevRevision(revisions: Revision[]): Revision | undefined {
+  const cur = revisions.find(r => r.current) ?? revisions[0]
+  if (!cur) return undefined
+  return revisions.find(r => r !== cur && r.revision < cur.revision && r.data?.template !== undefined)
+}
+
+/** 详情页「历史」tab：revision 列表（镜像摘要）+ 回滚确认。
+ *  rollbackPrev = 头部「更多→回滚到上一版」跳来时直接弹出上一版的回滚确认（消费后回调清零） */
+export function RevisionsTab({
+  def,
+  cluster,
+  ns,
+  name,
+  rollbackPrev = false,
+  onRollbackPrevHandled,
+}: {
+  def: AnyResourceDef
+  cluster: string
+  ns: string
+  name: string
+  rollbackPrev?: boolean
+  onRollbackPrevHandled?: () => void
+}) {
   const t = useT()
   const queryClient = useQueryClient()
   const [confirmRev, setConfirmRev] = useState<Revision | null>(null)
@@ -162,14 +188,28 @@ export function RevisionsTab({ def, cluster, ns, name }: { def: AnyResourceDef; 
   // 修订两两对比（选满两个自动出模板 diff）：回答「这一版到底改了什么」——
   // 此前只有图像列表与 YAML 全文肉眼 diff
   const [cmp, setCmp] = useState<number[]>([])
-  const toggleCmp = (rev: number) => setCmp(c => (c.includes(rev) ? c.filter(x => x !== rev) : [...c.slice(-1), rev]))
+  // 新手增量 A：首次点「对比」只有按钮自身反色，新手读成「没点上」。选中第一个时
+  // 一次性 toast 点名下一步（挂载内只提一次，不打扰老手），未选行的 title 给同一句
+  const cmpHintShown = useRef(false)
+  const toggleCmp = (rev: number) => {
+    if (cmp.length === 0 && !cmpHintShown.current) {
+      cmpHintShown.current = true
+      toast.info(t('res:cmpPickNext'))
+    }
+    setCmp(c => (c.includes(rev) ? c.filter(x => x !== rev) : [...c.slice(-1), rev]))
+  }
   const [replaceTarget, setReplaceTarget] = useState<string | null>(null)
   const [replacing, setReplacing] = useState(false)
 
   // STS 待替换 Pod：updateRevision 已发布但旧 Pod 还挂着旧 hash（OnDelete 永不自动收敛；
   // RollingUpdate 卡住时也要看得见「还差谁」）。每行给「替换」= 删 Pod 触发按新模板重建
+  // 键必须含 def.kind——同 ns 同名 STS+Deployment(合法组合)时,Deployment 页的
+  // disabled observer 仍向缓存投喂,曾按 ['sts-pending',cluster,ns,name] 拿到 STS 的
+  // pending 名单,卡片闸 truthy、行内「替换」经 deleteObject 真删另一工作负载的 Pod
+  // (锁定版 query-core 实跑复现;同文件 :296 revisions 键含 kind 即先例)
+  const stsKey = ['sts-pending', cluster, def.kind, ns, name] as const
   const stsQ = useQuery({
-    queryKey: ['sts-pending', cluster, ns, name],
+    queryKey: stsKey,
     queryFn: async () => {
       const wl = (await get<K8sObject>(cluster, itemPath(def, ns, name))) as unknown as {
         status?: { updateRevision?: string }
@@ -196,7 +236,7 @@ export function RevisionsTab({ def, cluster, ns, name }: { def: AnyResourceDef; 
       await deleteObject(cluster, `/api/v1/namespaces/${ns}/pods/${encodeURIComponent(podName)}`, `手动替换 Pod 至新版本（${stsQ.data?.upd ?? '?'}）`)
       toast.success(tf('res:replaceDone', { name: podName }))
       setReplaceTarget(null)
-      void queryClient.invalidateQueries({ queryKey: ['sts-pending', cluster, ns, name] })
+      void queryClient.invalidateQueries({ queryKey: stsKey })
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e))
     } finally {
@@ -205,20 +245,40 @@ export function RevisionsTab({ def, cluster, ns, name }: { def: AnyResourceDef; 
   }
   const { revisions, isLoading, isError, error } = useRevisions(def, cluster, ns, name, true)
 
+  // 「回滚到上一版」菜单跳来：数据一到位就替用户点好上一版的回滚确认钮（确认仍需手按）。
+  // 无论成败都消费信号：半途切走 tab 再回来，不该被陈旧意图二次弹窗
+  useEffect(() => {
+    if (!rollbackPrev || isLoading) return
+    const prev = findPrevRevision(revisions)
+    if (prev) setConfirmRev(prev)
+    onRollbackPrevHandled?.()
+  }, [rollbackPrev, isLoading, revisions, onRollbackPrevHandled])
+
   const rollbackChecks = useMemo<PermissionCheck[]>(
-    () => [{ verb: 'update', group: def.group, version: def.version, resource: def.resource, namespace: ns }],
+    () => [
+      { verb: 'update', group: def.group, version: def.version, resource: def.resource, namespace: ns },
+      // medium#6：STS「替换」钮的实际动作是删 Pod——门随实际动作走 pods/delete SSAR
+      //（ResourceListPage 批量重启同款口径）；非 STS 无替换入口，不发这次探测
+      ...(def.kind === 'StatefulSet' ? [{ verb: 'delete', group: '', version: 'v1', resource: 'pods', namespace: ns }] : []),
+    ],
     [def, ns],
   )
   const { can } = usePermissions(cluster, rollbackChecks)
   const canRollback = can(rollbackChecks[0])
+  // 替换钮仅 STS 渲染，非 STS 时 checks[1] 不存在、也无消费者
+  const canReplacePods = def.kind !== 'StatefulSet' || can(rollbackChecks[1])
   const doRollback = async () => {
     if (!confirmRev?.data?.template) return
     setBusy(true)
     try {
       // SS/DS 的 CR 模板快照带 controller-revision-hash 标签，原样写回会让
-      // controller 把新 Pod 归到旧修订（ai-exec workloads.js 同口径剥离）
+      // controller 把新 Pod 归到旧修订（ai-exec workloads.js 同口径剥离）。
+      // Deployment 回滚源是 ReplicaSet,template 必带 pod-template-hash——
+      // 该键属 RS 运行时,写进 Deployment.spec.template.labels 即把 controller
+      // 专有标签永久固化进用户 spec（kubectl rollout undo 显式删它,原清单再
+      // apply 出假 diff/假字段收回）
       const tpl = confirmRev.data.template as { metadata?: { labels?: Record<string, string> } } | undefined
-      const { 'controller-revision-hash': _drop, ...labels } = tpl?.metadata?.labels ?? {}
+      const { 'controller-revision-hash': _drop, 'pod-template-hash': _drop2, ...labels } = tpl?.metadata?.labels ?? {}
       const cleanTemplate = tpl?.metadata?.labels
         ? { ...tpl, metadata: { ...tpl.metadata, labels } }
         : confirmRev.data.template
@@ -240,6 +300,10 @@ export function RevisionsTab({ def, cluster, ns, name }: { def: AnyResourceDef; 
       toast.success(tf('res:rollbackDone', { rev: confirmRev.revision }))
       void queryClient.invalidateQueries({ queryKey: ['revisions', cluster, ns, def.kind, name] })
       void queryClient.invalidateQueries({ queryKey: ['yaml', cluster, itemPath(def, ns, name)] })
+      // 回滚改了 status.updateRevision，「待替换 Pod」卡必须跟着重算：
+      // 不失效则 staleTime 内名单仍按旧 revision，行内「替换」是真删 Pod——
+      // 用户按陈旧名单无谓删 Pod（同文件 doReplace 对该 key 的失效是正确先例）
+      void queryClient.invalidateQueries({ queryKey: stsKey })
       setConfirmRev(null)
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e))
@@ -302,28 +366,44 @@ export function RevisionsTab({ def, cluster, ns, name }: { def: AnyResourceDef; 
                   {r.changeCause}
                 </span>
               )}
-              <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{r.metadata.creationTimestamp?.slice(0, 16).replace('T', ' ')}</span>
+              <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{shortTime(r.metadata.creationTimestamp)}</span>
               <Button
                 variant={cmp.includes(r.revision) ? 'default' : 'outline'}
                 size="sm"
                 className="shrink-0"
                 aria-pressed={cmp.includes(r.revision)}
-                title={t('res:cmpPick')}
+                title={cmp.length === 1 && !cmp.includes(r.revision) ? t('res:cmpPickNext') : t('res:cmpPick')}
                 onClick={() => toggleCmp(r.revision)}
               >
                 <ArrowLeftRight />
                 {cmp.includes(r.revision) ? String(cmp.indexOf(r.revision) + 1) : t('res:cmpBtn')}
               </Button>
-              {!current && canRollback && (
-                <Button variant="outline" size="sm" className="shrink-0" onClick={() => setConfirmRev(r)} disabled={!r.data?.template}>
+              {/* medium#6：无权限不整钮消失——灰置 + 点名缺哪条权限（全站 GatedButton
+                  口径，隐藏让新手以为「这个版本天生不能回滚」）；无模板的坏快照走同
+                  一灰置通道，reason 点名是数据缺口而非权限 */}
+              {!current && (
+                <GatedButton
+                  variant="outline"
+                  size="sm"
+                  className="shrink-0"
+                  allowed={canRollback && r.data?.template !== undefined}
+                  reason={!canRollback ? deniedReason(rollbackChecks[0]) : t('res:rollbackNoTpl')}
+                  onClick={() => setConfirmRev(r)}
+                >
                   <Undo2 />
                   {t('res:rollback')}
-                </Button>
+                </GatedButton>
               )}
             </CardContent>
           </Card>
         )
       })}
+
+      {/* M2：只有当前修订时全 tab 没有一个可点项，新手读成「坏了/没反应」。
+          点名去向：这里将长出可回滚的版本（同一句话也是「回滚到上一版」置灰项的 title） */}
+      {revisions.length <= 1 && (
+        <div className="py-3 text-center text-[13px] text-muted-foreground">{t('res:noRollbackYet')}</div>
+      )}
 
       {stsQ.data && stsQ.data.pending.length > 0 && (
         <Card>
@@ -340,9 +420,17 @@ export function RevisionsTab({ def, cluster, ns, name }: { def: AnyResourceDef; 
                     {p.metadata.name}
                   </span>
                   <span className="shrink-0 font-mono text-xs text-muted-foreground">{(p.metadata.labels as Record<string, string> | undefined)?.['controller-revision-hash'] ?? '–'}</span>
-                  <Button variant="outline" size="xs" onClick={() => setReplaceTarget(p.metadata.name)}>
+                  {/* medium#6：替换 = 删 Pod（裸按钮曾点了才吃 403）——pods/delete SSAR
+                      灰置门 + 点名 reason；门与 doReplace 的实际写操作同一事实 */}
+                  <GatedButton
+                    variant="outline"
+                    size="xs"
+                    allowed={canReplacePods}
+                    reason={deniedReason(rollbackChecks[1])}
+                    onClick={() => setReplaceTarget(p.metadata.name)}
+                  >
                     {t('res:replaceBtn')}
-                  </Button>
+                  </GatedButton>
                 </div>
               ))}
             </div>
@@ -412,7 +500,13 @@ export function RevisionsTab({ def, cluster, ns, name }: { def: AnyResourceDef; 
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{tf('res:rollbackTitle', { rev: confirmRev?.revision ?? '' })}</AlertDialogTitle>
-            <AlertDialogDescription>{tf('res:rollbackDesc', { name })}</AlertDialogDescription>
+            <AlertDialogDescription>
+              {tf('res:rollbackDesc', { name })}
+              {/* 新手增量 B：CLI 等价性退主文案下的小声副行——主文案只回答「点完会发生
+                  什么」（新的一句已含「生成新版、历史不改写」）；「等价 kubectl rollout
+                  undo」是给双修者的注脚，不该占据决策前的主视线 */}
+              <span className="mt-1.5 block text-xs text-muted-foreground">{t('res:rollbackCliEquiv')}</span>
+            </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={busy}>{t('res:cancel')}</AlertDialogCancel>
