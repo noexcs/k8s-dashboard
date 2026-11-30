@@ -75,7 +75,7 @@ export function ResourceDetailPage() {
   const t = useT()
   // 深链刷新时 CRD 发现可能未完成：def 优先取 RESOURCE_MAP，其次直接取发现数据
   //（map 写入在 effect 里、晚于 render，不能只依赖 map）；发现未落定给占位。
-  const { defs, isFetched } = useCrds(cluster)
+  const { defs, isFetched, partial } = useCrds(cluster)
   const def = kind ? RESOURCE_MAP[kind] ?? defs.find(d => d.kind === kind) : undefined
   // 发现是两跳 + retry:4（单跳 20s 超时），tailnet 中继深链能挂 30s+。5s 未落定即
   // 放弃「马上就好」的假象：占位从脉冲骨架降级为纯平铺静态块（发现完成时仍增量升级）
@@ -88,7 +88,12 @@ export function ResourceDetailPage() {
   if (!def || !ns || !name || !cluster) {
     return isFetched ? (
       // #11 死屏补出口：未知 kind 也要能一步回到该集群可落地页（/r/Pod 由列表页重定向到专用 Pods 列表）
-      <NotFoundState title={t('res:unknownKindTitle')} desc={tf('res:unknownKindDesc', { kind: kind ?? '-' })} to={cluster ? listRoute(RESOURCE_MAP.Pod, cluster) : undefined} />
+      <NotFoundState
+        // F21-P3:发现 partial 时不判「不存在该类型」,说「暂时解析不到+稍后重试」
+        title={t(partial ? 'res:kindUnresolvedTitle' : 'res:unknownKindTitle')}
+        desc={tf(partial ? 'res:kindUnresolvedPartial' : 'res:unknownKindDesc', { kind: kind ?? '-' })}
+        to={cluster ? listRoute(RESOURCE_MAP.Pod, cluster) : undefined}
+      />
     ) : (
       // 发现等待位：骨架而非纯文案（发现完成后本组件直接渲染实例，无需刷新）
       <div className="p-4">

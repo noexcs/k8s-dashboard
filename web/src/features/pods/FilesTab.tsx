@@ -253,12 +253,18 @@ export function FilesTab({
       if (exit.code !== 0) {
         throw new Error(exit.reason || tf('pods:filesUploadFailed', { code: exit.code }))
       }
-      toast.success(tf('pods:filesUploaded', { name: file.name }))
+      // F21-P3:上传成功但页面已卸载——幽灵「上传成功」toast 贴在他页,
+      // 与同文件 download 的 mounted 门同纪律
+      if (mountedRef.current) toast.success(tf('pods:filesUploaded', { name: file.name }))
       // F5-P3:曾用上传开始时的代数刷新——期间用户切目录再切回(loadGen 已前进),
       // 这次 load 被守卫静默作废:成功 toast 已弹、列表还是 mv 前旧账。
       // 仅当仍停在原目录时以当前代数刷新(作废其他在途 load)
       if (viewPathRef.current === path) void load(path, ++loadGen.current)
     } catch (e) {
+      // F21-P3:卸载 cleanup close WS → onclose 必发 exit(null,'连接已断开') →
+      // 本页抛「上传失败」;服务端 head 可能已收满 mv 成功——卸载后的失败
+      // 无从证实,静默(刷新列表自证),不在新页面弹假失败
+      if (!mountedRef.current) return
       toast.error(e instanceof Error ? e.message : String(e))
     } finally {
       // 失败/中断路径同样释放 WS（成功路径已置 null，这里只兜漏网）

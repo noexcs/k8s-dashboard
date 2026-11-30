@@ -127,7 +127,9 @@ export function LogsView(props: {
         // ——不处理则 following 仍 true,UI 谎报跟随中,值班读成「容器没有新日志」。
         // 如实收尾:末行残段落账(W6)、跟随转关(一次点击即可续流)、给出结束说明
         if (!ac.signal.aborted && following && !previous) {
-          if (bufRef.current) append(bufRef.current + '\n')
+          // F21-P2:只补换行促结算——append 首行本就 += 进 bufRef,旧式再传一遍
+          // 尾段等于双写,末行以两遍文本进视图与下载(崩溃取证伪日志)
+          if (bufRef.current) append('\n')
           justEndedRef.current = true
           setFollowing(false)
           setEnded(true)

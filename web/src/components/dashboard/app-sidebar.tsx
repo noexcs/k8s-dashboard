@@ -106,8 +106,9 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const groups: { key: string; label: string; items: NavRow[] }[] = nav.orderedSections.flatMap(
     (section): { key: string; label: string; items: NavRow[] }[] => {
       if (section === 'crd')
-        return crds.length > 0
-          // F20-P3:有组读不到时如实标注——「列表只剩这些」≠「集群没有别的 CRD」
+        // F21-P3:首轮全组失败且无兜底时 defs 空——整组消失=「集群没有 CRD」观感,
+        // 与「部分读取失败」标签分支互斥留下谎报暗面;空组也要如实挂组
+        return crds.length > 0 || crdsPartial
           ? [{ key: 'crd', label: crdsPartial ? 'ui:crdsPartial' : 'ui:customResources', items: crds.map(def => ({ to: listRoute(def, c), Icon: kindIconFor(def), label: def.label, hidden: nav.hidden.has(def.kind) })) }]
           : []
       const items: NavRow[] = sectionItems(section).map(def => ({

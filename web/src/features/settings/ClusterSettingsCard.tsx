@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Boxes, Loader2, Plus, Trash2 } from 'lucide-react'
 import { addCluster, deleteCluster } from '@/api/client'
+import { parse as yamlParse } from 'yaml'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { SectionCard, FADE } from './parts'
@@ -60,6 +61,17 @@ export function ClusterSettingsCard({ id }: { id?: string }) {
     setBusy(true)
     setAddErr(null)
     try {
+      // F21-P3:名为 `.`/`..` 的 context 不可路由——URL 层无解(RFC3986/WHATWG
+      // 连 %2E 都按点段移除,编码不能救),深链必被归一吞段整站 404;
+      // 唯一写入口在此,拒收在门外比站内永远坏掉便宜
+      try {
+        const kc = yamlParse(kcText) as { contexts?: { name?: string }[] }
+        const dotName = (kc?.contexts ?? []).find(x => x?.name === '.' || x?.name === '..')?.name
+        if (dotName) throw new Error(tf('settings:clusterDotRejected', { name: dotName }))
+      } catch (e) {
+        if (e instanceof Error && e.message.startsWith('集群名')) throw e
+        // kubeconfig 本身解析失败交给后端报原文错误
+      }
       await addCluster(kcText)
       setAddOpen(false)
       setKcText('')

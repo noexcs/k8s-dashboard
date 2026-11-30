@@ -54,7 +54,7 @@ export function ResourceListPage() {
   const t = useT()
   // 深链刷新时 CRD 发现可能未完成：def 优先取 RESOURCE_MAP，其次直接取发现数据
   //（map 写入在 effect 里、晚于 render，不能只依赖 map）；发现未落定给占位。
-  const { defs, isFetched } = useCrds(cluster)
+  const { defs, isFetched, partial } = useCrds(cluster)
   const def = kind ? RESOURCE_MAP[kind] ?? defs.find(d => d.kind === kind) : undefined
   // 搜索 ?q=（形态=逐字符写 URL 一律 replace，不污染前进后退历史；刷新/分享首屏按 URL 回填）。
   // 输入框值走本地 state：URL 派生值做受控值时，快速键入的 replace 导航回环会抢跑丢字符
@@ -86,7 +86,13 @@ export function ResourceListPage() {
 
   if (!def) {
     return isFetched ? (
+      // F21-P3:发现 partial 时「解析不到」≠「不存在该类型」——单组读取失败的
+      // 窗口里谎称 unknown 会把合法 CRD 说死(与侧栏 crdsPartial 同口径)
+      partial ? (
+        <div className="text-sm text-muted-foreground">{tf('res:kindUnresolvedPartial', { kind: kind ?? '' })}</div>
+      ) : (
       <div className="text-sm text-muted-foreground">{tf('res:unknownKind', { kind: kind ?? '' })}</div>
+      )
     ) : (
       <div className="space-y-3">
         <div className="text-sm text-muted-foreground">{t('res:discoveringCrds')}</div>

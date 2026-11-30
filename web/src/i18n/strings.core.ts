@@ -203,6 +203,7 @@ export const STRINGS_CORE: Record<string, Entry> = {
   'settings:themeNote-orange': { zh: '奶油纸底,琥珀导航,柔圆暖影', en: 'Cream paper, amber nav, soft radius' },
   'settings:themeNote-rose': { zh: '玫红纸底配玫色调导航', en: 'Rose paper with rose-tinted navigation' },
   'settings:themeNote-indigo': { zh: '靛蓝纸底配靛色调导航', en: 'Indigo paper with indigo-tinted navigation' },
+  'settings:clusterDotRejected': { zh: '集群名「{name}」无法安全路由（浏览器会吞掉该路径段），请在 kubeconfig 里改名后重新导入', en: 'Cluster name "{name}" cannot be routed safely (browsers drop the path segment) — rename it in kubeconfig and re-import' },
   'settings:clusterAdd': { zh: '添加集群', en: 'Add cluster' },
   'settings:clusterAddTitle': { zh: '添加集群', en: 'Add cluster' },
   'settings:clusterAddHint': {
