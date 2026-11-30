@@ -90,16 +90,23 @@ export function AIServiceCard() {
   const [testState, setTestState] = useState<'idle' | 'busy' | 'ok' | 'fail'>('idle')
   const [testError, setTestError] = useState('')
   const [testNote, setTestNote] = useState('')
+  // F27-P3:世代闸(同文件 testProvider 的 probeGenRef 先例)——慢 webhook 测试在途时
+  // 保存新配置,复位后在途 then 曾无条件盖回「发送成功」:新 webhook 顶着上一条
+  // 送达结论。每次发起 ++,保存复位也 ++,落笔前比对
+  const testGenRef = useRef(0)
   const testNotify = async () => {
+    const gen = ++testGenRef.current
     setTestNote('')
     setTestState('busy')
     try {
       const r = await fetch('/ai/notify-test', { method: 'POST' })
       const d = (await r.json()) as { ok?: boolean; error?: string }
+      if (gen !== testGenRef.current) return
       // ✗ 必须能指认原因：webhook 端错误在服务体 error 里，裸 ✗ 等于把人送回试错循环
       setTestError(d.error ?? '')
       setTestState(d.ok ? 'ok' : 'fail')
     } catch (e) {
+      if (gen !== testGenRef.current) return
       setTestError(e instanceof Error ? e.message.slice(0, 100) : '')
       setTestState('fail')
     }

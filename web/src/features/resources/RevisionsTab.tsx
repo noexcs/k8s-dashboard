@@ -203,8 +203,13 @@ export function RevisionsTab({
 
   // STS 待替换 Pod：updateRevision 已发布但旧 Pod 还挂着旧 hash（OnDelete 永不自动收敛；
   // RollingUpdate 卡住时也要看得见「还差谁」）。每行给「替换」= 删 Pod 触发按新模板重建
+  // F27-P2:键必须含 def.kind——同 ns 同名 STS+Deployment(合法组合)时,Deployment 页的
+  // disabled observer 仍向缓存投喂,曾按 ['sts-pending',cluster,ns,name] 拿到 STS 的
+  // pending 名单,卡片闸 truthy、行内「替换」经 deleteObject 真删另一工作负载的 Pod
+  // (锁定版 query-core 实跑复现;同文件 :296 revisions 键含 kind 即先例)
+  const stsKey = ['sts-pending', cluster, def.kind, ns, name] as const
   const stsQ = useQuery({
-    queryKey: ['sts-pending', cluster, ns, name],
+    queryKey: stsKey,
     queryFn: async () => {
       const wl = (await get<K8sObject>(cluster, itemPath(def, ns, name))) as unknown as {
         status?: { updateRevision?: string }
@@ -231,7 +236,7 @@ export function RevisionsTab({
       await deleteObject(cluster, `/api/v1/namespaces/${ns}/pods/${encodeURIComponent(podName)}`, `手动替换 Pod 至新版本（${stsQ.data?.upd ?? '?'}）`)
       toast.success(tf('res:replaceDone', { name: podName }))
       setReplaceTarget(null)
-      void queryClient.invalidateQueries({ queryKey: ['sts-pending', cluster, ns, name] })
+      void queryClient.invalidateQueries({ queryKey: stsKey })
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e))
     } finally {
@@ -298,7 +303,7 @@ export function RevisionsTab({
       // 回滚改了 status.updateRevision，「待替换 Pod」卡必须跟着重算（F4-P2）：
       // 不失效则 staleTime 内名单仍按旧 revision，行内「替换」是真删 Pod——
       // 用户按陈旧名单无谓删 Pod（同文件 doReplace 对该 key 的失效是正确先例）
-      void queryClient.invalidateQueries({ queryKey: ['sts-pending', cluster, ns, name] })
+      void queryClient.invalidateQueries({ queryKey: stsKey })
       setConfirmRev(null)
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e))

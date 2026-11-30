@@ -615,7 +615,6 @@ export function NetworkPolicyEditor({
   obj,
   allowed,
   reason,
-  onSaved,
 }: {
   cluster: string
   ns: string
@@ -626,7 +625,6 @@ export function NetworkPolicyEditor({
   allowed: boolean
   /** 禁用原因点名文案（调用方 deniedReason 派生） */
   reason?: string
-  onSaved?: () => void
 }) {
   const t = useT()
   const queryClient = useQueryClient()
@@ -717,7 +715,6 @@ export function NetworkPolicyEditor({
       queryClient.invalidateQueries({ queryKey: ['yaml', cluster, path] })
       setConfirm(false)
       setOpen(false)
-      onSaved?.()
     } catch (e) {
       const detail = e instanceof ApiError && e.isConflict ? t('np:conflict') : e instanceof Error ? e.message : String(e)
       toast.error(tf('np:saveFailed', { error: detail }))

@@ -3,7 +3,7 @@
 // 取代原 YamlPage（9 种内置类型白名单）；全部注册表 kind 可用。
 import type { ReactNode } from 'react'
 import { AlertTriangle, Check, ChevronRight, Copy, Loader2, MessageSquareText, MoreHorizontal, PencilLine, RotateCcw, Trash2, Undo2 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Navigate, NavLink, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { parse } from 'yaml'
@@ -234,6 +234,16 @@ function DetailBody({
   // 方向由渲染期 deployPaused 决定；「回滚到上一版」跳历史 tab 的待处理信号
   const [rolloutOpen, setRolloutOpen] = useState(false)
   const [rollbackPrevReq, setRollbackPrevReq] = useState(false)
+  // F27-P3:「回滚到上一版」信号跨对象残留——置位后 revisionsQ 在途期间切走,
+  // RevisionsTab 消费 effect 的 `if (!rollbackPrev || isLoading) return` 不落清零,
+  // path 变化页侧又无复位 → B 对象 History tab 自动弹 B 的上一版回滚确认,
+  // 用户对 A 的意图被静默转嫁。身份变化渲染期清旗（useYamlEdit 同形态,
+  // 渲染期对比不吃 StrictMode 双跑）
+  const [rbIdent, setRbIdent] = useState(`${cluster}|${path}`)
+  if (rbIdent !== `${cluster}|${path}`) {
+    setRbIdent(`${cluster}|${path}`)
+    setRollbackPrevReq(false)
+  }
   const cloneDefMap = useDefMap(cluster)
   const [deleting, setDeleting] = useState(false)
   const [deleted, setDeleted] = useState(false)
@@ -243,14 +253,26 @@ function DetailBody({
   // 挂载 effect（StrictMode 双跑 effect 会把首挂载当换资源；useWatch 同款形态）。
   // F9-P2:path/cluster 维复位已内聚进 useYamlEdit（身份含 cluster）,页面不再独持 prevPath
 
+  // F27-P3 守卫对:挂载旗 + 渲染期同步的资源身份。DELETE/prompt 类慢写完成时两者
+  // 任一不匹配 = 用户已离开或换看别的对象,异步收尾不得再动本组件状态与路由
+  const aliveRef = useRef(true)
+  useEffect(() => () => { aliveRef.current = false }, [])
+  const identRef = useRef(`${cluster}|${path}`)
+  identRef.current = `${cluster}|${path}`
+
   const doDelete = useCallback(async () => {
     setDeleting(true)
+    const ident = `${cluster}|${path}`
     try {
       await deleteObject(cluster, path, `UI 删除 ${def.kind}`)
       // 失效详情/yaml 缓存（F2Web P3）：不失效则 staleTime 内返回列表再进详情，
       // 缓存直接命中已删对象、零报错（YamlTab 的 Apply 路径有失效，删除路径此前独漏）
       queryClient.invalidateQueries({ queryKey: ['yaml', cluster, path] })
-      setDeleted(true)
+      // F27-P3:慢 DELETE 在途时用户导航离开（或同实例换看 B——站内详情互链），
+      // 闭包 resolve 后无条件 setDeleted+navigate 会把用户从正在读的页面瞬移回
+      // 被删 kind 列表、deleted 旗还挂到 B 头上。身份已变只落 toast/失效（删除
+      // 事实与位置无关），不再动本组件状态与路由（F9-P2 挂载/世代门同纪律）
+      if (aliveRef.current && ident === identRef.current) setDeleted(true)
       // NS 删除 200 ≠ 消失：级联回收前对象一直 Terminating，toast 只承诺「已发起」，
       // 终态跟随列表如实收敛（行消失 = 真删完），不说谎
       toast.success(
@@ -258,7 +280,7 @@ function DetailBody({
           ? tf('sys:nsDeleteStarted', { name })
           : tf('res:deleted', { kind: def.kind, name }),
       )
-      navigate(listRoute(def, cluster))
+      if (aliveRef.current && ident === identRef.current) navigate(listRoute(def, cluster))
     } catch (e) {
       // 此前无 catch：RBAC 竞态、finalizer 409、网络失败全部静默——对话框不关、
       // 零反馈，用户只能反复点击重试。全站写操作都有 toast，这里补齐

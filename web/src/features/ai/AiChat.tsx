@@ -232,9 +232,14 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
   // URL → state：挂载时读一次并恢复会话（见下方 restore effect）；state → URL/存储：
   // replaceState + localStorage（都不动路由栈）
   const [sessionId, setSessionId] = useState<string | null>(
-    () =>
-      new URLSearchParams(window.location.search).get('session') ??
-      readLs(activeSessionKey(cluster)),
+    () => {
+      // F27-P3:空串 ?session=(AiChatFab 链接 `sessionId ?? ''`、截断分享链都是生产者)
+      // 曾按有效 id 进恢复态——restore effect 的 `if (!urlSession) return` 在唯一落闸点
+      // 之前 return,restoring 永挂:输入/发送/历史/新建全禁用+骨架常驻且无补救。
+      // 空值一律视同无参数,回落本机存储
+      const raw = new URLSearchParams(window.location.search).get('session')?.trim()
+      return raw || readLs(activeSessionKey(cluster)) || null
+    },
   )
   /** 挂载恢复闸门（低#3，restore effect 见下）：带会话 id 挂载即进恢复态 */
   const [restoring, setRestoring] = useState(() => sessionId != null)
@@ -253,7 +258,7 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
   /** 挂载瞬间的 ?session=（此后 URL 会被同步 effect 改写，须在 effect 前定格）：
    *  校验失败时据此区分来源——URL 来的坏 id 与本机存储无关，不代为清 key；
    *  存储里的旧 id 经列表确认已不存在，才按常规 removeLs 清掉 */
-  const urlSessionAtMount = useRef<string | null>(new URLSearchParams(window.location.search).get('session'))
+  const urlSessionAtMount = useRef<string | null>(new URLSearchParams(window.location.search).get('session')?.trim() || null)
   useEffect(() => {
     sessionIdRef.current = sessionId
     if (!restoring) {

@@ -120,8 +120,12 @@ export function InstallChartDialog({
   const repoChoices = useMemo(() => [...new Set(upgradeRows.map(r => r.repository))], [upgradeRows])
   const versionChoices = useMemo(() => {
     if (it) return it.versions
-    return [...new Set(upgradeRows.map(r => r.version))].sort(compareVersionsDesc)
-  }, [it, upgradeRows])
+    // F27-P3:升级档版本表曾是跨仓并集——双仓同名 chart 镜像下默认组合即跨仓错配
+    // (repo 指 A 仓、version 只存在于 B 仓)→ LocateChart 失败且对话框内无处对账。
+    // RepoChartsTab 安装档同款缺陷 F25-P3 已定性修(下拉限仓库本集),升级档漏修
+    const scoped = repo.trim() ? upgradeRows.filter(r => r.repository === repo.trim()) : upgradeRows
+    return [...new Set(scoped.map(r => r.version))].sort(compareVersionsDesc)
+  }, [it, upgradeRows, repo])
 
   // 升级：解析出唯一 repo 时直接选中；默认目标 = 最新可用版本
   useEffect(() => {
@@ -130,6 +134,12 @@ export function InstallChartDialog({
   useEffect(() => {
     if (ut && version === '' && versionChoices.length > 0) setVersion(versionChoices[0]!)
   }, [ut, version, versionChoices])
+  // F27-P3:换 repo 后旧 version 可能已不在新仓库本集——留在框里就是注定的错配，
+  // 纠正为该仓库最新版（手动坐标模式 choices 为空，不触发纠正）
+  useEffect(() => {
+    if (!ut || it) return
+    if (version !== '' && versionChoices.length > 0 && !versionChoices.includes(version)) setVersion(versionChoices[0]!)
+  }, [ut, it, version, versionChoices])
 
   const { data: nsData } = useQuery({
     queryKey: ['namespaces', cluster],

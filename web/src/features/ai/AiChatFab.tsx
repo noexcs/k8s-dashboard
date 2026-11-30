@@ -97,6 +97,9 @@ export function AiChatFab({ cluster }: { cluster: string }) {
   // 也必须可见——按集群过滤会让待办在切集群时静默消失直至 TTL 自动拒绝
   const [inbox, setInbox] = useState(false)
   const pendingQRef = useRef({ refetch: () => void 0 })
+  // F27-P3:startGesture 注册的 window 手势监听的手动清理入口（见 startGesture）
+  const gestureEndRef = useRef<(() => void) | null>(null)
+  useEffect(() => () => gestureEndRef.current?.(), [])
   const pendingQ = useQuery({
     queryKey: ['ai-pending'],
     queryFn: () => aiGet<{ items: { cluster?: string; toolName?: string; sessionId?: string; expiresAt?: number }[] }>('/pending'),
@@ -190,7 +193,14 @@ export function AiChatFab({ cluster }: { cluster: string }) {
       setGeo(clampGeometry(derive(start, ev.clientX - sx, ev.clientY - sy)))
     }
     const onUp = () => {
-      el.releasePointerCapture(e.pointerId)
+      // F27-P3:元素已分离（拖拽中途组件卸载——切簇/进 /ai 即卸 Fab）时
+      // releasePointerCapture 抛异常，曾跳过后面三行 removeEventListener →
+      // window 级监听永久泄漏+此后每次 pointerup 抛未捕获异常
+      try {
+        el.releasePointerCapture(e.pointerId)
+      } catch {
+        /* 指针捕获已随元素分离失效 */
+      }
       setInteracting(false)
       // ref 读最新值持久化（setGeo 的函数式更新结果）
       setGeo(g => {
@@ -200,6 +210,15 @@ export function AiChatFab({ cluster }: { cluster: string }) {
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
       window.removeEventListener('pointercancel', onUp)
+      gestureEndRef.current = null
+    }
+    // F27-P3:onUp 之外的第二条清理路——组件卸载时手势还活着（onUp 永不到场），
+    // effect 清理兜底摘除 window 监听
+    gestureEndRef.current = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+      gestureEndRef.current = null
     }
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)

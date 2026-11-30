@@ -344,7 +344,6 @@ export function HpaEditor({
   obj,
   allowed,
   reason,
-  onSaved,
 }: {
   cluster: string
   ns: string
@@ -355,7 +354,6 @@ export function HpaEditor({
   allowed: boolean
   /** 禁用原因点名文案（调用方 deniedReason 派生） */
   reason?: string
-  onSaved?: () => void
 }) {
   const t = useT()
   const queryClient = useQueryClient()
@@ -449,7 +447,6 @@ export function HpaEditor({
       }
       setConfirm(false)
       setOpen(false)
-      onSaved?.()
     } catch (e) {
       const detail = e instanceof ApiError && e.isConflict ? t('hpa:conflict') : e instanceof Error ? e.message : String(e)
       toast.error(tf('hpa:saveFailed', { error: detail }))

@@ -219,7 +219,6 @@ export function KeyValueEditor({
   obj,
   allowed,
   reason,
-  onSaved,
   consumers,
 }: {
   cluster: string
@@ -231,7 +230,6 @@ export function KeyValueEditor({
   allowed: boolean
   /** 禁用原因点名文案（调用方 deniedReason 派生） */
   reason?: string
-  onSaved?: () => void
   /** 消费者索引（详情页传入）：保存确认追加「env 需重启 / 卷走 kubelet 同步」后果行；缺省=不提示 */
   consumers?: ConfigConsumersState
 }) {
@@ -374,7 +372,6 @@ export function KeyValueEditor({
       queryClient.invalidateQueries({ queryKey: ['yaml', cluster, path] })
       setConfirm(false)
       setOpen(false)
-      onSaved?.()
     } catch (e) {
       const detail = e instanceof ApiError && e.isConflict ? t('kv:conflict') : e instanceof Error ? e.message : String(e)
       toast.error(tf('kv:saveFailed', { error: detail }))

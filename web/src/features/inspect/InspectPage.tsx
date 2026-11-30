@@ -137,13 +137,16 @@ export function InspectPage() {
     // 让切到 B 屏整幅显示 A 的报告,exportMd 内容 A 文件名 B,saveHandover 更把
     // A 的结论 POST 成 B 名下台账(审计/深链全污染)
     placeholderData: (prev, prevQ) => (prevQ?.queryKey[1] === cluster ? prev : undefined),
-    // F25-P2/F26-P2:扫描只由显式 run()/新 nonce key 触发。上一版加
-    // refetchOnMount:false 挡的是真重挂载路径——本路由无 key,原地切簇走
-    // setOptions→shouldFetchOptionally,该路径不 consult refetchOnMount、只看
-    // isStale+prev.enabled,「A→B>30s→A」照样无点击自燃全量扫描(锁定版
-    // query-core 5.108 复现 1→2 次)。staleTime:Infinity 让本档永不 stale——
-    // 新 nonce 新 key 无数据仍必拉(shouldLoadOnMount 不看 staleTime),run() 不受影响
+    // F25-P2/F26-P2/F27-P2:扫描只由显式 run()/新 nonce key 触发。上一版只加
+    // staleTime:Infinity——它挡不住 gcTime(默认 5min)后的返簇:在 B 停留超 gcTime,
+    // A 档缓存条目被回收,切回 A 时 startedFor 仍为 'A' 使 enabled=true、新档无数据
+    // 必 stale,无任何点击重发全量扫描(锁定版 query-core 5.108.4 复刻页面 options
+    // 实测返簇 1→2 次)。曾考虑 cluster effect 里 setStartedFor(null)——F2Web P2
+    // 已证伪:effect 晚于同帧 observer.setOptions,收不回在途请求。改 gcTime:Infinity
+    // 让本档永不回收:条目+数据长存 ⇒ shouldFetchOptionally 恒 false,闭环。
+    // 代价=每集群一份报告驻留内存(仅显式跑过的集群,数 KB/份,可接受)
     staleTime: Infinity,
+    gcTime: Infinity,
     refetchOnMount: false,
     refetchOnReconnect: false,
   })

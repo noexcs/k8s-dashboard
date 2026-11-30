@@ -33,9 +33,15 @@ interface ChainItem {
 /** ownerReferences 链（含直接父）：child → parent → …；父取不到（跨 ns/RBAC/未知 kind）即停 */
 export function useOwnerChain(cluster: string, ns: string, owners: OwnerRef[] | undefined, defMap: Record<string, AnyResourceDef>) {
   const first = owners?.[0]
+  // F27-P3:CRD 发现未落定时 defMap 里没有 CRD kind,build 在首个 owner 就 `if (!def)
+  // break`——GET 都没发就 resolve [],且被当成功缓存(staleTime 内)+全仓无失效点,
+  // CRD 属主对象首开关联 tab 渲染「无关联资源」假空态。用发现的 isFetched 门住:
+  // 落定后 enabled 翻转自动发链。残余:discovery partial(某组读不到)时该组 kind 的
+  // 属主仍解析不出——侧栏 partial 标注已如实说明,不再叠谎
+  const { isFetched: crdsFetched } = useCrds(cluster)
   return useQuery({
     queryKey: ['owner-chain', cluster, ns, owners?.[0] ? `${owners[0].kind}/${owners[0].name}` : ''],
-    enabled: !!first && !!cluster && ns !== 'cluster',
+    enabled: !!first && !!cluster && ns !== 'cluster' && crdsFetched,
     staleTime: 30_000,
     retry: 1,
     queryFn: async (): Promise<ChainItem[]> => {
