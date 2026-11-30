@@ -46,21 +46,26 @@ export function PromSettingsCard({ id }: { id?: string }) {
   const queryClient = useQueryClient()
   const [cfg, setCfg] = useState<Form>(() => toForm(readPromConfig(cluster)))
   const [saved, setSaved] = useState(() => !!readPromConfig(cluster))
-  // F8-P2:/c/:cluster/settings 单 pattern，ClusterSwitcher 保后缀原位替换 → 本实例
-  // 跨集群复用，而 cfg/saved 只在挂载时读旧集群：页眉 A→B 后表单谎报 A 的 URL、
-  // stored(B) 为空判 dirty，零编辑单击保存就把 A 配置写进 B 槽。切集群即刻
-  // 派生重置（渲染期赋值，React 官方 derived-state 姿势，hook 数不变）
   const [formCluster, setFormCluster] = useState(cluster)
-  if (formCluster !== cluster) {
-    setFormCluster(cluster)
-    setCfg(toForm(readPromConfig(cluster)))
-    setSaved(!!readPromConfig(cluster))
-  }
   const [confirmClear, setConfirmClear] = useState(false)
   const clearTimer = useRef<number | undefined>(undefined)
   // Q1#13：noStore 与卸载清理上移到早退之前——hook 数在单次挂载内恒定是本页不变量，
   // 不再依赖「cluster 恒非空」的运行时巧合（原 :68 条件 useState 一并收口）
   const [noStore, setNoStore] = useState(false)
+  // F8-P2:/c/:cluster/settings 单 pattern，ClusterSwitcher 保后缀原位替换 → 本实例
+  // 跨集群复用，而 cfg/saved 只在挂载时读旧集群：页眉 A→B 后表单谎报 A 的 URL、
+  // stored(B) 为空判 dirty，零编辑单击保存就把 A 配置写进 B 槽。切集群即刻
+  // 派生重置（渲染期赋值，React 官方 derived-state 姿势，hook 数不变）。
+  // F9-P3:宽限确认/失败黄条同属旧集群瞬态一并清——否则切到 B 再点一次确认
+  // 会清掉 B 的配置。必须放在全部 useState/useRef 声明之后（引用后置 const 会 TDZ 崩渲染）
+  if (formCluster !== cluster) {
+    setFormCluster(cluster)
+    setCfg(toForm(readPromConfig(cluster)))
+    setSaved(!!readPromConfig(cluster))
+    clearTimeout(clearTimer.current)
+    setConfirmClear(false)
+    setNoStore(false)
+  }
   useEffect(() => () => clearTimeout(clearTimer.current), [])
   const { reachable, checking } = usePrometheus(saved ? cluster : undefined)
 

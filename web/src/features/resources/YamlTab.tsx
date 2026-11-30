@@ -36,6 +36,17 @@ export function useYamlEdit({ cluster, path }: { cluster: string; path: string }
   const [applying, setApplying] = useState(false)
   const [applyError, setApplyError] = useState<string | null>(null)
   const [conflict, setConflict] = useState(false)
+  // F9-P2:编辑态必须随「集群|对象」身份复位——单 pattern 下切集群/切对象实例复用,
+  // A 集群的 draft 上屏冒充 B,Apply 即跨集群 PUT（RV 乐观锁在「同批创建 RV 相同」
+  // 时可撞值静默覆写）。渲染期派生重置,hook 消费方（Resource/Pod 详情）无需各自补
+  const [identity, setIdentity] = useState(`${cluster}|${path}`)
+  if (identity !== `${cluster}|${path}`) {
+    setIdentity(`${cluster}|${path}`)
+    setEditing(false)
+    setDraft('')
+    setApplyError(null)
+    setConflict(false)
+  }
 
   const startEdit = useCallback(() => {
     setEditing(true)
@@ -79,14 +90,6 @@ export function useYamlEdit({ cluster, path }: { cluster: string; path: string }
     queryClient.invalidateQueries({ queryKey: ['yaml', cluster, path] })
   }, [cluster, path, queryClient])
 
-  // 切换资源（path 变化）时由页面 effect 调用：清编辑态
-  const reset = useCallback(() => {
-    setEditing(false)
-    setDraft('')
-    setApplyError(null)
-    setConflict(false)
-  }, [])
-
   return {
     yamlText,
     isLoading,
@@ -102,7 +105,6 @@ export function useYamlEdit({ cluster, path }: { cluster: string; path: string }
     conflict,
     setConflict,
     reloadYaml,
-    reset,
   }
 }
 

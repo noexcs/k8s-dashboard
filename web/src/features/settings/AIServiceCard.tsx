@@ -222,11 +222,15 @@ export function AIServiceCard() {
   const [pTests, setPTests] = useState<Record<string, { state: 'busy' | 'ok' | 'fail'; err?: string; models?: ProvModel[] }>>({})
   // 「新增」表单的测试结果槽跨表单残留（F2Web P3）：取消/保存不清，重开空白表单
   // 顶着上次网关的「可用 · N 个模型」——那是另一个 baseUrl 的探测结论
-  const clearNewProbe = () => setPTests(m => {
-    if (!m.new) return m
-    const { new: _omit, ...rest } = m
-    return rest
-  })
+  const clearNewProbe = () => {
+    // F9-P3:清槽同时推进代际号——慢探测在途时取消/保存,晚到结果不得盖回重开的空表单
+    probeGenRef.current.new = (probeGenRef.current.new ?? 0) + 1
+    setPTests(m => {
+      if (!m.new) return m
+      const { new: _omit, ...rest } = m
+      return rest
+    })
+  }
   const [confirmDel, setConfirmDel] = useState('')
   // 二段确认 3s 自动回退（与 prom 卡清空同款）：armed 态不能无限期挂着——
   // 用户看别的卡回来随手一点就删配置；失焦同样回退

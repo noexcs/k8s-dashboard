@@ -188,7 +188,13 @@ function setTheme(t: Theme): void {
   state = { ...state, theme: t, resolved: resolve(t) }
   persist(KEY, t)
   listeners.forEach(l => l())
-  withVT(apply)
+  // F9-P3:VT 回调晚一帧才换 data-theme,而 React 在离散事件末尾已同步重渲——那次
+  // 重渲读到旧主题基值（themeBasePx）,滑杆/联动停旧档。apply 落定后补 notify 一次,
+  // 订阅方以新基值重算（纯读重渲,低频可接受）
+  withVT(() => {
+    apply()
+    listeners.forEach(l => l())
+  })
 }
 
 function setThemeId(id: ThemeId): void {

@@ -476,7 +476,9 @@ export function NodeDetailPage() {
 
         {/* shell 不套 overflow-auto：终端要占满剩余高度（与 PodDetailPage 终端 tab 一致） */}
         <TabsContent value="shell" className="mt-3 min-h-0 flex-1">
-          <NodeShell cluster={clusterName} nodeName={nodeName} allowed={canCreateShell} reason={deniedReason(checks[3])} />
+          {/* F9-P3:同节点名跨集群复用实例时 picked 的旧随机 helper 名压过 B 的
+              findQuery,B 真 helper 被遮蔽——key 绑死集群|节点 */}
+          <NodeShell key={`${clusterName}/${nodeName}`} cluster={clusterName} nodeName={nodeName} allowed={canCreateShell} reason={deniedReason(checks[3])} />
         </TabsContent>
 
         <TabsContent value="monitor" className="mt-3 min-h-0 flex-1 overflow-auto">

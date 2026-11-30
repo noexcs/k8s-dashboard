@@ -343,13 +343,16 @@ function HelmDetailPage({ cluster, ns, name }: { cluster: string; ns: string; na
     // 必须每次挂载复位（F1Web P3）：StrictMode dev 双挂载走 setup→cleanup(false)→setup，
     // 只有初始 useRef(true) 则第二次 setup 后终身 false——dev 里卸载/回滚的
     // toast/轮询/返回列表全被门吞掉，按钮还卡忙态（finally 同样过不了门）
+    // F9-P3:deps 补 route 参数——uninstall/rollback（上限 5 分钟）中途切集群/换
+    // release,旧动作的收敛轮询必须被 cleanup abort+关门,否则新页面弹旧 release
+    // toast 且 navigate 劫持到旧集群路由
     mounted.current = true
     waitCtl.current = new AbortController()
     return () => {
       mounted.current = false
       waitCtl.current?.abort()
     }
-  }, [])
+  }, [cluster, ns, name])
 
   const { data: release, isLoading, error, refetch } = useQuery({
     queryKey: ['helm-release', cluster, ns, name],

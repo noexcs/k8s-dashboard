@@ -190,7 +190,6 @@ function DetailBody({
     conflict,
     setConflict,
     reloadYaml,
-    reset,
   } = useYamlEdit({ cluster, path })
 
   // tab ↔ URL 双向（形态对齐 PodDetailPage：?tab= 派生 + replace 写回，全库统一 replace）：
@@ -237,11 +236,7 @@ function DetailBody({
   // 换资源（同组件实例内 path 变化）：YAML 状态复位。tab 无需重置——站内跳详情一律
   // 不带 query，新 URL 无 ?tab= 时派生值即回默认 tab。渲染期对比 prev-path 而非
   // 挂载 effect（StrictMode 双跑 effect 会把首挂载当换资源；useWatch 同款形态）。
-  const [prevPath, setPrevPath] = useState(path)
-  if (prevPath !== path) {
-    setPrevPath(path)
-    reset()
-  }
+  // F9-P2:path/cluster 维复位已内聚进 useYamlEdit（身份含 cluster）,页面不再独持 prevPath
 
   const doDelete = useCallback(async () => {
     setDeleting(true)

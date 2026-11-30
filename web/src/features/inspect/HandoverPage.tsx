@@ -88,7 +88,10 @@ export function HandoverPage() {
     }
   }
 
-  if (q.isError) {
+  // F9-P3:接班成功后的 refetch 撞重启/超时会 isError=true 而缓存 doc 仍在——整屏
+  // 替换「读取不到」把刚定格的接班确认吞掉(retry:0 不自愈)。本文件口径「读不到
+  // ≠不存在」:有 doc 就照常渲染(同仓 ChangeLogPage 保表+横幅示范)
+  if (q.isError && !q.data) {
     const missing = q.error instanceof Error && q.error.message === 'missing'
     return (
       <Empty className="py-24">

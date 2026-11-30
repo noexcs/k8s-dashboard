@@ -27,6 +27,13 @@ export function EventsPage() {
   const allNs = ns === undefined
   const [showNormal, setShowNormal] = useState(true)
   const [nsFilter, setNsFilter] = useState<string | null>(null)
+  // F9-P3:页内 ns 筛选是本地态,兄弟列表页靠 URL 化天然复位,本页独漏——A 选 prod
+  // 切到无 prod 的 B 后整表滤成真空、表头仍宣称范围 prod、Export 拿新集群+旧 ns
+  const [nsFilterCluster, setNsFilterCluster] = useState(cluster)
+  if (nsFilterCluster !== cluster) {
+    setNsFilterCluster(cluster)
+    setNsFilter(null)
+  }
   const [filter, setFilter] = useState('')
   const [filteredCount, setFilteredCount] = useState<number | null>(null)
   // 导出用：列筛选后的行对象由表格在渲染期写入（列筛选状态在 ResourceDataTable 内部，
@@ -144,7 +151,9 @@ export function EventsPage() {
           {/* 元信息与其他列表页同构：一段式「范围 · 数 · 同步于」 */}
           <span className="whitespace-nowrap text-[13px] tabular-nums text-muted-foreground">
             {allNs ? (nsFilter ? tf('sys:eventsNsOf', { ns: nsFilter }) : t('sys:allNamespaces')) : ns} ·{' '}
-            {filteredCount ?? sorted.rows.length}
+            {/* F9-P3:同 ResourceListPage/PodsListPage 已立守卫——切集群骨架帧 rows
+                清空而 filteredCount 还是上一集群的数,表头谎报范围×旧计数 */}
+            {sorted.rows.length === 0 ? 0 : (filteredCount ?? sorted.rows.length)}
             {' · '}
             {lastSync != null && tf('sys:syncedAt', { time: new Date(lastSync).toLocaleTimeString('zh-CN', { hour12: false }) })}
           </span>

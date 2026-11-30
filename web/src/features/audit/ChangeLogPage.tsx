@@ -139,7 +139,11 @@ export function ChangeLogPage() {
               (同页 verb 截断有「+N」明示,条数独漏) */}
           {tf('audit:metaCount', { n: rows.length >= 300 ? `${rows.length}+` : rows.length })}
           {' · '}
-          {tf('audit:metaUpdated', { time: new Date(q.dataUpdatedAt || Date.now()).toLocaleTimeString('zh-CN', { hour12: false }) })}
+          {/* F9-P3:首载失败时 dataUpdatedAt=0,|| Date.now() 把「从没成功过」演成
+              「刚刚更新」——没有时间就明说 */}
+          {q.dataUpdatedAt
+            ? tf('audit:metaUpdated', { time: new Date(q.dataUpdatedAt).toLocaleTimeString('zh-CN', { hour12: false }) })
+            : t('audit:metaNever')}
         </span>
         <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
           {/* 组间 12 组内 6：来源/集群、时间窗、刷新是三个决策，靠间隙分堆而不是再加线 */}
@@ -278,7 +282,12 @@ export function ChangeLogPage() {
         {rows.map(e => {
           // 有 kind+name 的条目一跳进详情（意图层→对象层；旧条目无 kind 保持纯文本）
           const def = e.kind ? RESOURCE_MAP[e.kind] : undefined
-          const link = def && e.name ? detailRoute(def, e.cluster ?? cluster ?? '', e.ns ?? 'cluster', e.name) : null
+          // F9-P3:namespaced 条目缺 ns 时不得伪造 'cluster' 命名空间——AI patch_resource
+          // 的 ns 可选（服务端兜底 default）而审计存原始参数,伪造 ns 的深链对存活对象
+          // 宣判 404。仓内规范守卫见 registry.tsx/EventsPage,scope 复核后才产链接
+          const link = def && e.name && (def.scope === 'cluster' || e.ns)
+            ? detailRoute(def, e.cluster ?? cluster ?? '', e.ns ?? '', e.name)
+            : null
           // UI 写摘要「意图 | {payload}」双写同义——账面展示剥掉 JSON 尾巴（与意图重复且撑爆列宽），
           // 全文留 title；更早版本只写了 payload 的条目整条是 JSON，同样只留 title 不占账面
           let brief = e.summary?.replace(/\s*[|｜]\s*\{.*\}\s*$/, '')
@@ -316,7 +325,7 @@ export function ChangeLogPage() {
                 <span className="block truncate text-xs leading-4 text-muted-foreground" title={e.summary ?? ''} suppressHydrationWarning>{brief ?? ''}</span>
               </TableCell>
               <TableCell className="min-w-0 truncate px-3 text-xs text-muted-foreground">
-                {e.source === 'ai' && e.actor ? (
+                {e.source === 'ai' && e.actor && e.cluster ? (
                   // AI 条目回链源会话：从「什么改了」一键回到「为什么要改」的对话现场
                   <NavLink to={`/c/${encodeURIComponent(e.cluster ?? '')}/ai?session=${encodeURIComponent(e.actor)}`} className="font-mono hover:underline" title={e.actor}>
                     {e.actor.slice(0, 8)}
