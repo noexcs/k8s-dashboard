@@ -17,7 +17,6 @@ import {
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
@@ -101,8 +100,6 @@ export function PromptInput({
 }: PromptInputProps) {
   const t = useT()
   const [files, setFiles] = useState<InternalFile[]>([])
-  // 「完全权限」需菜单内二次确认：pendingFull = 已点选但未确认
-  const [pendingFull, setPendingFull] = useState(false)
   const formRef = useRef<HTMLFormElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const attachUid = useRef(0)
@@ -255,8 +252,9 @@ export function PromptInput({
               </DropdownMenuContent>
             </DropdownMenu>
           )}
-          {/* 工具执行权限：只读（写操作拒绝）/ 写确认（写操作逐个批准）/ 完全权限（直接执行） */}
-          <DropdownMenu onOpenChange={o => { if (!o) setPendingFull(false) }}>
+          {/* 工具执行权限：只读（写操作拒绝）/ 写确认（写操作逐个批准）/ 完全权限（直接执行）
+              产品决定：删去「完全权限」菜单内二次确认，点选即生效（服务端审批分级仍在，非安全边界变化） */}
+          <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <InputGroupButton
                 type="button"
@@ -273,35 +271,14 @@ export function PromptInput({
               </InputGroupButton>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-44">
-              <DropdownMenuRadioGroup
-                value={permission}
-                onValueChange={v => {
-                  // Radix 点击 RadioItem 的 onClick 会直接推 onValueChange，onSelect 的
-                  // preventDefault 拦不住值变更，只拦得住关菜单——档位生效必须在这层挡（ux#36）
-                  if (v === 'full' && permission !== 'full') return
-                  setPendingFull(false)
-                  onPermissionChange(v as AiPermission)
-                }}
-              >
+              <DropdownMenuRadioGroup value={permission} onValueChange={v => onPermissionChange(v as AiPermission)}>
                 {PERMISSION_OPTIONS.map(p => (
-                  <DropdownMenuRadioItem
-                    key={p.id}
-                    value={p.id}
-                    className={p.id === 'full' ? 'text-caution' : undefined}
-                    // full 首次点选：不关菜单，就地露出确认项，点确认才真正生效
-                    onSelect={p.id === 'full' && permission !== 'full' ? e => { e.preventDefault(); setPendingFull(true) } : undefined}
-                  >
+                  <DropdownMenuRadioItem key={p.id} value={p.id} className={p.id === 'full' ? 'text-caution' : undefined}>
                     <p.icon className="size-3.5" />
                     {t(p.label)}
                   </DropdownMenuRadioItem>
                 ))}
               </DropdownMenuRadioGroup>
-              {pendingFull && (
-                <DropdownMenuItem className="gap-1.5 text-caution focus:text-caution" onClick={() => { setPendingFull(false); onPermissionChange('full') }}>
-                  <Zap className="size-3.5" />
-                  {t('ui:permFullConfirm')}
-                </DropdownMenuItem>
-              )}
             </DropdownMenuContent>
           </DropdownMenu>
           {/* busy 态提示必须随状态变字（审计#7：流式期回车被提交守卫静默吞）：键帽位换成

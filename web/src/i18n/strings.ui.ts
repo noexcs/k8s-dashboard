@@ -7,7 +7,6 @@ export const STRINGS_UI: Record<string, Entry> = {
   'ui:copied': { zh: '已复制', en: 'Copied' },
   'ui:kbdSend': { zh: '发送', en: 'to send' },
   'ui:kbdNewline': { zh: '换行', en: 'for newline' },
-  'ui:permFullConfirm': { zh: '确认开启：写操作不再逐个批准', en: 'Confirm: writes run without approval' },
   'ui:copyFailed': { zh: '复制失败', en: 'Copy failed' },
   'ui:customResources': { zh: '自定义资源', en: 'Custom Resources' },
   'ui:settings': { zh: '设置', en: 'Settings' },
