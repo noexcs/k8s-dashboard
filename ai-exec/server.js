@@ -269,8 +269,15 @@ async function handleChat(req, res) {
   res.on('close', () => {
     if (ended) return
     unsubscribe()
-    if (rec.owner === reqId && rec.session.isStreaming) {
-      void rec.session.abort().catch(() => {})
+    if (rec.owner === reqId) {
+      // 归属方断连：同步清 owner/sseRef——onActivate 守卫判据要求陈旧 owner 不留（否则挡后续合法接管），
+      // 不能等 onFinished 异步收尾；abort 让 run 走 _finish 路径而非僵尸续跑
+      rec.owner = null
+      if (rec.sseRef.write === write) {
+        rec.sseRef.write = null
+        rec.sseRef.onPause = null
+      }
+      if (rec.session.isStreaming) void rec.session.abort().catch(() => {})
     }
   })
 
@@ -281,7 +288,13 @@ async function handleChat(req, res) {
   // 确认门挂起时经 onPause 提前收尾本流（run 保持 parked，等审批续流）。
   // 此前 owner 在 prompt() 前预写、queued 分支又抹成 null——把前一 run（A）的归属清掉，
   // A 断连不再中止僵尸 run；排队 run 激活后也无人设 sseRef，批准卡丢帧 10 分钟自动拒。
+  // 守卫（Q2）：observer 门按文本相等匹配，同一 run 在飞时两条完全相同文本的消息入队
+  // （双击/重放，pi 队列零去重），后到者的门会在同批广播里匹配成功——不得抢走已接管 run
+  // 的归属（否则审批帧错挂后到者、后到者断连 abort 会杀前一 run 在播的流）。
+  // 合法 handoff 中前一归属方收尾在同一广播迭代内先执行（其订阅在先），接管时 owner 已 null，
+  // 故「owner 非 null 且非自己」才拒；陈旧 owner 的唯一源（owner 断连）由 close 同步清补齐。
   adapter.onActivate = () => {
+    if (rec.owner !== null && rec.owner !== reqId) return
     rec.owner = reqId
     rec.sseRef.write = write
     rec.sseRef.onPause = () => adapter.finishEarly()

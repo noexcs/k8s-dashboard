@@ -371,11 +371,11 @@ export async function waitForAction(
     // 文案随实际 timeoutMs（默认 5 分钟）动态生成，避免文案与默认值漂移
     if (Date.now() > deadline) throw new Error(tf('sys:actionTimeout', { n: Math.round(timeoutMs / 60_000) }))
     const { promise, resolve } = Promise.withResolvers<void>()
-    const t = setTimeout(resolve, 3000)
+    const timer = setTimeout(resolve, 3000)
     const onAbort = () => resolve()
     signal?.addEventListener('abort', onAbort, { once: true })
     await promise
-    clearTimeout(t)
+    clearTimeout(timer)
     signal?.removeEventListener('abort', onAbort)
     if (signal?.aborted) throw abortErr()
   }

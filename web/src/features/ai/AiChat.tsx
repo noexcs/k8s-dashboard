@@ -463,6 +463,7 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
     clearQueue() // r7 L-1：见 clearQueue 注释
     setMessages([])
     clearError()
+    setRestoreErr('') // Q2F1：新空白会话没加载过任何东西，旧失败横幅不得跟着「新建」存活
     setInput('')
     setSessionId(null) // → effect 移除 URL 的 ?session=
     setSessionKey(k => k + 1)

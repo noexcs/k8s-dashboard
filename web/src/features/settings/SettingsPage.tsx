@@ -302,8 +302,13 @@ export function SettingsPage() {
     }
   }, [])
   const flashT = useRef(0)
-  // 卸载清理（Q1#13）：600ms 闪光定时器不随 jump 流程自带清理，组件销毁即撤
-  useEffect(() => () => clearTimeout(flashT.current), [])
+  const flashRaf = useRef(0)
+  // 卸载清理（Q1#13）：600ms 闪光定时器与在途 rAF 回调（Q2F3）组件销毁即撤——
+  // 只 clear 已存 timer 会漏掉 rAF 里再排的 setTimeout（detached DOM 上残留）
+  useEffect(() => () => {
+    clearTimeout(flashT.current)
+    cancelAnimationFrame(flashRaf.current)
+  }, [])
   const jump = (sid: string) => {
     const el = document.getElementById(sid)
     if (!el) return
@@ -333,8 +338,9 @@ export function SettingsPage() {
     setActiveSec(sid)
     // 重入重启闪光：属性已在时再 set 不会重播 keyframes，孤儿 timeout 还会提前剥掉进行中的闪光
     clearTimeout(flashT.current)
+    cancelAnimationFrame(flashRaf.current)
     el.removeAttribute('data-flash')
-    requestAnimationFrame(() => {
+    flashRaf.current = requestAnimationFrame(() => {
       el.setAttribute('data-flash', '')
       flashT.current = window.setTimeout(() => el.removeAttribute('data-flash'), 600)
     })
