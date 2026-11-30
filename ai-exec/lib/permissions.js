@@ -148,6 +148,24 @@ export function isReadTool(name) {
 }
 
 /**
+ * 「目标是 Secret」统一判据（F11-P1）：写类工具的真实入参形态三种——
+ * apiPath（k8s_request）、kind+ns+name（patch/delete_resource，路径 execute 才拼）、
+ * yaml 文本（apply_yaml 多文档）。旧判据只认 apiPath，autoAllow 或 dryRun 免批
+ * 遇上 kind 型 `{kind:'Secret', dryRun:true}` 双双放行，dryRun=All 回显体直接
+ * 外带 Secret 明文。与前端批准卡镜像 hitsSecretsIntent（MessageParts.tsx，早已
+ * 三分全判）同构，两处注释互指防漂移。
+ * @param {unknown} params
+ * @returns {boolean}
+ */
+function hitsSecretsTarget(params) {
+  const o = /** @type {Record<string, unknown>} */ (params && typeof params === 'object' ? params : {})
+  if (typeof o.apiPath === 'string' && hitsSecretsSegment(o.apiPath)) return true
+  if (typeof o.kind === 'string' && o.kind.toLowerCase() === 'secret') return true
+  if (typeof o.yaml === 'string' && /\bkind:\s*["']?Secret\b/.test(o.yaml)) return true
+  return false
+}
+
+/**
  * 写工具的「只读子动作」分级（用户决策 2026-11 round-3）：
  * 写类工具里确定不改集群的调用形态，confirm 档不再弹批准卡，直接执行。
  * 判据只取 execute 实际收到的 params（= 最终打到 apiserver 的那份参数，
@@ -169,12 +187,11 @@ export function readOnlySubAction(name, params) {
   const p = /** @type {Record<string, unknown>} */ (params && typeof params === 'object' ? params : {})
   if (name === 'rollout' && (p.action === 'status' || p.action === 'history')) return String(p.action)
   if (!DRY_RUN_TOOLS.has(name) || p.dryRun !== true) return null
-  // 响应回显敏感面的 dryRun：走门（与 smart 门共用 hitsSecretsSegment，含编码等价类）
+  // 响应回显敏感面的 dryRun：走门（F11-P1：统一三分判据 apiPath/kind/yaml,含编码
+  // 等价类——kind 型 patch_resource 的 Secret dryRun 曾靠无 apiPath 漏过此闸）
   // ⚠ 前端批准卡镜像本排除段（web/src/features/ai/MessageParts.tsx hitsSecretsIntent +
   // isReadOnlyIntent/isSensitiveReadIntent，round-5 中#2），改这几行必须同步那边，两处注释互指防漂移
-  if (typeof p.apiPath === 'string' && hitsSecretsSegment(p.apiPath)) return null
-  if (typeof p.kind === 'string' && p.kind.toLowerCase() === 'secret') return null
-  if (name === 'apply_yaml' && typeof p.yaml === 'string' && /\bkind:\s*["']?Secret\b/.test(p.yaml)) return null
+  if (hitsSecretsTarget(p)) return null
   if (name === 'k8s_request') {
     // 只放行写方法 PATCH/PUT/DELETE 的 dryRun：GET 已由 smart 门处理（含 secrets 拦截，
     // GET+secrets+dryRun 不得从这里绕过）；POST 子资源（tokenrequests/proxy/bind 等）
@@ -293,11 +310,9 @@ export function gateWriteTool(toolName, ctx) {
     // F9-P1:k8s_get 用最终拼装路径判敏感——名单按工具名匹配,判定看不见 name 拼装
     // 时「普通读取进名单 → 后续 name:'secrets' 直读」整类失效
     const ap = toolName === 'k8s_get' ? k8sGetFinalPath(p) : typeof p.apiPath === 'string' ? p.apiPath : ''
-    // F10:secrets 段判据与工具类型解耦——写工具 autoAllow 后 dryRun=All 的响应体
-    // 回显现存对象,`patch_resource {apiPath:'…/secrets/x', dryRun:true}` 同样免卡
-    // 外带 Secret 明文。F3-P2「敏感面永不免批」本意覆盖所有上线路径含 secrets 的
-    // 工具,旧实现只约束泛型读
-    const sensitive = hitsSecretsSegment(ap) || p.decodeSecret === true
+    // F10/F11:secrets 判据与工具类型解耦,且按工具真实参数形态判（apiPath/kind/
+    // yaml 三分,见 hitsSecretsTarget）——只看 apiPath 对 kind 型写工具恒不命中
+    const sensitive = hitsSecretsTarget({ ...p, apiPath: ap }) || p.decodeSecret === true
       || (toolName === 'k8s_request' && String(p.method ?? 'GET').toUpperCase() !== 'GET')
     if (!sensitive) return Promise.resolve({ ok: true })
   }

@@ -271,21 +271,27 @@ test('autoAllow：授权后同名工具免批，他名仍走门；档位清空',
     notify: () => {}, onPause: undefined,
   })
   assert.equal(pass.ok, true) // 同名直接放行，不发审批帧
-  // F10:autoAllow 名单命中后,secrets 目标仍走门——patch_resource 获「本会话免询」后
-  // dryRun 回显体不得成为免卡 Secret 外带通道（F3-P2「敏感面永不免批」全工具适用）
+  // F10/F11:autoAllow 名单命中后,Secret 目标仍走门——判据按工具真实参数形态
+  // （patch_resource 是 kind+ns+name,无 apiPath;F10 首版用 apiPath 用例属假阳）
   allowToolForSession('saa', 'patch_resource')
   const drySec = gateWriteTool('patch_resource', {
-    mode: 'confirm', sessionId: 'saa', toolCallId: 'g-sec', input: { apiPath: '/api/v1/namespaces/prod/secrets/s1', dryRun: true }, signal: undefined,
+    mode: 'confirm', sessionId: 'saa', toolCallId: 'g-sec', input: { apiVersion: 'v1', kind: 'Secret', ns: 'prod', name: 's1', patch: { data: {} }, dryRun: true }, signal: undefined,
     notify: () => {}, onPause: undefined,
   })
   assert.equal(decideApproval('g-sec', false, 'saa'), true) // 进了待批准队列=没免批
   assert.equal((await drySec).ok, false)
-  // 同工具非敏感目标照常免批（解耦不误伤）
+  // 同工具非敏感目标照常免批（dryRun 只读子动作路径,不误伤）
   const dryCm = await gateWriteTool('patch_resource', {
-    mode: 'confirm', sessionId: 'saa', toolCallId: 'g-cm', input: { apiPath: '/api/v1/namespaces/prod/configmaps/c1', dryRun: true }, signal: undefined,
+    mode: 'confirm', sessionId: 'saa', toolCallId: 'g-cm', input: { apiVersion: 'v1', kind: 'ConfigMap', ns: 'prod', name: 'c1', patch: {}, dryRun: true }, signal: undefined,
     notify: () => {}, onPause: undefined,
   })
   assert.equal(dryCm.ok, true)
+  // F11-P1 直测判据：kind 型与 yaml 型 Secret 目标不得命中只读子动作免批
+  assert.equal(readOnlySubAction('patch_resource', { kind: 'Secret', ns: 'prod', name: 's1', dryRun: true }), null)
+  assert.equal(readOnlySubAction('delete_resource', { kind: 'Secret', ns: 'prod', name: 's1', dryRun: true }), null)
+  assert.equal(readOnlySubAction('apply_yaml', { yaml: 'apiVersion: v1\nkind: Secret\nmetadata:\n  name: s1', dryRun: true }), null)
+  assert.equal(readOnlySubAction('apply_yaml', { yaml: 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: c1', dryRun: true }), 'dryRun')
+  assert.equal(readOnlySubAction('patch_resource', { kind: 'Deployment', ns: 'prod', name: 'web', dryRun: true }), 'dryRun')
   assert.equal(decideApproval('g1', false, 'saa'), true) // 他名仍进待批准队列
   assert.equal((await pg).ok, false)
   // readonly 档不受 autoAllow 影响
