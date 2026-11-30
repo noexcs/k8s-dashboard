@@ -246,7 +246,7 @@ export function buildHelmTools(clusterRef) {
     helm_upgrade: {
       label: '升级 Helm',
       description:
-        '升级 Helm release（写操作，直接生效）。chart/version 缺省时复用该 release 现有 chart 坐标（后端按 semver 约束校验）；values 缺省=沿用该 release 现有用户 values（helm 语义：新 values 为空时自动复用旧 Config），给出则整体替换用户 values——只想改一两个 key 也要把完整 values 传进来，并在回复里说明会覆盖其余自定义值。后端不支持 --dry-run / --reset-values。异步执行：本工具已轮询到终态，actionStatus.status=failed 时直接转述 actionStatus.message（release 不存在＝之前的安装没落地，别再重试），不要靠反复查 helm_releases 判断结果。',
+        '升级 Helm release（写操作，直接生效）。chart/version 缺省时复用该 release 现有 chart 坐标（后端按 semver 约束校验）；values 缺省=沿用该 release 现有用户 values；给出则与旧 values 按 helm 默认语义深合并（同 key 覆盖）——后端不传 --reset-values，整体替换与「删除旧 key」都做不到，别向用户承诺覆盖式语义；要删键只能改 chart 或 helm uninstall+install。后端不支持 --dry-run。异步执行：本工具已轮询到终态，actionStatus.status=failed 时直接转述 actionStatus.message（release 不存在＝之前的安装没落地，别再重试），不要靠反复查 helm_releases 判断结果。',
       parameters: Type.Object({
         name: Type.String(),
         ns: Type.String(),

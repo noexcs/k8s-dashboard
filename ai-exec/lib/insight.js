@@ -118,6 +118,8 @@ function createResolver(cluster) {
   let gvsPromise = null
   /** @type {Promise<void> | null} 全量扫描（仅在精确 apiVersion 未命中时触发一次） */
   let scanPromise = null
+  /** F26-P3:最近一次全量扫描是否存在被吞的组失败（「找不到」不许谎称拼写错） */
+  let scanPartial = false
   /** @type {Map<string, string>} group → preferred groupVersion */
   const preferred = new Map()
   /**
@@ -139,6 +141,7 @@ function createResolver(cluster) {
       index.clear()
       gvsPromise = null
       scanPromise = null
+      scanPartial = false
       preferred.clear()
     }
   }
@@ -210,14 +213,23 @@ function createResolver(cluster) {
   function fullScan(signal) {
     if (!scanPromise) {
       const gen = generation
+      scanPartial = false
       scanPromise = (async () => {
         const gvs = await groupVersions(signal)
         // 并发拉全部 discovery 文档（本地后端，单文档很小）；个别失败不影响其余
-        await Promise.all(gvs.map((gv) => loadDoc(gv, signal).catch(() => [])))
+        let scanFailed = 0
+        await Promise.all(gvs.map((gv) => loadDoc(gv, signal).catch(() => { scanFailed++; return [] })))
         // F24-P2:逐文档 catch 把调用方 abort 也吞成 fulfilled——半截索引被
         // 永久当「已完成」缓存，同会话此后所有模糊解析谎报「请核对拼写」
         // （用户按一次「停止」即永久误诊）。中止必须走外层重置分支
         if (signal?.aborted) throw new Error('discovery 扫描被中止')
+        // F26-P3:503/403/超时被 catch 吞成 fulfilled 同样永久缓存半截索引
+        // （F24 只修了 abort 支）——部分失败不缓存为已完成：清零待下次重试（自愈），
+        // 本轮「找不到」如实报「发现不完整」而非拼写错误
+        if (scanFailed > 0) {
+          scanPartial = true
+          if (gen === generation) scanPromise = null
+        }
       })().catch((e) => {
         if (gen === generation) scanPromise = null
         throw e
@@ -243,6 +255,8 @@ function createResolver(cluster) {
       if (k.endsWith(`|${key}`)) cands.push(v)
     }
     if (cands.length === 0) {
+      // F26-P3:部分失败的扫描下，「没找到」不能断言用户拼写错
+      if (scanPartial) throw new Error(`discovery 不完整（部分 API 组读取失败），kind=${kind} 暂无法解析，请稍后重试`)
       throw new Error(`discovery 未找到 kind=${kind}（apiVersion=${apiVersion}），请核对 apiVersion/kind 拼写`)
     }
     const group = apiVersion.includes('/') ? apiVersion.split('/')[0] ?? '' : ''
@@ -612,6 +626,9 @@ export function buildInsightTools(clusterRef) {
               .catch((e) => (e instanceof BackendError && e.status === 404 ? true : false)),
           ])
           const parts = [deps, ssets, pods, svcs, ingresses, endpoints, pvcs, hpas, jobs, crons, events]
+          // F26-P2:维度级 catch 会把调用方 abort 折成 note——残缺快照以成功态
+          // 持久化进会话史（top 同型）。汇总前先看信号，中止就是中止
+          if (signal?.aborted) throw new Error('已中止：diagnose 未完成，勿把本残缺结果当结论')
           const notes = parts.map((p) => p.note).filter((n) => typeof n === 'string')
           // F7-P2:曾要求 11 维全失败才抛——9-10 维空转时照样宣称「未发现异常」,
           // RBAC 局部拒绝/后端局部故障被演成健康。与 inspect.js 同纪律:

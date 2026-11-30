@@ -227,18 +227,22 @@ export class SessionRegistry {
 
   /** 超出上限时淘汰最久未用的空闲会话（busy 的不动） */
   _evictIfFull() {
-    if (this.records.size < config.maxActiveSessions) return
-    const idle = [...this.records.values()]
-      .filter((r) => !r.session.isStreaming)
-      .sort((a, b) => a.lastActivity - b.lastActivity)
-    const victim = idle[0]
-    if (!victim) return
-    this.records.delete(victim.id)
-    clearPendingForSession(victim.id)
-    try {
-      victim.session.dispose()
-    } catch {
-      /* 忽略 */
+    // F26-P3:单发逐出只消化 1 条越限——并发风暴越限后（如 6 条 streaming 转 idle
+    // 再插入）size 永久停在超限值,与模块头「常驻 ≤ maxActiveSessions」承诺不符;
+    // 循环到 ≤max。入口闸 size==max 时循环条件不成立,原「预腾 1 位」语义不变
+    while (this.records.size > config.maxActiveSessions) {
+      const idle = [...this.records.values()]
+        .filter((r) => !r.session.isStreaming)
+        .sort((a, b) => a.lastActivity - b.lastActivity)
+      const victim = idle[0]
+      if (!victim) return
+      this.records.delete(victim.id)
+      clearPendingForSession(victim.id)
+      try {
+        victim.session.dispose()
+      } catch {
+        /* 忽略 */
+      }
     }
   }
 }

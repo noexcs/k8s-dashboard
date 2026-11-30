@@ -58,9 +58,12 @@ export function buildOverviewTools(clusterRef, sessionId, permRef) {
               detail: nodes.items.map((n) => {
                 const met = byName.get(n.metadata.name)
                 const cpuU = parseQty(met?.usage?.cpu)
-                const cpuC = parseQty(n.status?.capacity?.cpu)
+                // F26-P3:实时支曾按 capacity 作分母,承诺支(:119 注释立 allocatable
+                // 为基准)与 node_view 按 allocatable——同节点同指标两工具差 5-15 点、
+                // hot(≥90) 与 node_view 百分位互殴;统一 allocatable
+                const cpuC = parseQty(n.status?.allocatable?.cpu ?? n.status?.capacity?.cpu)
                 const memU = parseQty(met?.usage?.memory)
-                const memC = parseQty(n.status?.capacity?.memory)
+                const memC = parseQty(n.status?.allocatable?.memory ?? n.status?.capacity?.memory)
                 return {
                   name: n.metadata.name,
                   ready: isReady(n),
@@ -127,8 +130,8 @@ export function buildOverviewTools(clusterRef, sessionId, permRef) {
                   cpuPercent: null,
                   memory: '-',
                   memoryPercent: null,
-                  cpuCapacity: n.status?.capacity?.cpu ?? null,
-                  memoryCapacity: n.status?.capacity?.memory ?? null,
+                  cpuAllocatable: n.status?.allocatable?.cpu ?? n.status?.capacity?.cpu ?? null,
+                  memoryAllocatable: n.status?.allocatable?.memory ?? n.status?.capacity?.memory ?? null,
                   hot: false,
                   committed: {
                     pods: c?.pods ?? 0,
@@ -149,9 +152,10 @@ export function buildOverviewTools(clusterRef, sessionId, permRef) {
               const rows = nodes.items.map((n) => {
                 const met = byName.get(n.metadata.name)
                 const cpuU = parseQty(met?.usage?.cpu)
-                const cpuC = parseQty(n.status?.capacity?.cpu)
+                // F26-P3:分母 allocatable（与 node_view/承诺水位同基,见上）
+                const cpuC = parseQty(n.status?.allocatable?.cpu ?? n.status?.capacity?.cpu)
                 const memU = parseQty(met?.usage?.memory)
-                const memC = parseQty(n.status?.capacity?.memory)
+                const memC = parseQty(n.status?.allocatable?.memory ?? n.status?.capacity?.memory)
                 const cpuPct = cpuU != null && cpuC ? Math.round((cpuU / cpuC) * 100) : null
                 const memPct = memU != null && memC ? Math.round((memU / memC) * 100) : null
                 return {
@@ -160,8 +164,8 @@ export function buildOverviewTools(clusterRef, sessionId, permRef) {
                   cpuPercent: cpuPct,
                   memory: fmtMemQty(memU),
                   memoryPercent: memPct,
-                  cpuCapacity: n.status?.capacity?.cpu ?? null,
-                  memoryCapacity: n.status?.capacity?.memory ?? null,
+                  cpuAllocatable: n.status?.allocatable?.cpu ?? n.status?.capacity?.cpu ?? null,
+                  memoryAllocatable: n.status?.allocatable?.memory ?? n.status?.capacity?.memory ?? null,
                   hot: (cpuPct ?? 0) >= 90 || (memPct ?? 0) >= 90,
                 }
               })
@@ -174,7 +178,10 @@ export function buildOverviewTools(clusterRef, sessionId, permRef) {
             let items
             try {
               items = await listPodMetrics(cluster(), params.ns, signal)
-            } catch {
+            } catch (e) {
+              // F26-P2:调用方 abort 不许折成「端点不可达」成功返回——total:0 与
+              // 「该 ns 没 Pod」同形,模型拿残缺账继续作答（nodes.js:594 同纪律）
+              if (signal?.aborted) throw e
               // F24-P3:listPodMetrics 只回退 404,403/网络错原样抛——统一定性
               // 「metrics-server 不可用」会在 nodes 刚返回实时值时给出错因
               out.pods = { total: 0, returned: 0, items: [], note: 'metrics.k8s.io Pod 端点不可达或无权限（nodes 段口径不受影响），本段无实时用量' }

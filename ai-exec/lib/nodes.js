@@ -332,7 +332,12 @@ export function buildNodeTools(clusterRef) {
           // 「截断集冒充全量」最需要告警的组合(无 metrics-server + Pod 触分页上限)反而静默
           /** @type {string[]} */
           const viewNotes = []
-          if (!metricBlock) viewNotes.push('metrics-server 不可用，已用承诺水位')
+          // F26-P3:「metrics-server 不可用」与「服务端正常但本节点无采样」是两个
+          // 病因——后者（刚 join/kubelet 未上报,恰是 NotReady 关键信号）曾被统一定性
+          // 成前者,指错了处方
+          if (!metricBlock) viewNotes.push(metrics === null
+            ? 'metrics-server 不可用，已用承诺水位'
+            : 'metrics-server 无本节点采样（未上报/刚加入），已用承诺水位')
           return {
             name,
             ...(viewNotes.length ? { note: viewNotes.join('；') } : {}),
@@ -503,6 +508,7 @@ export function buildNodeTools(clusterRef) {
           /** @type {string[]} */ const evicted = []
           /** @type {Array<{ pod: string; pdb?: string; reason: string }>} */ const blocked = []
           /** @type {Array<{ pod: string; reason: string }>} */ const failed = []
+          let abortedInFlight = false
           for (const p of targets) {
             // 逐 Pod Eviction 必须 per-pod 容错（F2-P2）：cordon 已落地，中途网络错/取消
             // 若裸逃到 safe()，evicted/blocked/failed 全清单丢失、审计 changed 判 false——
@@ -558,6 +564,10 @@ export function buildNodeTools(clusterRef) {
                 // 受理），直接 break 会让该 Pod 落进 notAttempted 差集，返回体
                 // 「尚未发出驱逐、仍在运行」双重不实；单独归类，等待循环口径不变
                 failed.push({ pod, reason: '中止时驱逐请求已发出、结果未确认（apiserver 可能已受理，用 node_view 复查）' })
+                // F26-P2:在途 abort 独立成态——单 Pod/全已尝试现场 notAttempted 与
+                // remaining 皆空,abortedEarly 判 false,note 与「干净排空」逐字相同,
+                // e25be84 修的病灶就此回归（当时 note 至少明说「收到中止」）
+                abortedInFlight = true
                 break
               }
               failed.push({ pod, reason: e instanceof Error ? e.message.slice(0, 200) : String(e) })
@@ -602,7 +612,7 @@ export function buildNodeTools(clusterRef) {
             ...failed.map((f) => f.pod),
           ])
           const notAttempted = targets.filter((p) => !attempted.has(`${p.metadata.namespace}/${p.metadata.name}`))
-          const abortedEarly = signal?.aborted === true && (remaining.length > 0 || notAttempted.length > 0)
+          const abortedEarly = signal?.aborted === true && (remaining.length > 0 || notAttempted.length > 0 || abortedInFlight)
           return {
             cordoned: true,
             node: params.node,
@@ -617,11 +627,13 @@ export function buildNodeTools(clusterRef) {
             ...(notAttempted.length ? { notAttempted: notAttempted.map((p) => `${p.metadata.namespace}/${p.metadata.name}`) } : {}),
             note: abortedEarly && notAttempted.length > 0
               ? `收到中止：${notAttempted.length} 个 Pod 尚未发出驱逐（notAttempted，节点已 cordon 但它们仍在运行），其余见各清单；继续排空请重发 drain 或 node_view 复查`
-              : abortedEarly
+              : abortedEarly && remaining.length > 0
                 ? `收到中止，停止等待 ${remaining.length} 个 Pod 消失（驱逐已发出，不代表驱逐失败；可稍后用 node_view 复查）`
-                : remaining.length > 0
-                  ? `超时（${timeoutSeconds}s）仍有 ${remaining.length} 个 Pod 未消失，可稍后用 node_view 复查`
-                  : '节点已 cordon 且不会自动 uncordon（kubectl drain 语义）；恢复调度用 patch_resource Node spec.unschedulable=false',
+                : abortedEarly
+                  ? '收到中止：已发出的驱逐结果未确认（见 failed 清单），节点已 cordon 但排空未完成；用 node_view 复查或重发 drain'
+                  : remaining.length > 0
+                      ? `超时（${timeoutSeconds}s）仍有 ${remaining.length} 个 Pod 未消失，可稍后用 node_view 复查`
+                    : '节点已 cordon 且不会自动 uncordon（kubectl drain 语义）；恢复调度用 patch_resource Node spec.unschedulable=false',
           }
         })
         return result(data)

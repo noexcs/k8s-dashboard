@@ -333,6 +333,9 @@ async function handleChat(req, res) {
     // 必须早于归属拒绝 return（F7-P3）:同文本双请求中被拒的一度消息照常被前一 run
     // 消化,标志停 true 会在其断连时冒充 pendingMessageCount===1 误 clearQueue 删别人
     myPromptQueued = false
+    // F26-P3(latent):死流守卫——res 已 end 还绑 sseRef.write，此后审批帧全部
+    // 写向死流（write 抛 ERR_STREAM_WRITE_AFTER_END）且永不清理
+    if (res.writableEnded) return
     if (rec.owner !== null && rec.owner !== reqId) return
     rec.owner = reqId
     rec.sseRef.write = write

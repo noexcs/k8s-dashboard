@@ -344,7 +344,12 @@ export function buildDeployTools(clusterRef) {
               updated: updated ?? null,
               stuck: stuck.length || paused ? [...stuck, ...(paused ? ['Progressing: DeploymentPaused'] : [])] : null,
             }
-            if (converged(o)) return { ...last, converged: true, waitedSec: Math.round((Date.now() - started) / 1000) }
+            // F26-P3:收敛档摘 stuck——计数达标又挂「硬失败」自相矛盾（paused+达标
+            // 曾返回 converged:true + stuck:[DeploymentPaused]，两头都能引）
+            if (converged(o)) {
+              const { stuck: _sk, ...restLast } = last
+              return { ...restLast, converged: true, waitedSec: Math.round((Date.now() - started) / 1000) }
+            }
             if (paused)
               return {
                 ...last,

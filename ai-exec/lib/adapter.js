@@ -166,6 +166,10 @@ export class UIMessageStreamAdapter {
 
   /** 切到转发模式（服务端确认本请求是 run 归属方后调用；observer 待命期吞掉的其他 run 事件不会补发） */
   activate() {
+    // F26-P3(latent):收尾后的 adapter 不得再被激活——deferred prompt 路径下
+    // observer 门已被同条 agent_settled 打死、流已 end，activate 会把
+    // onActivate 绑上死 res 且永不清理（会话审批通道被死流占据）
+    if (this.finished) return
     this.activated = true
     this.waitForUserText = null
     this.onActivate?.()
