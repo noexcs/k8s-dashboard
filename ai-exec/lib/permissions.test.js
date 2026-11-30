@@ -152,6 +152,14 @@ test('isAutoAllowedGenericRead 拦 secrets 读取、明文解码与非 GET', () 
   // F8-P1:# 片段发送端整体丢弃——`secrets#x` 上线就是 secrets,判定先做片段归一
   assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/namespaces/prod/secrets#x' }), false)
   assert.equal(isAutoAllowedGenericRead('k8s_request', { method: 'GET', apiPath: '/api/v1/secrets#?limit=500' }), false)
+  // F9-P1:name/ns 在 execute 才拼进路径——判定必须复刻拼装,门才看得见最终路径
+  assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/namespaces/default', name: 'secrets' }), false)
+  assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1', name: 'secrets' }), false)
+  // name 经 encodeURIComponent 无法拼段（%2F 是字面名不是分隔符）;ns 拼装则真实
+  // 上线路径含该段——ns='secrets' 命中判据属误伤,多弹一卡保守方向（见 k8sGetFinalPath 注）
+  assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/pods', ns: 'secrets', name: 'web' }), false)
+  // 拼装修复不误伤常规单资源读
+  assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/namespaces/default/configmaps', name: 'web' }), true)
   // 其他工具不受 smart 门影响
   assert.equal(isAutoAllowedGenericRead('delete_resource', { apiPath: '/api/v1/services' }), false)
 })

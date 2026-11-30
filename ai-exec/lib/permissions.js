@@ -27,6 +27,7 @@
 /** @typedef {'readonly' | 'confirm' | 'full'} PermissionMode */
 
 import { effective } from './overrides.js'
+import { insertNs } from './tools-helpers.js'
 import { record as auditRecord } from './audit.js'
 import { notify } from './notify.js'
 
@@ -78,7 +79,30 @@ export function isAutoAllowedGenericRead(name, params) {
   if (typeof p.apiPath !== 'string' || !p.apiPath) return false
   if (name === 'k8s_request' && p.method !== 'GET') return false
   if (p.decodeSecret === true) return false
-  return !hitsSecretsSegment(p.apiPath)
+  // F9-P1:k8s_get 判最终路径（name/ns 是 execute 才拼的,旧判定看不见）;
+  // k8s_request 无拼装段,apiPath 即上线路径
+  return !hitsSecretsSegment(name === 'k8s_get' ? k8sGetFinalPath(params) : p.apiPath)
+}
+
+/**
+ * k8s_get 最终上线路径（复刻 tools-helm.js execute 的拼装，F9-P1）：
+ * 判定曾只看 apiPath，而 name/ns 是判定之后才拼进去的——
+ * {apiPath:'/api/v1', name:'secrets'} 免批直读 SecretList。F7/F8 归一化修的是
+ * 「字符串等价类」，这一发是「判定输入不完整」：门必须看见 execute 真正请求的路径。
+ * 判不准一律落敏感面（多弹一卡与既有「保守走门」同向；ns='secrets' 这类命名空间
+ * 名误伤同样只多弹卡）。
+ * @param {unknown} params
+ * @returns {string}
+ */
+function k8sGetFinalPath(params) {
+  const p = /** @type {{ apiPath?: unknown; ns?: unknown; name?: unknown }} */ (
+    params && typeof params === 'object' ? params : {}
+  )
+  let path = typeof p.apiPath === 'string' ? p.apiPath : ''
+  if (path && !path.startsWith('/')) path = `/${path}`
+  if (typeof p.ns === 'string' && p.ns && !path.includes('/namespaces/')) path = insertNs(path, p.ns)
+  if (typeof p.name === 'string' && p.name) path = `${path}/${encodeURIComponent(p.name)}`
+  return path
 }
 
 /**
@@ -266,7 +290,9 @@ export function gateWriteTool(toolName, ctx) {
   // smart 门只放行非敏感 GET，敏感读恰恰全落在这条 gate 路径上，注释里的承诺此前未实现。
   const auto = autoAllow.get(ctx.sessionId)
   if (auto?.has(toolName)) {
-    const ap = typeof p.apiPath === 'string' ? p.apiPath : ''
+    // F9-P1:k8s_get 用最终拼装路径判敏感——名单按工具名匹配,判定看不见 name 拼装
+    // 时「普通读取进名单 → 后续 name:'secrets' 直读」整类失效
+    const ap = toolName === 'k8s_get' ? k8sGetFinalPath(p) : typeof p.apiPath === 'string' ? p.apiPath : ''
     const genericReadTool = toolName === 'k8s_get' || toolName === 'k8s_request'
     const sensitive = (genericReadTool && hitsSecretsSegment(ap)) || p.decodeSecret === true
       || (toolName === 'k8s_request' && String(p.method ?? 'GET').toUpperCase() !== 'GET')
