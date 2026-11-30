@@ -39,8 +39,8 @@ WORKDIR /opt/ai-exec
 COPY ai-exec/package*.json /opt/ai-exec/
 RUN npm ci --omit=dev
 COPY ai-exec/ /opt/ai-exec/
-# F42-P3:测试文件不进镜像（.dockerignore 未排除 lib/*.test.js，此前镜像里 14 个 test 文件白占）
-RUN rm -f /opt/ai-exec/lib/*.test.js /opt/ai-exec/*.test.js
+# (测试文件已由 .dockerignore `**/*.test.*` 排除;web.yml image job 把该排除面
+#  变成构建期断言 `! ls /opt/ai-exec/lib/*.test.js`,F42-P3)
 
 FROM frontend-build AS frontend
 
