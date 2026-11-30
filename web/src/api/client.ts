@@ -461,8 +461,7 @@ export async function canI(
 // 后端把 kubeconfig 持久化进 headlamp 自己的 kubeconfig 文件（非挂载的只读源），
 // 之后 /clusters/:name/* 代理与内置集群完全同路径，前端 API 层零特判。
 
-/** 粘贴的 kubeconfig 文本 → base64 → POST /cluster；后端导入其中全部 context，返回新 config */
-/** F22-P2:P2+P2 两条的公共闸——`.`/`..` 名在 WHATWG URL 层连 %2E 都按点段
+/** F22-P2:两条 P2 的公共闸——`.`/`..` 名在 WHATWG URL 层连 %2E 都按点段
  * 移除,路由不可达(点击即整站 404)。addCluster 有两处写入口(设置页/首屏
  * FirstRun),校验必须在 POST 之前于两处同卡;文案由调用方生成(错误消息
  * 判据不得依赖语言前缀)。解析失败返回 null 放行,坏 kubeconfig 由后端报原文。 */
@@ -475,6 +474,7 @@ export function findUnroutableClusterName(kubeconfigText: string): string | null
   }
 }
 
+/** 粘贴的 kubeconfig 文本 → base64 → POST /cluster；后端导入其中全部 context，返回新 config */
 export async function addCluster(kubeconfigText: string): Promise<void> {
   const b64 = btoa(unescape(encodeURIComponent(kubeconfigText)))
   const res = await fetch('/cluster', {
