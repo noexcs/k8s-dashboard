@@ -623,8 +623,14 @@ export function buildNodeTools(clusterRef) {
                 const [ns, n] = pod.split('/')
                 if (!ns || !n) return true
                 if (signal?.aborted) return false
+                // F35-P3:探测 get 自持剩余额度——黑洞上游让 Promise.all 卡死单拍,
+                // timeoutSec 只在轮次边界判被击穿(wait_rollout 同型修法)。超时按
+                // 「未证实消失」计(非 404 分支),循环 deadline 收口,不虚报排空
+                const left = deadline - Date.now()
+                if (left <= 0) return false
+                const tickSig = signal ? AbortSignal.any([signal, AbortSignal.timeout(left)]) : AbortSignal.timeout(left)
                 try {
-                  await get(cluster(), `/api/v1/namespaces/${encodeURIComponent(ns)}/pods/${encodeURIComponent(n)}`, signal)
+                  await get(cluster(), `/api/v1/namespaces/${encodeURIComponent(ns)}/pods/${encodeURIComponent(n)}`, tickSig)
                   return false // 仍存在
                 } catch (e) {
                   // 仅 404 算已消失：403/5xx/网络超时是探测失败，不能虚报驱逐成功

@@ -175,12 +175,20 @@ export async function resolveModel(modelId) {
   const normalized = String(modelId)
   const active = activeLlm()
   if (normalized.includes('/')) {
-    const [prov = LLM_PROVIDER, ...rest] = normalized.split('/')
-    const model = rt.getModel(prov, rest.join('/'))
-    if (model) return model
+    // F35-P2:前缀支只认**自家 provider 键**(k8s / k8s-<id>)。pi 运行时目录自带
+    // 1700+ 条内置 provider——任何含 '/' 的模型名先在未限定的 rt 上按前缀查,
+    // 'openai/gpt-4o' 这类会命中内置目录直接 return baseUrl=api.openai.com:
+    // 网关被静默旁路(集群数据出网实跑坐实)、models.json 的 samplingParams/
+    // contextWindow 整份丢失。前缀不是自家的→落下方裸 id 目录序(网关目录本体)
+    const slash = normalized.indexOf('/')
+    const prov = normalized.slice(0, slash)
+    const ownKeys = new Set([LLM_PROVIDER, ...providerSpecs().map(s => s.key)])
+    if (ownKeys.has(prov)) {
+      const model = rt.getModel(prov, normalized.slice(slash + 1))
+      if (model) return model
+    }
     // F7-P3:网关型裸 id 本身就含 '/'（deepseek/deepseek-chat——overrides 明面支持
-    // one-api/OpenRouter 形态）。旧版一律当 provider 前缀切,解析失败还把正确 id
-    // 打进「模型不可用」文案。前缀不命中改走下方裸 id 目录序,两头都不误伤
+    // one-api/OpenRouter 形态）。前缀不命中/不是自家的都改走下方裸 id 目录序,两头都不误伤
   }
   // 裸 id：active provider 优先，其次目录序——旧前端/旧会话只带模型名不受影响
   const activeKey = providerKey(active.providerId)

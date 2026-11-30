@@ -521,6 +521,12 @@ export function buildInsightTools(clusterRef) {
         throw e
       })
     const base = { kind: info.kind, apiVersion: info.apiVersion, name, namespace: ns }
+    // F35-P0(安全):diff_yaml 在 READ_TOOLS——readonly/confirm 档零批准、零审计,
+    // 现值的 data/stringData 会经 diffs[].from 整包回显(base64≈明文)。
+    // F11-P1/F13-P2/F14-P2 三道 Secret 防线只管 k8s_get|k8s_request|写工具,
+    // 本工具整类失效(实跑:readonly 档单调用取回 tls.key/db-password 现值,audit 0 字节)。
+    // Secret 只回「字段路径+操作」不回任何值(from 强制 undefined)
+    const isSecret = String(info.kind).toLowerCase() === 'secret'
     if (!current) {
       return {
         ...base,
@@ -541,6 +547,17 @@ export function buildInsightTools(clusterRef) {
       warnings.push(`apiVersion=${apiVersion} 下没发现 kind=${kindRaw}，已按 discovery 命中的 ${info.apiVersion} 比较（apply 请用该 apiVersion）`)
     }
     walkDiff(input, current, '', diffs, warnings)
+    if (isSecret && diffs.some(d => /^(data|stringData)(\.|$)/.test(String(d.path)))) {
+      for (const d of diffs) {
+        if (/^(data|stringData)(\.|$)/.test(String(d.path))) {
+          // 键名保留(差异存在性可用),两侧值全部不回显——from 是集群现值(免批外带),
+          // to 虽是 patch 自带,同屏出现仍会教模型「键名↔旧值」配对,一刀切
+          d.from = undefined
+          d.to = undefined
+        }
+      }
+      warnings.push('Secret 的 data/stringData 变更只回字段路径不回值:本工具免批准运行,base64 等价明文;需比对现值请经 k8s_get decodeSecret=true 批准门')
+    }
     return { ...base, change: diffs.length === 0 ? 'same' : 'modify', diffs, warnings }
   }
 
@@ -739,7 +756,9 @@ export function buildInsightTools(clusterRef) {
               if (updated < desired && desired > 0) bits.push(`已更新 ${updated}/${desired}`)
               if (stuck) bits.push(`Progressing=False${prog?.reason ? `(${prog.reason})` : ''}`)
               else if (avFalse) bits.push(`Available=False${avail?.reason ? `(${avail.reason})` : ''}`)
-              const own = evs.lookup('deployment', name) ?? evs.lookup('statefulset', name)
+              // F35-P3:kind 就在作用域里却硬编码查 deployment→statefulset——同名的
+              // SS 异常会挂上同名 Deployment 的事件，根因张冠李戴(两负载同时存在时必错)
+              const own = evs.lookup(kind, name) ?? evs.lookup('deployment', name) ?? evs.lookup('statefulset', name)
               bad(kind, name, bits.join('，'), own)
             }
             if (items.length === 0) return

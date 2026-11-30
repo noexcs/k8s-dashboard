@@ -328,7 +328,19 @@ export function buildDeployTools(clusterRef) {
           let ticks = 0
           for (;;) {
             if (signal?.aborted) throw new Error('aborted')
-            const o = /** @type {any} */ (await get(cluster(), path, signal))
+            // F35-P3:时限此前只在轮次边界判、get() 无自持超时——黑洞上游(连接挂起)
+            // 一个 tick 就能击穿 timeoutSec,「有界轮询」的承诺对不可达 apiserver 失效。
+            // 每次 get 限时到剩余额度(insight.js diagnose 的 30s 自持超时同型修法)
+            const remain = cap * 1000 - (Date.now() - started)
+            if (remain <= 0)
+              return {
+                ...last,
+                converged: false,
+                waitedSec: cap,
+                hint: `上一拍请求已耗尽预算,不再另起一轮(${cap}s 上限;末次快照见上)`,
+              }
+            const tickSig = signal ? AbortSignal.any([signal, AbortSignal.timeout(remain)]) : AbortSignal.timeout(remain)
+            const o = /** @type {any} */ (await get(cluster(), path, tickSig))
             const ready = kind === 'DaemonSet' ? o.status?.numberReady : o.status?.readyReplicas
             const updated = kind === 'DaemonSet' ? o.status?.updatedNumberScheduled : o.status?.updatedReplicas
             const desired = kind === 'DaemonSet' ? o.status?.desiredNumberScheduled : o.spec?.replicas

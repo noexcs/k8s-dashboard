@@ -351,11 +351,31 @@ export function findingKey(/** @type {{id:string}} */ f, /** @type {{ns?:string,
 }
 
 /** 读上一份报告（最后一条），算新增/恢复 */
+// F35-P3:落盘连续失败(只读挂载)时磁盘 prev 恒旧——diff.added 每轮重复同一组,
+// 值班被同一异常反复叫修,且 /reports(读盘)与面板(内存返回)口径分叉而无人报
+// (disposition.js 落盘布尔同型基线)。内存记每集群最后一份:磁盘比它旧就以它为基线,
+// 失败事实同时经 persistError+console.error 显式化
+const lastMemoryReport = new Map()
+
 function diffWithLast(/** @type {any} */ report) {
   // F16-P3:文件缺失=空文件同路径（lines=[]→hasPrev:false、added=全部）——旧早退
   // 返回 added:[] 与「文件存在但无本集群条目」的 fall-through（added=全部）口径
   // 相反,同一「首巡」状态两答案:recordDaily 首日并集一空一满、AI 拿到的 diff 自相矛盾
-  const lines = existsSync(REPORT_FILE) ? readFileSync(REPORT_FILE, 'utf8').split('\n').filter(Boolean) : []
+  let lines = existsSync(REPORT_FILE) ? readFileSync(REPORT_FILE, 'utf8').split('\n').filter(Boolean) : []
+  const mem = lastMemoryReport.get(report.cluster)
+  if (mem) {
+    let diskTs = ''
+    for (let i = lines.length - 1; i >= 0; i--) {
+      try {
+        const p = JSON.parse(lines[i] ?? '')
+        if (p?.cluster === report.cluster) {
+          diskTs = p.generatedAt ?? ''
+          break
+        }
+      } catch { /* 半行跳过 */ }
+    }
+    if (String(mem.generatedAt ?? '') > String(diskTs)) lines = [...lines, JSON.stringify(mem)]
+  }
   /** @type {Set<string>} */
   let prevKeys = new Set()
   let hasPrev = false
@@ -463,8 +483,14 @@ export async function inspectCluster(cluster, signal) {
     }
     const kept = [...perCluster.values()].map((v) => v.slice(-REPORT_CAP)).flat()
     writeFileSync(REPORT_FILE, kept.join('\n') + '\n')
-  } catch {
-    /* 只读挂载：报告不落盘不影响本次返回 */
+    lastMemoryReport.set(report.cluster, report)
+    delete persisted.persistError
+  } catch (e) {
+    // F35-P3:只读挂载不再静默——persistError 随报告透传(面板/AI 可见)、内存基线
+    // 顶上防 added 每轮重放叫修、console.error 给容器日志留证
+    persisted.persistError = e instanceof Error ? e.message : String(e)
+    lastMemoryReport.set(report.cluster, report)
+    console.error(`[inspect] ${report.cluster} 报告落盘失败(/reports 将停在旧轮,diff 基线转入内存):`, persisted.persistError)
   }
   return { report, diff }
 }

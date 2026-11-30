@@ -375,6 +375,14 @@ export function slimObject(obj) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return obj
   const o = /** @type {Record<string, unknown>} */ (obj)
   /** @type {Record<string, unknown>} */ const out = { ...o }
+  // F35-P0:Secret 的 data/stringData 是 base64 明文等价物,瘦身面必须剥除——
+  // k8s_get 的 `full:true` 直通 `cap(params.full ? obj : slimObject(obj))` 曾把
+  // 整包凭据原样免批回显(判据只挡了 decodeSecret/secrets 路径,full 面整类漏防;
+  // decodeSecret 走门解码是凭据进上下文的唯一合法通道,slim 不拦它)
+  if (o.kind === 'Secret') {
+    if (out.data !== undefined) out.data = '(Secret 数据已隐去:明文读取请用 k8s_get decodeSecret=true 走批准门)'
+    if (out.stringData !== undefined) out.stringData = '(同上)'
+  }
   const meta = asRecord(o.metadata)
   if (meta) {
     const { managedFields: _mf, selfLink: _sl, ...restMeta } = meta

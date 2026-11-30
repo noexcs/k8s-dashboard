@@ -259,7 +259,7 @@ async function handleChat(req, res) {
   // 审批续流（AI SDK 原生审批 = 请求级续流）：不是新 prompt，resolve 挂起的确认门，
   // 订阅同一 run 的后续事件续流（见 handleApprovalContinuation）
   if (isApprovalContinuation) {
-    return await handleApprovalContinuation(res, write, finishResponse, rec, approvals, turnMessageId)
+    return await handleApprovalContinuation(res, write, finishResponse, rec, approvals, messageId, turnMessageId)
   }
 
   // pi 统一处理并发语义（spec：同 session 并发 prompt 排队 followUp）：
@@ -343,8 +343,12 @@ async function handleChat(req, res) {
     // 消化,标志停 true 会在其断连时冒充 pendingMessageCount===1 误 clearQueue 删别人
     myPromptQueued = false
     // F26-P3(latent):死流守卫——res 已 end 还绑 sseRef.write，此后审批帧全部
-    // 写向死流（write 抛 ERR_STREAM_WRITE_AFTER_END）且永不清理
-    if (res.writableEnded) return
+    // 写向死流（write 抛 ERR_STREAM_WRITE_AFTER_END）且永不清理。
+    // F35-P2:断连实测形态是 destroyed=true 而 writableEnded=false(Node 语义),
+    // 且向 destroyed res 写返回 false 不抛——只判 writableEnded 则守卫整类不命中:
+    // _prepareRun(含 compaction 摘要,秒级)窗口内断连→close 撤回判据双假→
+    // onActivate 绑死流→本轮卡任何标签页都不出现,10 分钟后账面「无人裁决」
+    if (res.writableEnded || res.destroyed) return
     if (rec.owner !== null && rec.owner !== reqId) return
     rec.owner = reqId
     rec.sseRef.write = write
@@ -412,10 +416,14 @@ function sameTurnApproval(toolCallId, messageId) {
  * @param {() => void} finishResponse
  * @param {import('./lib/sessions.js').SessionRecord} rec
  * @param {Array<{ toolCallId: string; approved: boolean; note?: string }>} approvals
- * @param {string | null} messageId 前端 assistant 消息 id（续流合并目标；缺省新造）
+ * @param {string | null} messageId 请求原值的 assistant 消息 id——**归属判定专用**：
+ *   null=「目标消息未知→放行」契约(F30/F33 设计)。F35-P2:83fb842 曾把预铸 id 传进来,
+ *   「缺省」被静默翻成「判跨消息」——settleQueue 冲队列的续流不带 messageId(ai@7.0.181
+ *   实测),门永不开还谎报「此前已裁决」,卡冻结直到 TTL(HEAD↔83fb842^ 对照实跑)
+ * @param {string} turnMessageId 本流 start 帧 id——合并目标/记账用(与客户端消息 id 同值)
  * @returns {Promise<void>}
  */
-async function handleApprovalContinuation(res, write, finishResponse, rec, approvals, messageId) {
+async function handleApprovalContinuation(res, write, finishResponse, rec, approvals, messageId, turnMessageId) {
   const existing = /** @type {Record<string, { toolName: string }>} */ ({})
   const suppressed = new Set()
   // F34-P3:跨消息卡单独记账——归属闸此前只拦帧回写不拦裁决,伪造/错位批次
@@ -444,7 +452,7 @@ async function handleApprovalContinuation(res, write, finishResponse, rec, appro
     existingTools: existing,
     suppressOutputs: suppressed,
   })
-  adapter.begin(messageId ?? randomUUID())
+  adapter.begin(turnMessageId) // F35-P2:合并目标=start 帧 id;归属判定用 messageId(请求原值)
 
   // 订阅必须先于放行门：门 resolve 后工具立即执行，tool_execution_end 不能丢
   const unsubscribe = rec.session.subscribe((ev) => adapter.onEvent(ev))
@@ -738,14 +746,18 @@ try {
       // sendJson(res,200,undefined) 抛 ERR_INVALID_ARG_TYPE，必 502 且真实失败原因一起被抹平
       const base = inspectCluster(c, AbortSignal.timeout(90_000))
       base.then(
-        ({ diff }) => {
+        ({ diff, report }) => {
           // 后台扫描发现节点/负载级新异常必须能叫回离屏的值班（webhook 未配则 no-op）
           // 叫人判据按段枚举（CrashLoop 在 abnormal-pods、批量失败在 failed-jobs——前缀猜会漏叫人）
           const CRIT_SECTIONS = ['node-issues/', 'unready-workloads/', 'abnormal-pods/', 'failed-jobs/']
           const crit = (diff?.added ?? []).filter(k => CRIT_SECTIONS.some(p => String(k).startsWith(p)))
           if (crit.length > 0) {
+            // F35-P3:落盘失败随告警点名——只读盘时 /reports 与面板分叉,值班按链接
+            // 核对旧轮会得出「现场没这些异常」的错误结论
+            const pe = /** @type {{ persistError?: string }} */ (report)?.persistError
+            const peNote = pe ? `（注意：报告落盘失败，链接页可能仍是旧轮——${String(pe).slice(0, 80)}）` : ''
             // 深链直达首键行（?focus 机制早已存在，此前却只链到报告页让人眼对行）
-            notify(`[K8S] ${c} 巡检新增 ${crit.length} 项严重异常：${crit.slice(0, 3).map(String).join('；')}${crit.length > 3 ? ' …' : ''}`, effective('panelBaseUrl') ? `${effective('panelBaseUrl')}/c/${encodeURIComponent(c)}/inspect?view=latest&focus=${encodeURIComponent(String(crit[0]))}` : undefined)
+            notify(`[K8S] ${c} 巡检新增 ${crit.length} 项严重异常：${crit.slice(0, 3).map(String).join('；')}${crit.length > 3 ? ' …' : ''}${peNote}`, effective('panelBaseUrl') ? `${effective('panelBaseUrl')}/c/${encodeURIComponent(c)}/inspect?view=latest&focus=${encodeURIComponent(String(crit[0]))}` : undefined)
           }
         },
         () => { /* 后台轮失败静默，与旧 .catch(()=>{}) 同口径；不得再挂回共享链 */ },
