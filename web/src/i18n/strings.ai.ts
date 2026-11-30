@@ -232,11 +232,11 @@ export const STRINGS_AI: Record<string, Entry> = {
     en: 'Answering — click to stop',
   },
   // 用户气泡下方折叠附注触发器：时间锚/资源上下文（历史消息另含 [回答要求] 行，默认收起，展开可见完整注入内容）。
-  // 新手B：「注入」是系统视角黑话，改口「附带信息」；r7 新手B 再修：「屏幕信息」被读成
-  // 偷截图——去掉「屏幕」，直接点名内容物（页面/时间），展开区原样可查不变
+  // 措辞演进：「注入 N 行」黑话→「随消息附带 N 行背景信息」→「屏幕信息」被读成偷截图→
+  // 目标用户改运维后一步收短为「上下文」（展开区原样可查不变，诚实可见原则在内容不在标题）
   'ai:injectedLines': {
-    zh: '随消息附带 {n} 行背景信息：当前页面、时间（点开可查）',
-    en: '{n} context lines attached: current page, time (tap to view)',
+    zh: '上下文',
+    en: 'Context',
   },
   // ---- M4 批准期间排队消息 ----
   'ai:queuedHint': { zh: '已排队 · 待当前待批准操作裁决后自动发送', en: 'Queued · sends once the pending approval is decided' },

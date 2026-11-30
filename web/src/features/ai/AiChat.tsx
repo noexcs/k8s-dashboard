@@ -182,7 +182,7 @@ function UserBubbleText({ text, dimmed = false }: { text: string; dimmed?: boole
             onClick={() => setOpen(o => !o)}
             className="text-[11px] text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-foreground"
           >
-            {tf('ai:injectedLines', { n: injected.length })}
+            {tf('ai:injectedLines')}
           </button>
           {open && (
             <div className="mt-1 rounded-sm bg-muted/60 px-2 py-1.5 font-mono text-[11px] leading-5 text-muted-foreground">
