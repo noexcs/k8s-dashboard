@@ -3,7 +3,7 @@
 // 再用既有 Pod 终端 exec 进去，默认命令 nsenter 进 PID1 命名空间；镜像缺 nsenter 时切 chroot /host。
 // 终端不重写：完全复用 features/pods/Terminal.tsx（xterm + exec WS），本文件只管 helper Pod 生命周期。
 import { Loader2, SquareTerminal, Trash2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { ApiError, list, namespacesPath } from '@/api/client'
@@ -60,6 +60,9 @@ export function NodeShell({
   const t = useT()
   const qc = useQueryClient()
   const [ns, setNs] = useState('default')
+  // F34-P3:doCreate 续体的身份闸数据源(渲染期同步最新 ns)
+  const nsRef = useRef(ns)
+  nsRef.current = ns
   const [image, setImage] = useState(DEFAULT_SHELL_IMAGE)
   /** 「创建并连接」显式指定的 Pod 名（含刚 POST 回来的那个）；null = 按标签认领集群里既有的 */
   const [picked, setPicked] = useState<string | null>(null)
@@ -124,9 +127,15 @@ export function NodeShell({
 
   const doCreate = async () => {
     setCreating(true)
+    const nsAtStart = ns
     try {
       const reused = findQuery.data?.metadata.name
       const body = await createNodeShellPod(cluster, ns, nodeName, { image })
+      // F34-P3:创建在途时切了 ns——特权 helper 已在旧 ns 落地,不得认领进新 ns 界面:
+      // picked 旧名在新 ns 轮询必 404 → 页面谎报「已在别处被删除」、销毁钮消失,
+      // 真在跑的 hostPID/rootfs 特权 Pod 与视图断联(与 F13-P2 execPod 在途切页同型,
+      // create 续体缺上下文再验证)。helper 留给旧 ns 按标签认领;新 ns 上下文不许收编
+      if (nsRef.current !== nsAtStart) return
       setPicked(body.metadata.name)
       setCreated(body)
       setDeadline(Date.now() + WAIT_MS)
