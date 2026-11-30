@@ -561,7 +561,9 @@ async function handleAutoAllow(req, res) {
   // 「批准且本会话免询」= 一次性授予后续同类写的权限，必须进账：
   // 否则白名单工具的写以 confirm 档面貌混在逐条批准的条目里，事后无从区分人批过 vs AI 自动写到底
   try {
-    const cluster = typeof body.cluster === 'string' ? body.cluster : ''
+    // F23-P3:UI 上报字段同 handleAudit 纪律截 500——原样入账让 1MB body
+    // 直接进 audit.jsonl,两条即把更早的写操作账挤出 2MB 轮换窗口
+    const cluster = typeof body.cluster === 'string' ? body.cluster.slice(0, 500) : ''
     auditRecord({ source: 'ui', actor: sessionId, cluster, verb: 'auto_allow', target: toolName, summary: '本会话免询授权（此后同名工具直接执行）' })
   } catch { /* 审计失败不拦授权 */ }
   sendJson(res, 200, { ok: true, autoAllowed: autoAllowedTools(sessionId) })
@@ -786,7 +788,7 @@ async function handleHandoverSave(req, res) {
   const cluster = typeof body.cluster === 'string' ? body.cluster.slice(0, 100) : ''
   if (md.length < 20) throw new HttpError(400, 'md 过短')
   const { id } = handoverSave({ cluster, md, ...(typeof body.window === 'string' ? { window: body.window.slice(0, 60) } : {}), ...(typeof body.actor === 'string' && body.actor ? { actor: body.actor.slice(0, 60) } : {}) })
-  auditRecord({ source: 'ui', ...(typeof body.actor === 'string' && body.actor ? { actor: body.actor.slice(0, 60) } : {}), cluster, verb: 'handover', target: id, summary: typeof body.window === 'string' ? body.window : undefined })
+  auditRecord({ source: 'ui', ...(typeof body.actor === 'string' && body.actor ? { actor: body.actor.slice(0, 60) } : {}), cluster, verb: 'handover', target: id, summary: typeof body.window === 'string' ? body.window.slice(0, 500) : undefined })
   // 交班的最后一公里：被叫醒 vs 人肉转发链接。通知基建已就位，交接是第四触发点
   notify(`[K8S] ${typeof body.actor === 'string' && body.actor ? body.actor : '有人'} 已交班 ${cluster}${typeof body.window === 'string' ? `（${body.window}）` : ''}`, effective('panelBaseUrl') ? `${effective('panelBaseUrl')}/c/${encodeURIComponent(cluster)}/handover/${id}` : undefined)
   sendJson(res, 200, { ok: true, id })

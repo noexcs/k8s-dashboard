@@ -319,9 +319,13 @@ export function buildDeployTools(clusterRef) {
             const ready = kind === 'DaemonSet' ? o.status?.numberReady : o.status?.readyReplicas
             const updated = kind === 'DaemonSet' ? o.status?.updatedNumberScheduled : o.status?.updatedReplicas
             const desired = kind === 'DaemonSet' ? o.status?.desiredNumberScheduled : o.spec?.replicas
+            // F23-P2:Progressing 只认 ProgressDeadlineExceeded——正常在途滚动的
+            // 标准表态恰是 False/ReplicaSetUpdated(kubectl rollout status 同场景
+            // 继续等待),旧过滤把慢而健康的滚动(拉镜像慢/PDB 限速/长 preStop)
+            // 报成「已卡住…继续等待无意义」劝退回滚,违反本工具 converged≠失败契约
             const stuck = (o.status?.conditions ?? [])
-              .filter((/** @type {any} */ c) => c.type === 'Progressing' || c.type === 'FailedCreate')
-              .filter((/** @type {any} */ c) => c.status !== 'True')
+              .filter((/** @type {any} */ c) => c.type === 'FailedCreate'
+                || (c.type === 'Progressing' && c.status !== 'True' && c.reason === 'ProgressDeadlineExceeded'))
               .map((/** @type {any} */ c) => `${c.type}: ${c.reason || c.message || '非 True'}`)
             last = {
               name: params.name,
