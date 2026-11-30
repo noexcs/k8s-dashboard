@@ -279,7 +279,7 @@ export function CreateResourceDialog({
       const docs = parseDocs(text)
       let firstHref: string | null = null
       for (const doc of docs) {
-        const def = allDefs[doc.kind]
+        const def = Object.hasOwn(allDefs, doc.kind) ? allDefs[doc.kind] : undefined
         if (!def) throw new Error(tf('res:createUnknownKind', { kind: doc.kind }))
         const useNs = def.scope === 'cluster' ? 'cluster' : (doc.namespace ?? ns ?? 'default')
         // ns 未显式给出且列表页在某 ns 下 → 建到该 ns

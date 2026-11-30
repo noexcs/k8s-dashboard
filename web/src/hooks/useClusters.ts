@@ -13,6 +13,10 @@ export function useClusters(): {
     queryKey: ['config'],
     queryFn: getConfig,
     staleTime: 5 * 60_000,
+    // F39-F5:集群增删发生在另一标签页的设置页,本地 invalidate 到不了本 tab;
+    // 根组件永久订阅 + 全局 refetchOnWindowFocus:false → 名单停旧到手动刷新,
+    // 切入已删集群只见 404。名单是会话必读廉价数据,单独恢复聚焦刷新
+    refetchOnWindowFocus: true,
   })
   return {
     clusters: data?.clusters ?? [],

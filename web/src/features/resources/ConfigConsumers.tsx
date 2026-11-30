@@ -198,7 +198,11 @@ export function useConfigConsumers(cluster: string, ns: string, kind: string, na
   const neverSynced = podWatch.lastSync === null
   const loading =
     tracked && podWatch.error == null && (neverSynced || (needRs && rsWatch.lastSync === null && rsWatch.error == null))
-  const error = tracked && neverSynced ? podWatch.error : null
+  // F39-P2:error 不得只在首帧未同步时暴露——同步后 watch 断流(403 永久停/代理长断)
+  // error 常挂而旧门归 null,陈旧快照冒充「确证 0 引用」喂进删除确认框。
+  // 错误门只看 tracked:失败即如实外带,卡片落报错条,引用数三态通道转「失败沉默」
+  // (ResourceDetailPage:808「绝不猜 0」门自动生效),与 RepoChartsTab 失败可-export 同口径
+  const error = tracked ? podWatch.error : null
   return { workloads, pods, loading, error }
 }
 

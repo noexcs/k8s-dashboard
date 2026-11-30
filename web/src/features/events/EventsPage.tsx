@@ -231,7 +231,7 @@ export function EventsPage() {
             onRowClick={e => {
               // 全 kind 可跳详情（GlobalSearch 同款 detailRoute）；未知 kind 行不可导
               const target = e.involvedObject
-              const def = RESOURCE_MAP[target.kind]
+              const def = Object.hasOwn(RESOURCE_MAP, target.kind) ? RESOURCE_MAP[target.kind] : undefined
               if (def && (def.scope === 'cluster' || target.namespace)) {
                 navigate(detailRoute(def, cluster!, target.namespace ?? 'cluster', target.name))
               }

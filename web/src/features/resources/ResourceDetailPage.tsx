@@ -1927,7 +1927,7 @@ const RBAC_ROW_CLS = 'flex w-full items-center gap-2 rounded-md border px-3 py-2
 function RbacBindingCards({ cluster, ns, obj }: { cluster: string; ns: string; obj: RbacBindingDoc }) {
   const t = useT()
   const rr = obj.roleRef
-  const roleDef = rr?.kind ? RESOURCE_MAP[rr.kind] : undefined
+  const roleDef = rr?.kind && Object.hasOwn(RESOURCE_MAP, rr.kind) ? RESOURCE_MAP[rr.kind] : undefined
   const roleResolvable = !!roleDef && (roleDef.scope === 'cluster' || ns !== 'cluster')
   const subjects = obj.subjects ?? []
   return (
@@ -2095,7 +2095,7 @@ function SaPermsCard({ cluster, ns, name }: { cluster: string; ns: string; name:
   // 角色反查按行挂 useQueries（NS 清点同款）：每条绑定独立成功/失败独立渲染
   const roleQs = useQueries({
     queries: rows.map(r => {
-      const def = RESOURCE_MAP[r.roleKind]
+      const def = Object.hasOwn(RESOURCE_MAP, r.roleKind) ? RESOURCE_MAP[r.roleKind] : undefined
       const roleNs = def?.scope === 'cluster' ? 'cluster' : r.bindingNs
       return {
         queryKey: ['rbac-role-rules', cluster, r.roleKind, roleNs, r.roleName],

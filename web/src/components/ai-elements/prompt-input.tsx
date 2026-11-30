@@ -104,11 +104,14 @@ export function PromptInput({
   const fileRef = useRef<HTMLInputElement>(null)
   const attachUid = useRef(0)
   const sendSeq = useRef(0) // F38-P3:发送世代,f.text() 慢读取不得盖过发送清空
-  const canSend = value.trim().length > 0 && !busy && !disabled
-  // N3：置灰钮必须自带原因（persona 以为没反应连按 3 次）。置灰只有一种现场：没输入内容；
-  // AI 未就绪（disabled 属性）时输入框整体禁用，由 serviceNotReady 区域统一说明，
-  // 不给发送钮安「输入内容后可发送」的假承诺
-  const sendEmptyHint = !busy && !canSend && !disabled ? t('ai:sendHintEmpty') : ''
+  const [pendingCount, setPendingCount] = useState(0) // F39-P3:在途附件读取数(chip 未成形的那批;state 才能驱动置灰)
+  const canSend = value.trim().length > 0 && !busy && !disabled && pendingCount === 0
+  // N3：置灰钮必须自带原因（persona 以为没反应连按 3 次）。置灰现场两种：没输入内容 /
+  // 附件在途读取(F39-P3:此时发送会作废在途批次,必须拦);AI 未就绪（disabled 属性）
+  // 时输入框整体禁用，由 serviceNotReady 区域统一说明，不给发送钮安假承诺
+  const sendEmptyHint = !busy && !canSend && !disabled
+    ? pendingCount > 0 ? t('ui:attachReading') : t('ai:sendHintEmpty')
+    : ''
 
   const onSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -119,30 +122,36 @@ export function PromptInput({
     setFiles([])
   }
 
+  // F39-P3:在途批次计数——canSend 闸见上;读取无论成败最终计数归零
   // 附件：文本类文件（≤50KB）读入内容；二进制/超限只留文件名（k8s 场景：贴 YAML 问 AI）
   const addFiles = (list: File[]) => {
     const seq = sendSeq.current
+    setPendingCount(n => n + list.length)
     void (async () => {
-      const items: InternalFile[] = []
-      for (const f of list) {
-        let content: string | null = null
-        const name = f.name.toLowerCase()
-        const textLike =
-          f.type.startsWith('text/') || f.type === '' || /\.(ya?ml|json|md|txt|log|csv)$/.test(name)
-        if (textLike && f.size <= MAX_ATTACH_BYTES) {
-          try {
-            const t = await f.text()
-            content = t.includes('\uFFFD') ? null : t // 替换符 = 二进制被误标为文本
-          } catch {
-            content = null
+      try {
+        const items: InternalFile[] = []
+        for (const f of list) {
+          let content: string | null = null
+          const name = f.name.toLowerCase()
+          const textLike =
+            f.type.startsWith('text/') || f.type === '' || /\.(ya?ml|json|md|txt|log|csv)$/.test(name)
+          if (textLike && f.size <= MAX_ATTACH_BYTES) {
+            try {
+              const t = await f.text()
+              content = t.includes('\uFFFD') ? null : t // 替换符 = 二进制被误标为文本
+            } catch {
+              content = null
+            }
           }
+          attachUid.current += 1
+          items.push({ id: `attach-${attachUid.current}`, name: f.name, content: content ?? undefined })
         }
-        attachUid.current += 1
-        items.push({ id: `attach-${attachUid.current}`, name: f.name, content: content ?? undefined })
+        // F38-P3:iCloud 占位文件等慢读取可达秒级;期间发送→setFiles([]) 已清空,
+        // 无条件落笔会把已发送附件挂回输入框并随下一条重发
+        if (seq === sendSeq.current) setFiles(cur => [...cur, ...items])
+      } finally {
+        setPendingCount(n => Math.max(0, n - list.length))
       }
-      // F38-P3:iCloud 占位文件等慢读取可达秒级;期间发送→setFiles([]) 已清空,
-      // 无条件落笔会把已发送附件挂回输入框并随下一条重发
-      if (seq === sendSeq.current) setFiles(cur => [...cur, ...items])
     })()
   }
 

@@ -933,14 +933,14 @@ function RecentChangesCard({ cluster }: { cluster: string }) {
           // F26-P3:F25 的 verb 归一只落在审计页,首页「最近改动」卡仍对历史
           // helm-连字符账显残串+漏破坏性上色——两卡共用同一字典就必须共用归一
           const e = rw.verb ? { ...rw, verb: normVerbOf(rw.verb) } : rw
-          const verb = VERB_LABELS[e.verb ?? ''] ? t(VERB_LABELS[e.verb ?? '']) : e.verb
+          const verb = Object.hasOwn(VERB_LABELS, e.verb ?? '') ? t(VERB_LABELS[e.verb ?? '']) : e.verb
           // 对象链接与账面同判据：kind 在注册表且有 name 才一跳详情，否则保持纯文本
           const def = e.kind && Object.hasOwn(RESOURCE_MAP, e.kind) ? RESOURCE_MAP[e.kind] : undefined
           const link = def && e.name ? detailRoute(def, e.cluster ?? cluster, e.ns ?? 'cluster', e.name) : null
           return (
             <div key={`${e.ts}|${e.verb}|${e.target ?? ''}`} className={cn(LIST_GRID_ROW, 'h-9 flex last:border-b-0')}>
               <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">{shortTime(e.ts, true)}</span>
-              <span className={cn('w-14 shrink-0 truncate text-xs', DESTRUCTIVE[e.verb ?? ''] && 'text-caution')} title={e.verb}>
+              <span className={cn('w-14 shrink-0 truncate text-xs', DESTRUCTIVE[e.verb ?? ''] === true && 'text-caution')} title={e.verb}>
                 {verb}
               </span>
               {link ? (

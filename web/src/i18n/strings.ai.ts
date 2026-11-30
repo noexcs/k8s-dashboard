@@ -266,6 +266,7 @@ export const STRINGS_AI: Record<string, Entry> = {
   'ai:restoreFail': { zh: '会话历史加载失败（{err}）。可直接发送在服务端续上，或稍后刷新重试', en: 'Session history failed to load ({err}). Sending continues the session server-side, or refresh later' },
   // ---- 加载 / 空态 ----
   'ai:loadingModels': { zh: '加载模型列表…', en: 'Loading models…' },
+  'ai:modelsLoadFailed': { zh: '模型列表加载失败', en: 'Failed to load the model list' },
   'ai:serviceNotReady': { zh: 'AI 执行服务未就绪', en: 'AI exec service not ready' },
   'ai:serviceNotReadyDesc': {
     zh: 'AI 执行服务未启动或模型列表为空，请检查容器内 ai-exec 进程与 /ai 反向代理。',

@@ -134,9 +134,10 @@ export function ChangeLogPage() {
     // 被顶掉后 hidden 谎报 0)；且只剩已选 verb 时 >1 渲染闸仍压整行,筛选生效却无清除
     // 入口。改头部 prepend 不占名额,hidden 只按 all↔list 计;「筛选生效」本身即行在场资格
     const shown = verbFilter && !list.includes(verbFilter) ? [verbFilter, ...list] : list
-    return { list: shown, hidden: Math.max(0, all.length - list.length) }
+    // F39-F2:hidden 按「实际未显示」计——强留入场的已选 verb 不得再计入隐藏集
+    return { list: shown, hidden: all.filter(v => !shown.includes(v)).length }
   }, [q.data, verbFilter])
-  const verbLabel = (v: string) => (VERB_LABELS[v] ? t(VERB_LABELS[v]) : v)
+  const verbLabel = (v: string) => (Object.hasOwn(VERB_LABELS, v) ? t(VERB_LABELS[v]) : v)
   // chip 选中态全站统一 primary（caution 在本页语义 = 破坏性动作，不作通用选中色）；focus 环对齐 ui/button
   const CHIP = 'rounded-md border px-2 py-1 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-hidden'
 
@@ -224,7 +225,7 @@ export function ChangeLogPage() {
             <button
               key={v}
               onClick={() => setVerbFilter((cur) => (cur === v ? null : v))}
-              className={cn(CHIP, verbFilter === v ? cn('border-primary/50 bg-primary/10', DESTRUCTIVE[v] ? 'text-caution-on-primary' : 'text-primary') : 'border-border text-muted-foreground hover:bg-accent/50')}
+              className={cn(CHIP, verbFilter === v ? cn('border-primary/50 bg-primary/10', DESTRUCTIVE[v] === true ? 'text-caution-on-primary' : 'text-primary') : 'border-border text-muted-foreground hover:bg-accent/50')}
               aria-pressed={verbFilter === v}
               title={v}
             >
@@ -315,7 +316,7 @@ export function ChangeLogPage() {
                   {e.source === 'ai' ? 'AI' : t('audit:sourceUi')}
                 </Badge>
               </TableCell>
-              <TableCell className={cn('min-w-0 px-3 text-xs', DESTRUCTIVE[e.verb ?? ''] && 'text-caution')}>
+              <TableCell className={cn('min-w-0 px-3 text-xs', DESTRUCTIVE[e.verb ?? ''] === true && 'text-caution')}>
                 <span className="block truncate" title={e.verb}>{verbLabel(e.verb ?? '')}</span>
                 {e.source === 'ai' && e.mode === 'full' && (
                   <span className="mt-0.5 inline-block rounded bg-caution/15 px-1 text-[11px] leading-4 text-caution-on-primary" title={t('audit:modeFullTitle')} aria-label={t('audit:modeFullTitle')}>

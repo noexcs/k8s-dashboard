@@ -60,4 +60,5 @@ export const STRINGS_UI: Record<string, Entry> = {
   // command
   'ui:searchResources': { zh: '搜索资源', en: 'Search resources' },
   'ui:searchResourcesHint': { zh: '输入资源名称、Kind 或集群', en: 'Enter a resource name, Kind or cluster' },
+  'ui:attachReading': { zh: '附件读取中，读完后即可发送', en: 'Reading attachments — sending unlocks when they finish' },
 }

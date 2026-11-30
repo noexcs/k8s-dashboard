@@ -686,8 +686,23 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
                 <EmptyMedia variant="icon">
                   <MessageCircleDashed />
                 </EmptyMedia>
-                <EmptyTitle>{t('ai:serviceNotReady')}</EmptyTitle>
-                <EmptyDescription>{t('ai:serviceNotReadyDesc')}</EmptyDescription>
+                {/* F39-F6:modelsQuery retry:false 且 dock 永不卸载——一次 502 曾与
+                    「真没配模型」同貌且全仓无 ['ai-models'] 失效点,面板恒「未就绪」
+                    而旁侧待批角标照常跳数;失败态给病因+出口(F36-P3 同口径) */}
+                {modelsQuery.isError ? (
+                  <>
+                    <EmptyTitle>{t('ai:modelsLoadFailed')}</EmptyTitle>
+                    <EmptyDescription>{modelsQuery.error?.message ?? String(modelsQuery.error)}</EmptyDescription>
+                    <Button size="sm" variant="outline" onClick={() => void modelsQuery.refetch()}>
+                      {t('sys:retry')}
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <EmptyTitle>{t('ai:serviceNotReady')}</EmptyTitle>
+                    <EmptyDescription>{t('ai:serviceNotReadyDesc')}</EmptyDescription>
+                  </>
+                )}
               </EmptyHeader>
             </Empty>
           ) : restoring ? (
