@@ -185,7 +185,7 @@ function withVT(fn: () => void): void {
   else fn()
 }
 
-// F10-P3:读「主题层原值」=临时摘掉 inline 覆盖后读 computed、同步原样写回(实现
+// 读「主题层原值」=临时摘掉 inline 覆盖后读 computed、同步原样写回(实现
 // 见 lib/color themeBaseValue 注释)。覆盖与主题写同一变量（apply 的 varSet），live
 // 读法在覆盖存在时读回覆盖值本身,「拖回主题值清覆盖」比较恒假、滑杆回显谎报。
 // 本模块只在 React render 期被调用,不在 VT 回调内——无根快照冲突。
@@ -204,7 +204,7 @@ export function themeBasePx(name: string, fallback: number): number {
 function setTheme(t: Theme): void {
   state = { ...state, theme: t, resolved: resolve(t) }
   persist(KEY, t)
-  // 亮暗档不动 data-theme,基值不随 VT 回调变——无需回调内补 notify(F9 曾在此
+  // 亮暗档不动 data-theme,基值不随 VT 回调变——无需回调内补 notify( 曾在此
   // notify:同引用快照 useSyncExternalStore 直接跳过重渲,纯 no-op)
   listeners.forEach(l => l())
   withVT(apply)
@@ -261,8 +261,8 @@ function resetCustom(): void {
   withVT(apply)
 }
 
-// F41-P3:persistCustomSoon 整键覆写且无监听——两 tab 各拖滑杆,后写者静默吞掉
-// 对方整份 custom(F38-P3 同型)。storage 事件(仅其他 tab 触发)回读重 apply;
+// persistCustomSoon 整键覆写且无监听——两 tab 各拖滑杆,后写者静默吞掉
+// 对方整份 custom(同型)。storage 事件(仅其他 tab 触发)回读重 apply;
 // 本 tab 150ms 防抖未落盘时让位——半途回读会吞自己未 flush 的拖动
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', e => {

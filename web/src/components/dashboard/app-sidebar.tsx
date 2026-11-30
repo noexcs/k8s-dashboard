@@ -72,7 +72,7 @@ function NavGroup({
 }: {
   label: string
   items: { to: string; Icon?: LucideIcon; label: string }[]
-  /** F22-P3:空组如实渲染说明而非整组蒸发(全组 CRD 读失败 ≠ 集群没有 CRD) */
+  /** 空组如实渲染说明而非整组蒸发(全组 CRD 读失败 ≠ 集群没有 CRD) */
   emptyNote?: string
 }) {
   const t = useT()
@@ -112,18 +112,18 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const groups: { key: string; label: string; items: NavRow[]; emptyNote?: string }[] = nav.orderedSections.flatMap(
     (section): { key: string; label: string; items: NavRow[]; emptyNote?: string }[] => {
       if (section === 'crd')
-        // F21-P3/F22-P3:全组失败 defs 空时整组消失=「集群没有 CRD」观感;
+        // /全组失败 defs 空时整组消失=「集群没有 CRD」观感;
         // 上一版只放开构造端,NavGroup 的 items.length===0 守卫让修复成了 no-op——
         // 现空组带 emptyNote 走渲染端
         return crds.length > 0 || crdsPartial
-          // F23-P3:上一版在对象字面量里 ...[{emptyNote}] 展开成 "0" 数字键,
+          // 上一版在对象字面量里 ...[{emptyNote}] 展开成 "0" 数字键,
           // emptyNote 永远 undefined——二次 no-op;直接条件属性
           ? [{ key: 'crd', label: crdsPartial ? 'ui:crdsPartial' : 'ui:customResources', items: crds.map(def => ({ to: listRoute(def, c), Icon: kindIconFor(def), label: def.label, hidden: nav.hidden.has(def.kind) })), emptyNote: crdsPartial && crds.length === 0 ? 'ui:crdsPartialEmpty' : undefined }]
           : []
       const items: NavRow[] = sectionItems(section).map(def => ({
         to: def.dedicated ? `/c/${encodeURIComponent(c)}/${def.dedicated}` : listRoute(def, c),
         // dedicated 资源的 ns 内列表/详情（/c/:c/ns/:ns/pods[:pod]）也高亮
-        // F20-P2:encodeURIComponent 不转义 !'()*-._~——名为 `prod(old` 的集群让
+        // encodeURIComponent 不转义 !'()*-._~——名为 `prod(old` 的集群让
         // 本行在渲染期 new RegExp 抛 SyntaxError 整站白屏（侧栏在 ErrorBoundary
         // 外时连错误页都没有）;正则元字符必须再过一层转义,段值是不可信输入
         re: def.dedicated

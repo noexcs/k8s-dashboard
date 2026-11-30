@@ -65,10 +65,10 @@ describe('podHealth', () => {
   })
 })
 
-// F41 回归闸:资源表 quantity 排序(F40-F1 的数值化 + F41-F1 的缺值垫底/双值串)。
+//  回归闸:资源表 quantity 排序(- 的数值化 + - 的缺值垫底/双值串)。
 // 旧实现 `?? -Infinity` 缺值首击(asc)置顶与注释相反;「10Gi → 20Gi」整串判不可解析
 // 让 PVC 扩容页该列恒序(原始 string.localeCompare 断言即红)。
-describe('compareQuantity / quantityValue(F41)', () => {
+describe('compareQuantity / quantityValue', () => {
   it('核数按数值排:8 < 10 < 64(字典序会 10 < 64 < 8)', () => {
     expect(['64', '8', '10'].sort(compareQuantity)).toEqual(['8', '10', '64'])
   })

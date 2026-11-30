@@ -1,6 +1,6 @@
 // @ts-check
 /**
- * models.json 生成输入契约（F1 自由轮两条 P1 的回归钉）：
+ * models.json 生成输入契约（自由轮两条 P1 的回归钉）：
  * 发行镜像 env 网关默认为空，设置页单网关是首次部署的唯一配置入口——
  * 闸门读 env 底座而取值读覆盖时，配好也永远进不了 models.json（AI 全体不可用）；
  * 覆盖为空串（显式留空语义）时写出 baseUrl:"" 触发 pi schema minLength:1，
@@ -47,10 +47,10 @@ test('provider 列表照常进 specs，且无 baseUrl 的条目被滤除（脏�
   assert.ok(!ids.includes('P2'))
 })
 
-// F41-4 静态闸：模型运行时缓存的拒绝必须清零自愈（insight.js「部分失败不缓存为
+//  静态闸：模型运行时缓存的拒绝必须清零自愈（insight.js「部分失败不缓存为
 // 已完成」同口径）。行为级需真起 pi ModelRuntime（外部依赖、非确定性），
 // 退而静态钉两处守卫在场——删任一处，计数 <2 即红。
-test('F41-4: modelRuntime/refreshLlmRuntime 两处均有拒绝清零守卫', () => {
+test('modelRuntime/refreshLlmRuntime 两处均有拒绝清零守卫', () => {
   const src = readFileSync(new URL('./model.js', import.meta.url), 'utf8')
   const n = (src.match(/if \(runtimePromise === p\) runtimePromise = null/g) ?? []).length
   assert.equal(n, 2, `拒绝清零守卫出现 ${n} 处，应为 2（modelRuntime/refreshLlmRuntime）`)

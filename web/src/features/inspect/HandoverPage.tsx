@@ -17,7 +17,7 @@ interface HandoverDoc {
   window?: string
   actor?: string
   ackedBy?: string
-  ackedTs?: string | null // save() 落 null 区分器(F42Web-R1),接班后为真时间戳
+  ackedTs?: string | null // save() 落 null 区分器(),接班后为真时间戳
 }
 
 /**
@@ -42,7 +42,7 @@ export function HandoverPage() {
     retry: 0,
   })
 
-  // hooks 必须全部先于下方 q.isError 早退（Q1#1）：error↔成功转换帧 hook 数变化
+  // hooks 必须全部先于下方 q.isError 早退：error↔成功转换帧 hook 数变化
   // 直接 "Rendered more hooks than during the previous render" 崩页。ackQ 有 enabled 门，提前声明无副作用。
   const doc = q.data
   // 「接」的账：刷新后 ack 不再是本地私事——查审计 join（同人对同单可无限重按 = 假握手）
@@ -88,7 +88,7 @@ export function HandoverPage() {
     }
   }
 
-  // F9-P3:接班成功后的 refetch 撞重启/超时会 isError=true 而缓存 doc 仍在——整屏
+  // 接班成功后的 refetch 撞重启/超时会 isError=true 而缓存 doc 仍在——整屏
   // 替换「读取不到」把刚定格的接班确认吞掉(retry:0 不自愈)。本文件口径「读不到
   // ≠不存在」:有 doc 就照常渲染(同仓 ChangeLogPage 保表+横幅示范)
   if (q.isError && !q.data) {

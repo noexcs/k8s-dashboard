@@ -23,7 +23,7 @@ interface ExecOptions {
   tty?: boolean
   /** exec 命令。默认 ['sh']。 */
   command?: string[]
-  /** F32-P3:取消信号覆盖**握手期**——CONNECTING 中 abort 直接 close 掐断拨号
+  /** 取消信号覆盖**握手期**——CONNECTING 中 abort 直接 close 掐断拨号
    * （tailnet 拨号 5–65s 是本仓实测常态,取消此前只在 execPod resolve 后生效) */
   signal?: AbortSignal
 }
@@ -63,13 +63,13 @@ export function execCapture(
       const timer = setTimeout(() => {
         if (settled) return
         settled = true
-        // 超时路径同样摘监听（F4-P3）：{once:true} 只在事件真触发时自摘，
+        // 超时路径同样摘监听：{once:true} 只在事件真触发时自摘，
         // 反复超时会把 onAbort 闭包（持 handle+chunks）挂满 signal 直到切页
         signal?.removeEventListener('abort', onAbort)
         handle.close()
         reject(new Error(t('pods:execTimeout')))
       }, timeoutMs)
-      // 调用方取消要拔 WS（F3-P3）：execCapture 此前无取消路径，切页/导航后僵尸 exec
+      // 调用方取消要拔 WS：execCapture 此前无取消路径，切页/导航后僵尸 exec
       // 最长跑到 120s 超时——api/exec 头注「调用方切页后自行 close」的约定这里断了
       const onAbort = () => {
         if (settled) return
@@ -171,7 +171,7 @@ export function execPod(
   for (const c of command) qs.append('command', c)
   const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws'
   const url = `${scheme}://${window.location.host}/clusters/${encodeURIComponent(cluster)}` +
-    // F15-P2:段级编码,同 streamLogs/itemPath 口径
+    // 段级编码,同 streamLogs/itemPath 口径
     `/api/v1/namespaces/${encodeURIComponent(namespace)}/pods/${encodeURIComponent(pod)}/exec?${qs}`
 
   const { promise, resolve, reject } = Promise.withResolvers<ExecHandle>()
@@ -187,7 +187,7 @@ export function execPod(
   const openTimer = setTimeout(() => fail(t('pods:dialTimeout')), WS_OPEN_TIMEOUT_MS)
 
   const fail = (reason: string, err?: Error) => {
-    // F33-P3:非-abort 收尾(拨号超时/网络失败)也要摘握手监听——once 不会自摘,
+    // 非-abort 收尾(拨号超时/网络失败)也要摘握手监听——once 不会自摘,
     // 复用 signal 上不摘就按次累积(闭包持 ws+输出缓冲)到组件卸载
     opts.signal?.removeEventListener('abort', handshakeAbort)
     if (settled) return
@@ -197,12 +197,12 @@ export function execPod(
     reject(err ?? new Error(reason))
   }
 
-  // F32-P3:握手期取消监听必须在 ws 创建处挂——execCapture 的 abort 接线在
+  // 握手期取消监听必须在 ws 创建处挂——execCapture 的 abort 接线在
   // execPod resolve 之后,≤90s 握手窗口内用户切页,拨号照做、容器里命令起跑、
   // WS 白占 90s。AbortError 形状与 capture 路径一致(调用方按 name 静默)
-  // F33-P3:once 只在 abort 真触发时自摘——复用 signal(FilesTab 整段挂载共用一个
+  // once 只在 abort 真触发时自摘——复用 signal(FilesTab 整段挂载共用一个
   // controller)上每次成功/超时握手都滞留一条监听+其闭包(整段输出字节不回落),
-  // 与 F4-P3 修过的 onAbort 滞留同型。改具名函数,收尾三径统一摘(见 detachHandshakeAbort)
+  // 修过的 onAbort 滞留同型。改具名函数,收尾三径统一摘(见 detachHandshakeAbort)
   const handshakeAbort = () => fail('exec aborted', new DOMException('execPod aborted', 'AbortError'))
   const detachHandshakeAbort = () => opts.signal?.removeEventListener('abort', handshakeAbort)
   if (opts.signal) {
@@ -252,7 +252,7 @@ export function execPod(
 
   ws.onopen = () => {
     clearTimeout(openTimer)
-    // F33-P3:握手成功=取消职责移交(此后由 execCapture 接线管),同 signal 复用不累积
+    // 握手成功=取消职责移交(此后由 execCapture 接线管),同 signal 复用不累积
     detachHandshakeAbort()
     wsOpen = true
     // 101 = 通道建立；命令失败（如容器无 sh）随后以 ch3 帧送达

@@ -87,7 +87,7 @@ export function useWatch<T extends K8sObject>(opts: Opts<T>): WatchState<T> {
 
   // 「渲染期派生状态调整」:ctxKey 变了就在同一次渲染里换种子并重渲染,
   // 提交到屏幕的第一帧就带着缓存表——旧实现在 effect 重置 → 空表先画一帧骨架屏
-  // 上下文世代守卫（F1Web P3）：ctxKey 在渲染期就换了 mapRef，而旧 effect 的 cancelled/abort
+  // 上下文世代守卫：ctxKey 在渲染期就换了 mapRef，而旧 effect 的 cancelled/abort
   // 要到 commit 后的 passive cleanup 才跑，中间可插入旧流一帧或已 resolve 的分页续订。
   // 旧闭包若继续动 mapRef.current，会把旧集群/旧 ns 的行写进新上下文（幽灵行），
   // 还会把新 map 登记成旧 ctxKey 的缓存，来回切时按种子 rv 增量续传→错行长期残留。
@@ -113,7 +113,7 @@ export function useWatch<T extends K8sObject>(opts: Opts<T>): WatchState<T> {
     rafRef.current = requestAnimationFrame(() => {
       rafRef.current = null
       setTick(t => t + 1)
-      // F16-1:帧到达即算同步（契约 :10「list 完成或 watch 帧到达」）——只在
+      // 帧到达即算同步（契约 :10「list 完成或 watch 帧到达」）——只在
       // rAF 合批处刷 state,逐帧 setLastSync 会绕过合批放大渲染
       setLastSync(lastSyncRef.current)
     })
@@ -124,11 +124,11 @@ export function useWatch<T extends K8sObject>(opts: Opts<T>): WatchState<T> {
     // 上下文切换的重置/缓存种子由渲染期 syncKey 调整负责(见上),这里只跑 IO。
     // 种子 rv 非空时首轮直接增量续传;RV 过期走 410 → 下方退避清 rv → 全量 list。
     const cacheNow = () => {
-      if (stale()) return // 旧世代不许把当前 map 登记进旧 ctxKey 缓存（F1Web P3）
+      if (stale()) return // 旧世代不许把当前 map 登记进旧 ctxKey 缓存
       cachePut(ctxKey, { map: mapRef.current, rv: rvRef.current, lastSync: lastSyncRef.current })
     }
     // 本 effect 绑定的上下文世代：渲染期一换 ctxKey，旧闭包的一切 map/缓存写入立即作废
-    // F5-P3：catch 里的 error/forbidden/reconnecting 举旗同样入闸——渲染期切换已把
+    // catch 里的 error/forbidden/reconnecting 举旗同样入闸——渲染期切换已把
     // 三态清零,旧闭包在 cleanup 前 reject 再举旗会把「重连中/RBAC 拒绝」挂到健康新上下文上
     const stale = () => ctxGenRef.current !== ctxKey
 
@@ -152,7 +152,7 @@ export function useWatch<T extends K8sObject>(opts: Opts<T>): WatchState<T> {
     }
 
     const applyEvent = (ev: WatchEvent<T>) => {
-      if (stale()) return // 上下文已切换，旧流残留帧不落新 map（F1Web P3）
+      if (stale()) return // 上下文已切换，旧流残留帧不落新 map
       // 流内 ERROR 帧（RV 过期/etcd 压缩，apiserver 以 Status 对象下发后关流）：
       // 必须抛出落入统一重连路径（catch 清 rvRef → 退避 → 全量重建）。
       // 当普通帧吞掉 = watch 静默陈旧，页面永远停在断线前的数据。
@@ -169,7 +169,7 @@ export function useWatch<T extends K8sObject>(opts: Opts<T>): WatchState<T> {
       if (ev.type === 'DELETED') map.delete(uid)
       else map.set(uid, obj)
       if (obj.metadata?.resourceVersion) rvRef.current = obj.metadata.resourceVersion
-      // F16-1:帧时间戳先落 ref（cacheNow 的种子与 rAF 里的 state 都取它）
+      // 帧时间戳先落 ref（cacheNow 的种子与 rAF 里的 state 都取它）
       lastSyncRef.current = Date.now()
       onEventRef.current?.(ev)
       markRecovered()
@@ -227,7 +227,7 @@ export function useWatch<T extends K8sObject>(opts: Opts<T>): WatchState<T> {
           // 落入下方统一重连路径，退避后优先从 RV 增量续传
         } catch (err) {
           if (cancelled || ac.signal.aborted) return
-          // F5-P3：上下文已切换则本闭包无权再动 error/forbidden/重连三态（见 stale 定义）
+          // 上下文已切换则本闭包无权再动 error/forbidden/重连三态（见 stale 定义）
           if (stale()) return
           // RBAC 拒绝是永久的：退避循环没有意义，停止重连并暴露 forbidden
           if (err instanceof ApiError && err.status === 403) {
@@ -261,7 +261,7 @@ export function useWatch<T extends K8sObject>(opts: Opts<T>): WatchState<T> {
       // 唤醒退避等待：timer 即将被清掉，不唤醒的话 run() 会永远挂在 await promise
       resumeResolve?.()
       clearTimeout(timer)
-      // F15-P2:cancel 后必须置 null——schedule() 以句柄非空去重,残句柄让此后
+      // cancel 后必须置 null——schedule() 以句柄非空去重,残句柄让此后
       // 所有帧永久早退,items 冻结而「同步于」照走(本仓封死的「假活数据」形态)
       if (rafRef.current != null) {
         cancelAnimationFrame(rafRef.current)

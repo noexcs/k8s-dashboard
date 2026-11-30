@@ -1,7 +1,7 @@
 // 语义密度渲染：把 Pod 模板及相关 spec 字段翻译成人眼直接可读的信息。
 /* eslint-disable react/jsx-key -- 本文件 rows 一律是 [label, ReactNode] 元组(数据),
    非数组 children;oxlint 对一切数组内 JSX 要 key,35 处全误报。全局闸在 .oxlintrc
-   保留,真 children 数组漏 key 仍会被抓(F42Infra 复核 P3 收窄) */
+   保留,真 children 数组漏 key 仍会被抓 */
 // 设计红线（unslop/impeccable 评审后）：三档字阶 13/12/11；4px 栅格；值列固定 96px 网格对齐；
 // 颜色只承载语义（caution=异常，来源统一签名=细箭头 ←）；默认值不显示、系统注入字段不冒充用户配置；
 // 无折叠交互，长值折行全文（title+复制兜底）。非工作负载退化为平铺，但 Service 有专属语义视图。
@@ -173,7 +173,7 @@ function affinityRows(podSpec: Rec, t: (k: string) => string): [string, ReactNod
         ...(((term.matchFields as Rec[]) ?? []).map(exprStr)),
       ])
       const pref = (((na.preferred as Rec | undefined)?.preferredDuringSchedulingIgnoredDuringExecution as Rec[]) ?? []).length
-      // must/preferred 必须可辨：hard 约束被当成建议读 = 「能不能挤同一节点」误判（产品复审 N2）
+      // must/preferred 必须可辨：hard 约束被当成建议读 = 「能不能挤同一节点」误判
       const val = [terms.length > 0 ? `must ${terms.join(' · ')}` : '', pref > 0 ? tf('res:affinityPref', { n: pref }) : ''].filter(Boolean).join(' · ') || t('res:affinitySeen')
       out.push(['nodeAffinity', <span className={MONO}>{val}</span>])
     }
@@ -260,7 +260,7 @@ export function PodSpecSection({ obj, kind: kindProp, cluster }: { obj: Rec; kin
   const work: [string, ReactNode][] = []
   if (!isPod) {
     if (spec.replicas !== undefined) work.push(['replicas', <span className={MONO}>{String(spec.replicas)}</span>])
-    // N4：状态词悬停一句「暂停的是什么、后果是什么」——「已暂停」单看读不出动的是
+    // 状态词悬停一句「暂停的是什么、后果是什么」——「已暂停」单看读不出动的是
     // rollout 还是调度，两套语义各自的口径
     if (spec.paused === true) work.push(['paused', <span className="font-medium" title={t('res:pausedValTip')}>{t('res:pausedVal')}</span>])
     const st = spec.strategy as Rec | undefined

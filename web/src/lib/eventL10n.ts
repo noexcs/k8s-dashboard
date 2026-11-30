@@ -60,9 +60,9 @@ const REASON_ZH: Record<string, string> = {
 
 /** 事件 type（Normal/Warning）中文标签 */
 export function eventTypeLabel(type: string, lang: Lang): string {
-  // F29-P3:type/reason 是 k8s 自由字符串,'constructor'/'toString'/'__proto__' 经裸
+  // type/reason 是 k8s 自由字符串,'constructor'/'toString'/'__proto__' 经裸
   // 下标命中原型链 truthy 成员,`??` 失效返回函数/对象并流入 React 渲染即崩页
-  // (EventsPage 8 处直渲)。hasOwn 收口与 format.ts F23-P3 同纪律
+  // (EventsPage 8 处直渲)。hasOwn 收口与 format.ts同纪律
   if (lang !== 'zh') return type
   return Object.hasOwn(TYPE, type) ? TYPE[type]! : type
 }

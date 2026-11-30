@@ -166,7 +166,7 @@ export class UIMessageStreamAdapter {
 
   /** 切到转发模式（服务端确认本请求是 run 归属方后调用；observer 待命期吞掉的其他 run 事件不会补发） */
   activate() {
-    // F26-P3(latent):收尾后的 adapter 不得再被激活——deferred prompt 路径下
+    // (latent):收尾后的 adapter 不得再被激活——deferred prompt 路径下
     // observer 门已被同条 agent_settled 打死、流已 end，activate 会把
     // onActivate 绑上死 res 且永不清理（会话审批通道被死流占据）
     if (this.finished) return
@@ -180,7 +180,7 @@ export class UIMessageStreamAdapter {
    * 但 pi run 保持 parked（工具 promise 未决），等审批续流请求订阅后续事件。
    */
   finishEarly() {
-    // F31-P3:审批门挂起的卡终态属于续流（tool-output-denied / 执行结果），
+    // 审批门挂起的卡终态属于续流（tool-output-denied / 执行结果），
     // 提前收尾若给未决工具补 output-error，批准卡当场死亡、续流无从合并
     this._finish('stop', true)
   }
@@ -262,7 +262,7 @@ export class UIMessageStreamAdapter {
             this._pendingError =
               ev.message.errorMessage || `模型请求失败（${ev.message.rawStopReason ?? 'unknown'}）`
           } else if (stopReason && stopReason !== 'pending') {
-            // 成功收尾的消息必须清 pending（F2-P2）：pi 重试默认开（maxRetries:3），
+            // 成功收尾的消息必须清 pending：pi 重试默认开（maxRetries:3），
             // 429/超时后同 settle 周期 continue() 成功——旧 error 不清则 agent_settled
             // 仍发 error 终态帧，整份已流出的答案被客户端标成失败
             this._pendingError = null
@@ -537,7 +537,7 @@ export class UIMessageStreamAdapter {
   }
 
   /**
-   * @private F31-P3:收尾关闭未闭合的工具 part（与 F5-P2 关 reasoning 同构漏网）。
+   * @private 收尾关闭未闭合的工具 part（关 reasoning 同构漏网）。
    * abort/断流时 pi 不再发 tool_execution_end：input-start/delta 已发而未 available 的
    * part 在客户端永挂 input-streaming（已核 ai@7.0.181 finish 帧不清 partial part）。
    * 补 input-available（参数按已收缓冲尽力解析）+ output-error 终态，卡面停在失败而非转圈。
@@ -563,7 +563,7 @@ export class UIMessageStreamAdapter {
   }
 
   /**
-   * F33-P2:服务端已为该卡显式落终态帧(denied)——从挂起表销账,
+   * 服务端已为该卡显式落终态帧(denied)——从挂起表销账,
    * 收尾 _closeOpenTools 不再给它补 tool-output-error(SDK 按序覆写会把
    * 刻意的「已拒绝/已失效」改成「中止未确认」)。
    * @param {string} toolCallId
@@ -575,10 +575,10 @@ export class UIMessageStreamAdapter {
   /** @param {FinishReason} finishReason @param {boolean} [keepOpenTools] */
   _finish(finishReason, keepOpenTools = false) {
     if (this.finished) return
-    // 收尾必须 flush 未闭合的 reasoning（F5-P2）：abort/停止时 pi 不再发 thinking_end，
+    // 收尾必须 flush 未闭合的 reasoning：abort/停止时 pi 不再发 thinking_end，
     // 不补 reasoning-end 帧客户端 part 永挂 streaming（「思考中」+ 永动秒表）
     this._closeOpenReasoning()
-    // F31-P3:工具 part 同理；审批提前收尾（keepOpenTools）例外
+    // 工具 part 同理；审批提前收尾（keepOpenTools）例外
     if (!keepOpenTools) this._closeOpenTools()
     this._closeStep()
     this._emit({ type: 'finish', finishReason })
@@ -598,7 +598,7 @@ export class UIMessageStreamAdapter {
   _fail(errorText) {
     if (this.finished) return
     this._closeOpenReasoning()
-    this._closeOpenTools() // F31-P3:error 收尾同样不许留 streaming 工具卡
+    this._closeOpenTools() // error 收尾同样不许留 streaming 工具卡
     this._closeStep()
     this._emit({ type: 'error', errorText })
     this._emit({ type: 'finish', finishReason: 'error' })

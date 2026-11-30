@@ -203,7 +203,7 @@ export function RevisionsTab({
 
   // STS 待替换 Pod：updateRevision 已发布但旧 Pod 还挂着旧 hash（OnDelete 永不自动收敛；
   // RollingUpdate 卡住时也要看得见「还差谁」）。每行给「替换」= 删 Pod 触发按新模板重建
-  // F27-P2:键必须含 def.kind——同 ns 同名 STS+Deployment(合法组合)时,Deployment 页的
+  // 键必须含 def.kind——同 ns 同名 STS+Deployment(合法组合)时,Deployment 页的
   // disabled observer 仍向缓存投喂,曾按 ['sts-pending',cluster,ns,name] 拿到 STS 的
   // pending 名单,卡片闸 truthy、行内「替换」经 deleteObject 真删另一工作负载的 Pod
   // (锁定版 query-core 实跑复现;同文件 :296 revisions 键含 kind 即先例)
@@ -273,7 +273,7 @@ export function RevisionsTab({
     try {
       // SS/DS 的 CR 模板快照带 controller-revision-hash 标签，原样写回会让
       // controller 把新 Pod 归到旧修订（ai-exec workloads.js 同口径剥离）。
-      // F25-P3:Deployment 回滚源是 ReplicaSet,template 必带 pod-template-hash——
+      // Deployment 回滚源是 ReplicaSet,template 必带 pod-template-hash——
       // 该键属 RS 运行时,写进 Deployment.spec.template.labels 即把 controller
       // 专有标签永久固化进用户 spec（kubectl rollout undo 显式删它,原清单再
       // apply 出假 diff/假字段收回）
@@ -300,7 +300,7 @@ export function RevisionsTab({
       toast.success(tf('res:rollbackDone', { rev: confirmRev.revision }))
       void queryClient.invalidateQueries({ queryKey: ['revisions', cluster, ns, def.kind, name] })
       void queryClient.invalidateQueries({ queryKey: ['yaml', cluster, itemPath(def, ns, name)] })
-      // 回滚改了 status.updateRevision，「待替换 Pod」卡必须跟着重算（F4-P2）：
+      // 回滚改了 status.updateRevision，「待替换 Pod」卡必须跟着重算：
       // 不失效则 staleTime 内名单仍按旧 revision，行内「替换」是真删 Pod——
       // 用户按陈旧名单无谓删 Pod（同文件 doReplace 对该 key 的失效是正确先例）
       void queryClient.invalidateQueries({ queryKey: stsKey })

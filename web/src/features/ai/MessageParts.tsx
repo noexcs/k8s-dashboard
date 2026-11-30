@@ -110,7 +110,7 @@ export function StepRow({
   runClosed?: boolean
 }) {
   if (part.type === 'reasoning') {
-    // F5-P2：abort 不收尾悬挂 reasoning part（SDK 只在 reasoning-end 置 done）——
+    // abort 不收尾悬挂 reasoning part（SDK 只在 reasoning-end 置 done）——
     // run 已收尾还转「思考中」+ 永动秒表；runClosed 兜底与同段工具步「已停止」同口径
     return <ReasoningRow text={part.text} running={part.state === 'streaming' && !runClosed} />
   }
@@ -181,7 +181,7 @@ function JsonCode({ text, maxH, label }: { text: string; maxH?: string; label?: 
       .then(l => {
         if (!cancelled) setLines(l)
       })
-      // F35-3:F25-P3 把加载失败改为「复位+重抛」,姊妹消费方 use-highlighted-code.ts:23
+      //  把加载失败改为「复位+重抛」,姊妹消费方 use-highlighted-code.ts:23
       // 有 catch,此处漏收——部署替换/弱网期每个代码块每次渲染一条 unhandledrejection
       .catch(() => {
         /* 高亮不可得:保持纯文本渲染,拒绝就地吞掉 */
@@ -217,7 +217,7 @@ export function CopyAnswer({ text }: { text: string }) {
   const t = useT()
   const [ok, setOk] = useState(false)
   const [err, setErr] = useState(false)
-  // 受控定时器（Q1#13，对照 SecretValues 先例）：卸载后不残留 setOk，快连点不叠加多个回退帧
+  // 受控定时器：卸载后不残留 setOk，快连点不叠加多个回退帧
   const okT = useRef(0)
   useEffect(() => () => clearTimeout(okT.current), [])
   return (
@@ -227,7 +227,7 @@ export function CopyAnswer({ text }: { text: string }) {
       className="w-fit gap-1 px-1.5 text-muted-foreground"
       onClick={() => {
         clipboardWrite(text)
-          // F7-P3:两态互斥清场——曾共用 okT 且互不清除,1.2s 内二次点击结果不同时,
+          // 两态互斥清场——曾共用 okT 且互不清除,1.2s 内二次点击结果不同时,
           // 本分支会清掉对方的复位定时器,按钮永久卡在错误态(先成后败=谎报「已复制」)
           .then(() => {
             setErr(false)
@@ -344,7 +344,7 @@ function ToolRow({ part, streaming, runClosed = false }: { part: ToolPart; strea
   if (approved) {
     // 已批准、等结果：审批续流（下一个 /chat 请求）会把 tool-output 流回本消息。
     // 续流失败（审批 TTL 过期 / 集群 403 / 会话丢失）时 part 永远停在 responded，
-    // SDK 不提供回滚——挂起态如实给出自救口径（R2 P2-2），别伪装成"执行中"。
+    // SDK 不提供回滚——挂起态如实给出自救口径（P2-2），别伪装成"执行中"。
     return (
       <TraceLine status={streaming ? 'running' : 'pending'} className="text-[13px]">
         <TraceIcon>
@@ -481,7 +481,7 @@ const DELETE_TOOLS: Record<string, true> = {
   helm_uninstall: true,
 }
 
-// F30-P3:工具名来自流内 tool part(ai-exec ui-message.js 对模型 toolCall 名原样
+// 工具名来自流内 tool part(ai-exec ui-message.js 对模型 toolCall 名原样
 // 透传,幻觉/注入可产 'constructor');TOOL_META['constructor'] 命中原型成员时
 // `??` 兜底失效、meta.icon=undefined → <Icon/> createElement(undefined) throw。
 // 兜底对象本就是设计内「任意外来名」通道,hasOwn 把它补严
@@ -564,7 +564,7 @@ export function hitsSecretsIntent(name: string, input: unknown): boolean {
   const o = input as Record<string, unknown>
   if (typeof o.apiPath === 'string' && hitsSecretsSegment(o.apiPath)) return true
   if (typeof o.kind === 'string' && o.kind.toLowerCase() === 'secret') return true
-  // F13-P2 与后端 hitsSecretsTarget 同步:冒号前空格/JSON 流式/引号键全形态
+  //  与后端 hitsSecretsTarget 同步:冒号前空格/JSON 流式/引号键全形态
   if (name === 'apply_yaml' && typeof o.yaml === 'string' && /["']?\bkind\b["']?\s*:\s*["']?Secret\b/.test(o.yaml)) return true
   return false
 }
@@ -660,7 +660,7 @@ export function ApprovalRow({
   const sensitive = !readOnly && isSensitiveReadIntent(name, part.input)
   const destructive = DELETE_TOOLS[name] === true
   // 后果行人话（r7 新手A：rollout 按 action 分句，undo 带 revision 必显修订号）
-  // F30-P3:TOOL_ACTION_TEXT 同款原型链——命中时 actionKey=函数,`actionKey != null`
+  // TOOL_ACTION_TEXT 同款原型链——命中时 actionKey=函数,`actionKey != null`
   // 为真、t(函数) 原样回传直渲 throw。DELETE_TOOLS 的 `=== true` 判据原型成员天然
   // 落 false,不改
   const actionKey = name === 'rollout' ? rolloutActionKey(part.input) : Object.hasOwn(TOOL_ACTION_TEXT, name) ? TOOL_ACTION_TEXT[name] : undefined

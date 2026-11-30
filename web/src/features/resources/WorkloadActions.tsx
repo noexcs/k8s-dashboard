@@ -172,7 +172,7 @@ export function ActionMenuItem({
 const AGG_LOGS_CHECK: PermissionCheck = { verb: 'get', group: '', version: 'v1', resource: 'pods/log' }
 
 /**
- * 聚合日志「更多」菜单项（F10 头栏收敛的可复用件）：ghost GatedButton 门控与 outline 版一致——
+ * 聚合日志「更多」菜单项（头栏收敛的可复用件）：ghost GatedButton 门控与 outline 版一致——
  * 无权限禁用 + pods/log 点名 tooltip；disabled 时 onSelect 阻止菜单关闭。
  * 注意：日志弹窗不要挂在本组件内部——菜单收起会连带卸载它；由父级（如 ResourceDetailPage）
  * 持有 open 态并渲染 WorkloadLogsDialog（门控用 useAggLogsGate 或自供 allowed）。
@@ -247,7 +247,7 @@ export function WorkloadActions({ def, cluster, ns, name, currentReplicas, menuM
   const [logsOpen, setLogsOpen] = useState(false)
 
   // 打开对话框时以最新 spec.replicas 为默认值。
-  // currentReplicas 不进依赖（Q1#10）：它来自 watch 实时值——对话框开着期间 HPA/他人一改
+  // currentReplicas 不进依赖：它来自 watch 实时值——对话框开着期间 HPA/他人一改
   // 副本数，受控输入里用户刚敲的数字会被静默替换；ref 只供 scaleOpen 跃迁瞬间读最新值。
   const replicasRef = useRef(currentReplicas)
   useEffect(() => { replicasRef.current = currentReplicas }, [currentReplicas])
@@ -336,7 +336,7 @@ export function WorkloadActions({ def, cluster, ns, name, currentReplicas, menuM
           {t('res:restart')}
         </GatedButton>
       )}
-      {/* F10 头栏收敛：高频动作（扩缩容/重启）外置，低频动作入「更多」菜单。
+      {/*  头栏收敛：高频动作（扩缩容/重启）外置，低频动作入「更多」菜单。
           聚合日志：滚动发布时新旧 Pod 日志合流一眼看全（Stern 式），不必逐个进 Pod。
           menuMode = 头栏已有统一「更多」菜单（父级装配），本组件不再自带菜单与日志弹窗 */}
       {!menuMode && (

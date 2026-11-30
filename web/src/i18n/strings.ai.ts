@@ -41,7 +41,7 @@ export const STRINGS_AI: Record<string, Entry> = {
   // r6 新手C：角标裸数字「9」没人看得懂——短单位入角标、完整口径入 title
   'ai:fabBadgeUnit': { zh: '待批', en: 'pending' },
   'ai:fabBadgeTitle': { zh: '{n} 项待批准', en: '{n} awaiting approval' },
-  // r6 L6：pendingQ 错态统一口径（角标 title + 收件箱弹层内错态行共用）
+  // ：pendingQ 错态统一口径（角标 title + 收件箱弹层内错态行共用）
   'ai:fabCountUnavailable': { zh: '待批准计数暂不可用（AI 服务暂不可达），数字可能过时', en: 'Pending-approval count is unavailable (AI service unreachable); the number may be stale' },
   'ai:running': { zh: 'AI 正在工作', en: 'AI is working' },
   // ---- 工具标签（TOOL_META 的 label 存 i18n key，渲染处经 t() 取值） ----

@@ -7,7 +7,7 @@ import { committedByNode } from './nodes.js'
 
 /** @param {string | number | null | undefined} v @returns {number} */
 function parseQty(v) {
-  // F24-P3:第三份自写解析器(未知后缀→0、缺 n/u/k/P/E/Pi/Ei/指数)退役,
+  // 第三份自写解析器(未知后缀→0、缺 n/u/k/P/E/Pi/Ei/指数)退役,
   // 与 tools-helpers 单一口径——三份互不一致时 capacity 与 node_view 同屏打架
   return v == null ? 0 : qty(String(v)) ?? 0
 }
@@ -47,7 +47,7 @@ export async function clusterCapacity(cluster, signal) {
       // 分母 0（空集群）= 没有水位概念，null 显示 '-'，别冒充 0%
       pctCpu: allocCpu > 0 ? Math.round((reqCpu / allocCpu) * 100) : null,
       pctMem: allocMem > 0 ? Math.round((reqMem / allocMem) * 100) : null,
-      // 口径告警随结果走（F5-P3）：截断集算出的水位必须让消费方与模型可见
+      // 口径告警随结果走：截断集算出的水位必须让消费方与模型可见
       ...(notes.length ? { notes } : {}),
     }
   } catch {

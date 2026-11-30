@@ -19,7 +19,7 @@ export function JobActions({ cluster, ns, name, suspend, allowed }: { cluster: s
     setBusy(true)
     try {
       await patchObject(cluster, `/apis/batch/v1/namespaces/${ns}/jobs/${encodeURIComponent(name)}`, { spec: { suspend: !suspend } }, suspend ? `恢复 Job（suspend=false）` : `挂起 Job（suspend=true）`)
-      // 必须失效 yaml 查询（F2Web P2）：suspend 态派生自 ['yaml', cluster, path]，
+      // 必须失效 yaml 查询：suspend 态派生自 ['yaml', cluster, path]，
       // 不失效则按钮永不翻转、反向入口在手动刷新前不可达（CronJobActions 同款教训）
       queryClient.invalidateQueries({ queryKey: ['yaml', cluster, `/apis/batch/v1/namespaces/${ns}/jobs/${encodeURIComponent(name)}`] })
       toast.success(suspend ? t('res:jobResumeDone') : t('res:jobSuspendDone'))

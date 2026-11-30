@@ -35,7 +35,7 @@ describe('homeDispKeys Job 双候选', () => {
   })
 })
 
-// F42-P2:键是处置粒度（warning 段带 |reason），路由是对象粒度——reason 混进 GET 必 404
+// 键是处置粒度（warning 段带 |reason），路由是对象粒度——reason 混进 GET 必 404
 describe('diffKeyRoute 剥 reason 段', () => {
   it('warning-events 键的路由不含 reason', () => {
     const r = diffKeyRoute('warning-events/default/Pod/p1|BackOff', 'c1')

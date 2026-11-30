@@ -1,6 +1,6 @@
 // @ts-check
 /**
- * F40-P3 回归闸（运行级，wait-budget.test.js 同手法）：helmActionStatus 的承诺
+ *  回归闸（运行级，wait-budget.test.js 同手法）：helmActionStatus 的承诺
  * 「≤6 轮 × 1.5s」必须有真实时限。未修现场：request() 不自持超时，上游挂起时
  * 单拍挂到 undici headersTimeout（实测级=分钟），写已落地而结果长时间不可见。
  * 桩 fetch 永不 resolve（仅随 signal 拒绝）→ 必须在 12s 预算内落 unknown；

@@ -104,7 +104,7 @@ export function ChartsTab({
     staleTime: CHARTS_STALE_MS,
     retry: false,
   })
-  // F37-P2：refetch 失败时 v5 保留 data 同时置 isError——「确证空仓」与「有仓但这次
+  // refetch 失败时 v5 保留 data 同时置 isError——「确证空仓」与「有仓但这次
   // 没探成」必须分岔：后者保留表格（曾把可用图表整表掀成「还没有添加仓库」引导页,
   // 还关掉 charts 查询;:105-106 注释自述口径即如此）
   const noRepos = repoData != null ? repoData.repositories.length === 0 : reposProbeFailed
@@ -124,7 +124,7 @@ export function ChartsTab({
     mode: 'install',
     repo,
     name: g.name,
-    // F25-P3:repo 在打开瞬间冻结(pickRepo=该版本来源仓库),版本下拉却是同名
+    // repo 在打开瞬间冻结(pickRepo=该版本来源仓库),版本下拉却是同名
     // chart 的跨仓库并集——双仓镜像并列时选到只属另一仓库的版本必 LocateChart
     // 失败且对话框内无处修正;下拉限定冻结仓库真实提供的版本集
     versions: g.versions.filter(v => v.repos.includes(repo)).map(v => v.version),
@@ -147,7 +147,7 @@ export function ChartsTab({
           variant="outline"
           onClick={() => {
             // 引导态下 charts 查询是禁用/无意义的：刷新 = 重新探测仓库列表。
-            // F38-F3:repoData 在场但这次探测失败(noRepos=false)时表格照跑、
+            // -repoData 在场但这次探测失败(noRepos=false)时表格照跑、
             // reposProbeFailed 无 Alert 出口——刷新必须同时命中失败的 repos
             // 查询,否则本 tab 存活期内永不重试
             if (noRepos || reposProbeFailed) void refetchRepos()
@@ -173,7 +173,7 @@ export function ChartsTab({
       ) : (
         <>
           {reposProbeFailed && (
-            // F38-F3:「有仓但这次没探成」此前完全静默——表格照渲染过期快照,
+            // -「有仓但这次没探成」此前完全静默——表格照渲染过期快照,
             // 选刚删的仓库装图表必失败且无病因线索
             <Alert className="mb-3">
               <AlertTriangle />
@@ -376,7 +376,7 @@ export function RepositoriesTab({ cluster }: { cluster: string }) {
       <div className="rounded-lg border bg-card p-3">
         <div className="mb-2 text-[13px] font-medium">{t('helm:addRepo')}</div>
         <div className="flex flex-wrap items-start gap-2">
-          {/* F25-P3:add 同步下载索引最长 120s,pending 期输入框/复选框不禁用+
+          {/* add 同步下载索引最长 120s,pending 期输入框/复选框不禁用+
               onSuccess 读最新 render 闭包——慢仓库等待期敲下一个仓库名,toast 报的
               是此刻正在敲的名字(谎报成功对象),未提交输入还被清空;同文件
               refreshIndex/remove 的 pending 期都有 UI 约束,本表单独漏 */}

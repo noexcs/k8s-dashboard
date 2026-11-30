@@ -184,7 +184,7 @@ function HelmListPage({ cluster }: { cluster: string }) {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">{t('sys:allNamespaces')}</SelectItem>
-                {/* F42-P3:同 InstallChartDialog——403 时下拉只剩「所有命名空间」,
+                {/* 同 InstallChartDialog——403 时下拉只剩「所有命名空间」,
                     单 ns 筛选不可选且无解释 */}
                 {nsListFailed && (
                   <div className="px-2 py-1.5 text-xs text-caution">{t('shell:nsListFailed')}</div>
@@ -210,7 +210,7 @@ function HelmListPage({ cluster }: { cluster: string }) {
             variant="outline"
             className="shrink-0"
             onClick={() => {
-              // F5-P3:refetch 已落数据,再 invalidate 同一 active key 会对同 query
+              // refetch 已落数据,再 invalidate 同一 active key 会对同 query
               // 触发第二次全量 helm list(tailnet 实测单跑 30-65s)——刷新等待与后端负载翻倍
               void queryClient.invalidateQueries({ queryKey: ['helm-releases', cluster] })
             }}
@@ -342,17 +342,17 @@ function HelmDetailPage({ cluster, ns, name }: { cluster: string; ns: string; na
   const [busy, setBusy] = useState(false)
   // waitForAction 最长等 5 分钟：等待期间离开页面（卸载）后不得再 setBusy/toast/navigate
   const mounted = useRef(true)
-  // 卸载同时 abort 在途轮询本体（Q1#9）——mounted 门只拦 setState，拦不住 3s×100 的请求循环
+  // 卸载同时 abort 在途轮询本体——mounted 门只拦 setState，拦不住 3s×100 的请求循环
   const waitCtl = useRef<AbortController | null>(null)
-  // F35-5(P2):mounted 布尔挡不住「同实例路由复用」——cleanup 后 setup 立刻置回 true,
+  // (P2):mounted 布尔挡不住「同实例路由复用」——cleanup 后 setup 立刻置回 true,
   // 旧动作续体照样过闸。身份闸记录当前 (cluster,ns,name),续体只认出生地
   const identRef = useRef(`${cluster}|${ns}|${name}`)
   identRef.current = `${cluster}|${ns}|${name}`
   useEffect(() => {
-    // 必须每次挂载复位（F1Web P3）：StrictMode dev 双挂载走 setup→cleanup(false)→setup，
+    // 必须每次挂载复位：StrictMode dev 双挂载走 setup→cleanup(false)→setup，
     // 只有初始 useRef(true) 则第二次 setup 后终身 false——dev 里卸载/回滚的
     // toast/轮询/返回列表全被门吞掉，按钮还卡忙态（finally 同样过不了门）
-    // F9-P3:deps 补 route 参数——uninstall/rollback（上限 5 分钟）中途切集群/换
+    // deps 补 route 参数——uninstall/rollback（上限 5 分钟）中途切集群/换
     // release,旧动作的收敛轮询必须被 cleanup abort+关门,否则新页面弹旧 release
     // toast 且 navigate 劫持到旧集群路由
     mounted.current = true
@@ -369,7 +369,7 @@ function HelmDetailPage({ cluster, ns, name }: { cluster: string; ns: string; na
     retry: false,
   })
 
-  // F35-6:error 此前未解构——失败=空数组→回滚钮禁用且 title 断言「只有一个修订」、
+  // error 此前未解构——失败=空数组→回滚钮禁用且 title 断言「只有一个修订」、
   // History tab 渲染空表,把「查不了」谎报成事实陈述(违背全仓「失败不是空」三态口径)
   const { data: historyData, error: historyError } = useQuery({
     queryKey: ['helm-history', cluster, ns, name],
@@ -415,10 +415,10 @@ function HelmDetailPage({ cluster, ns, name }: { cluster: string; ns: string; na
   const doUninstall = async () => {
     setConfirmUninstall(false)
     setBusy(true)
-    // F35-5(P2):出生身份——对话框首行即关无模态保护,202 在途(tailnet 实测 30-65s)
+    // (P2):出生身份——对话框首行即关无模态保护,202 在途(tailnet 实测 30-65s)
     // 切集群不重挂组件,旧续体过 mounted 门→新页面弹旧 release toast→拿新 waitCtl 的
     // 未 abort signal 起跑 5min 孤儿轮询→navigate 用旧闭包把用户劫持回 A 列表。
-    // F9-P3 只封了轮询阶段子集,这里封全链
+    //  只封了轮询阶段子集,这里封全链
     const ident = identRef.current
     const mine = () => mounted.current && identRef.current === ident
     try {
@@ -435,7 +435,7 @@ function HelmDetailPage({ cluster, ns, name }: { cluster: string; ns: string; na
         toast.error(tf('sys:uninstallFailed', { msg: s.message ?? t('sys:unknownError') }))
       }
     } catch (e) {
-      // F9-P3 补 deps 后切集群 cleanup 会 abort 在途轮询——同实例复用时 catch 续体
+      //  补 deps 后切集群 cleanup 会 abort 在途轮询——同实例复用时 catch 续体
       // 跑在新页面(mounted 已回 true),内部 AbortError 不得以红 toast 贴新页面
       if (e instanceof DOMException && e.name === 'AbortError') return
       if (!mine()) return
@@ -451,7 +451,7 @@ function HelmDetailPage({ cluster, ns, name }: { cluster: string; ns: string; na
   const doRollback = async (revision: number) => {
     setRollbackOpen(false)
     setBusy(true)
-    const ident = identRef.current // F35-5:同卸载,身份闸封全链
+    const ident = identRef.current // 同卸载,身份闸封全链
     const mine = () => mounted.current && identRef.current === ident
     try {
       await rollbackRelease(cluster, ns, name, revision)
@@ -496,7 +496,7 @@ function HelmDetailPage({ cluster, ns, name }: { cluster: string; ns: string; na
           {release.chart?.metadata?.version} · {tf('sys:revN', { n: release.version })}
         </span>
         <div className="ml-auto flex items-center gap-2">
-          {/* F36-P3：data 在场就不禁——成功读到的历史被一次 refreshAll 失败掀掉钮、
+          {/* data 在场就不禁——成功读到的历史被一次 refreshAll 失败掀掉钮、
               谎称「读取失败」（History tab 全表在屏，两套矛盾叙述；头部钮是修订选择器唯一入口） */}
           <Button
             variant="outline"

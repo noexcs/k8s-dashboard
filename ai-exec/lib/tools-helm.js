@@ -24,7 +24,7 @@ import {
 /** @typedef {import('./tools-helpers.js').HelmRelease} HelmRelease */
 
 /**
- * decodeSecret 共用出口（F24-P3）：name 路径与 apiPath 内嵌单对象回退路径必须
+ * decodeSecret 共用出口：name 路径与 apiPath 内嵌单对象回退路径必须
  * 同口径——opt-in 解码，非 Secret/未开启返回 null 由调用方走普通出口。
  * @param {unknown} obj @param {{ decodeSecret?: boolean }} params
  */
@@ -71,7 +71,7 @@ export function buildHelmTools(clusterRef) {
               signal,
             )
           )
-          // total 取截断前长度（F2-P2/F4-P3 两次被点，前次漏落地）：>20 release 时
+          // total 取截断前长度（两次被点，前次漏落地）：>20 release 时
           // 模型不再转述「共 20 个」
           const scoped = (releases ?? []).filter((r) => !ns || r.namespace === ns)
           const rows = scoped
@@ -136,7 +136,7 @@ export function buildHelmTools(clusterRef) {
               res && typeof res === 'object' && typeof (/** @type {{ kind?: unknown }} */ (res).kind) === 'string' ? res : null
             )
             if (single) {
-              // F24-P3:apiPath 指到单对象(描述明文推荐该写法)时 decodeSecret
+              // apiPath 指到单对象(描述明文推荐该写法)时 decodeSecret
               // 曾被静默忽略——同一 Secret 两种调用形态一个解码一个吐 base64,
               // 模型把 base64 当密码转述;两支共用同一解码出口
               const dec = decodeSecretIfNeeded(single, params)
@@ -267,7 +267,7 @@ export function buildHelmTools(clusterRef) {
               '/helm/releases',
               { params: { name: params.name, namespace: params.ns }, signal },
             )
-            // 只有 404 能下「不存在」结论（F1-P3）：401/5xx 也报不存在会把用户引向
+            // 只有 404 能下「不存在」结论：401/5xx 也报不存在会把用户引向
             // 「之前安装没落地」的错结论（工具描述教模型信这句话）
             if (status === 404) throw new Error(`release ${params.name} 不存在（HTTP 404）`)
             if (status >= 300) throw new Error(`读取 release ${params.name} 失败（HTTP ${status}）`)

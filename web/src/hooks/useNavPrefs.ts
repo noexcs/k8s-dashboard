@@ -35,7 +35,7 @@ const read = (cluster: string): Prefs => {
 
 const stores = new Map<string, { v: Prefs; subs: Set<() => void> }>()
 
-// F38-P3:与 useFavorites 同型——store 快照 + write 整键覆写,跨标签页后写者吞
+// 与 useFavorites 同型——store 快照 + write 整键覆写,跨标签页后写者吞
 // 前者偏好。只换 v 不清 subs(subs 是本 tab 的订阅者,删 store 会自断订阅)
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', e => {

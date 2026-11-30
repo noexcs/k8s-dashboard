@@ -86,10 +86,10 @@ export function InstallChartDialog({
   const [status, setStatus] = useState<HelmActionStatus | null>(null)
   // waitForAction 最长 5 分钟：关闭/跳转卸载后不得再 setState/toast
   const mounted = useRef(true)
-  // 卸载同时 abort 轮询本体（Q1#9）——mounted 门只拦 setState，拦不住循环
+  // 卸载同时 abort 轮询本体——mounted 门只拦 setState，拦不住循环
   const waitCtl = useRef<AbortController | null>(null)
   useEffect(() => {
-    // 每次挂载复位（F1Web P3）：StrictMode 双挂载后不清则终身 false，轮询结果全被门吞
+    // 每次挂载复位：StrictMode 双挂载后不清则终身 false，轮询结果全被门吞
     mounted.current = true
     waitCtl.current = new AbortController()
     return () => {
@@ -120,9 +120,9 @@ export function InstallChartDialog({
   const repoChoices = useMemo(() => [...new Set(upgradeRows.map(r => r.repository))], [upgradeRows])
   const versionChoices = useMemo(() => {
     if (it) return it.versions
-    // F27-P3:升级档版本表曾是跨仓并集——双仓同名 chart 镜像下默认组合即跨仓错配
+    // 升级档版本表曾是跨仓并集——双仓同名 chart 镜像下默认组合即跨仓错配
     // (repo 指 A 仓、version 只存在于 B 仓)→ LocateChart 失败且对话框内无处对账。
-    // RepoChartsTab 安装档同款缺陷 F25-P3 已定性修(下拉限仓库本集),升级档漏修
+    // RepoChartsTab 安装档同款缺陷  已定性修(下拉限仓库本集),升级档漏修
     const scoped = repo.trim() ? upgradeRows.filter(r => r.repository === repo.trim()) : upgradeRows
     return [...new Set(scoped.map(r => r.version))].sort(compareVersionsDesc)
   }, [it, upgradeRows, repo])
@@ -134,7 +134,7 @@ export function InstallChartDialog({
   useEffect(() => {
     if (ut && version === '' && versionChoices.length > 0) setVersion(versionChoices[0]!)
   }, [ut, version, versionChoices])
-  // F27-P3:换 repo 后旧 version 可能已不在新仓库本集——留在框里就是注定的错配，
+  // 换 repo 后旧 version 可能已不在新仓库本集——留在框里就是注定的错配，
   // 纠正为该仓库最新版（手动坐标模式 choices 为空，不触发纠正）
   useEffect(() => {
     if (!ut || it) return
@@ -204,7 +204,7 @@ export function InstallChartDialog({
         return
       }
       toast.error(
-        // 模板是「{name} 安装/升级失败：{msg}」，曾漏传 name → 上屏裸 {name}（F2Web P3）
+        // 模板是「{name} 安装/升级失败：{msg}」，曾漏传 name → 上屏裸 {name}
         it
           ? tf('helm:installFailed', { name: release, msg: s.message ?? t('sys:unknownError') })
           : tf('helm:upgradeFailed', { name: release, msg: s.message ?? t('sys:unknownError') }),
@@ -258,7 +258,7 @@ export function InstallChartDialog({
                     <SelectValue placeholder={t('helm:chooseNamespace')} />
                   </SelectTrigger>
                   <SelectContent>
-                    {/* F42-P3:ns 清单失败此前全吞——下拉静默空列表,用户以为集群没
+                    {/* ns 清单失败此前全吞——下拉静默空列表,用户以为集群没
                         ns 或装不了;失败可见(NodeShell 同款) */}
                     {nsListFailed && (
                       <div className="px-2 py-1.5 text-xs text-caution">{t('shell:nsListFailed')}</div>

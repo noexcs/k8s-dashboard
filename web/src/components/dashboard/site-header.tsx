@@ -42,7 +42,7 @@ interface Crumb {
 function Breadcrumb() {
   const { pathname } = useLocation()
   const t = useT()
-  // F6-P3:pathname 是百分号编码态——中文/含空格集群名与 ns 曾原样入面包屑标签
+  // pathname 是百分号编码态——中文/含空格集群名与 ns 曾原样入面包屑标签
   // (%E4%B8%AD…),与 NsQuotaChip/ai context 解码口径分叉;仅解码标签,URL 保持编码
   const dec = (s: string) => {
     try {
@@ -75,7 +75,7 @@ function Breadcrumb() {
       if (v === 'r' || v === 'ns') continue // 路由占位段
       // cluster scope 详情的 'cluster' 占位段（/r/Node/cluster/name）
       if (v === 'cluster' && RESOURCE_MAP[rest[i - 1]]?.scope === 'cluster') continue
-      // F30-P3:v 是 URL 段原文,/c/C/constructor 让 PAGE_LABELS['constructor'] 命中
+      // v 是 URL 段原文,/c/C/constructor 让 PAGE_LABELS['constructor'] 命中
       // 原型成员返回函数,t() 原样回传后 React child 即 throw;抛错落 header 边界
       // (key 不含 pathname,站内不复位)→ 页头卡错误卡到手动重试。RESOURCE_MAP
       // 同下标本就在 label/scope 的可选链后落 undefined,一并 hasOwn 收口

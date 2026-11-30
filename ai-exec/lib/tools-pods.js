@@ -150,7 +150,7 @@ export function buildPodTools(clusterRef) {
               pod: name,
               tail,
               ...(params.previous ? { previous: true } : {}),
-              // F42-P3:裸 slice 丢头行却仍标 tail:200——模型会据缺头窗口断言
+              // 裸 slice 丢头行却仍标 tail:200——模型会据缺头窗口断言
               // 「最近 200 行没有报错」。省略必须显式（cap()/insight 预算同纪律）
               logs: out.trim() ? (out.length > 6000 ? `…(前 ${out.length - 6000} 字符省略，窗口尾截)\n${out.slice(-6000)}` : out) : '(无日志输出)',
             }

@@ -60,7 +60,7 @@ export function NodeShell({
   const t = useT()
   const qc = useQueryClient()
   const [ns, setNs] = useState('default')
-  // F34-P3:doCreate 续体的身份闸数据源(渲染期同步最新 ns)
+  // doCreate 续体的身份闸数据源(渲染期同步最新 ns)
   const nsRef = useRef(ns)
   nsRef.current = ns
   const [image, setImage] = useState(DEFAULT_SHELL_IMAGE)
@@ -110,7 +110,7 @@ export function NodeShell({
   const podErr: unknown = podQuery.error
   const gone = podErr instanceof ApiError && podErr.status === 404
   const running = phase === 'Running' && !gone
-  // F5-P3:曾 Running 过的 helper Pod 后进 Failed/Unknown(驱逐、容器被杀)不该再挂
+  // 曾 Running 过的 helper Pod 后进 Failed/Unknown(驱逐、容器被杀)不该再挂
   // 「等待超时」横幅引着去查镜像拉取——超时语义只对「从未启动」成立,启动即撤闸
   useEffect(() => {
     if (running && deadline !== null) setDeadline(null)
@@ -131,9 +131,9 @@ export function NodeShell({
     try {
       const reused = findQuery.data?.metadata.name
       const body = await createNodeShellPod(cluster, ns, nodeName, { image })
-      // F34-P3:创建在途时切了 ns——特权 helper 已在旧 ns 落地,不得认领进新 ns 界面:
+      // 创建在途时切了 ns——特权 helper 已在旧 ns 落地,不得认领进新 ns 界面:
       // picked 旧名在新 ns 轮询必 404 → 页面谎报「已在别处被删除」、销毁钮消失,
-      // 真在跑的 hostPID/rootfs 特权 Pod 与视图断联(与 F13-P2 execPod 在途切页同型,
+      // 真在跑的 hostPID/rootfs 特权 Pod 与视图断联(execPod 在途切页同型,
       // create 续体缺上下文再验证)。helper 留给旧 ns 按标签认领;新 ns 上下文不许收编
       if (nsRef.current !== nsAtStart) return
       setPicked(body.metadata.name)
@@ -197,7 +197,7 @@ export function NodeShell({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {/* F41-P3:ns 清单 403/5xx 此前全吞——下拉静默只剩硬编码 default,
+              {/* ns 清单 403/5xx 此前全吞——下拉静默只剩硬编码 default,
                   用户以为集群没别的 ns;失败必须可见 */}
               {nsListFailed && (
                 <div className="px-2 py-1.5 text-xs text-caution">{t('shell:nsListFailed')}</div>

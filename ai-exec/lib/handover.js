@@ -17,10 +17,10 @@ const MAX_RECORDS = 50
  * @returns {{ id: string }}
  */
 export function save(h) {
-  // 尾 3 位随机熵（F1-P3）：纯 Date.now 时同毫秒两份交班同 id——get 新→旧、markAcked
+  // 尾 3 位随机熵：纯 Date.now 时同毫秒两份交班同 id——get 新→旧、markAcked
   // 旧→新，ack 会写进旧档而新档 409 接班闸门永不生效
   const id = `h${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`
-  // F42Web 复核 P3:显式 ackedTs:null——listAll/listRecent 的 ackUnknown 判据是
+  // 显式 ackedTs:null——listAll/listRecent 的 ackUnknown 判据是
   // `ackedTs === undefined`(仅回写上线前的旧档该缺键)。旧写法新档不落键,新档全部
   // 误标 ackUnknown:弹层「待接班」永久不可达、tooltip 谎报「早于回写上线」、
   // 与深链页可点的「确认接班」口径相反。null 同时被 409 闸门(!doc.ackedTs)与
@@ -37,7 +37,7 @@ export function save(h) {
 
 /**
  * @param {string} id
- * @returns {{ id: string; ts: string; cluster: string; md: string; window?: string; actor?: string; ackedBy?: string; ackedTs?: string | null } | null} null=已落盘未接班(save 区分器,F42Web-R1)
+ * @returns {{ id: string; ts: string; cluster: string; md: string; window?: string; actor?: string; ackedBy?: string; ackedTs?: string | null } | null} null=已落盘未接班(save 区分器)
  */
 export function get(id) {
   if (!existsSync(FILE)) return null
@@ -51,7 +51,7 @@ export function get(id) {
 }
 
 /** 接班确认写进文档本体：审计是 300 条/2MB 的滚动账，交接凭证不能寄生在别人的轮换策略上 */
-/** @param {string} id @param {string} actor @param {string} [ackedTs] 回填场景传审计行原时刻（F18-P3），缺省=现在 @returns {boolean} 是否找到并回写 */
+/** @param {string} id @param {string} actor @param {string} [ackedTs] 回填场景传审计行原时刻，缺省=现在 @returns {boolean} 是否找到并回写 */
 export function markAcked(id, actor, ackedTs) {
   if (!existsSync(FILE)) return false
   const lines = readFileSync(FILE, 'utf8').split('\n')
@@ -62,7 +62,7 @@ export function markAcked(id, actor, ackedTs) {
       const o = JSON.parse(l)
       if (o.id !== id) return l
       hit = true
-      // F18-P3:回填传审计行原 ts——回填时刻冒充接班时刻会造出「深链页/Popover/
+      // 回填传审计行原 ts——回填时刻冒充接班时刻会造出「深链页/Popover/
       // 409/审计账」第四处口径打架（本回填立项正是要消灭前三处）
       return JSON.stringify({ ...o, ackedBy: actor || '', ackedTs: ackedTs || new Date().toISOString() })
     } catch {

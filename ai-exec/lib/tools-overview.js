@@ -30,12 +30,12 @@ export function buildOverviewTools(clusterRef, sessionId, permRef) {
         let metricsErr = ''
         const data = await safe(async () => {
           const [nodes, pods, deps, nss, metrics] = await Promise.all([
-            // 分页拉全量（F4-P3）：无界 list 在数千 Pod 集群是数百 MB 瞬时响应
+            // 分页拉全量：无界 list 在数千 Pod 集群是数百 MB 瞬时响应
             listAllPaged(cluster(), '/api/v1/nodes', {}, signal),
             listAllPaged(cluster(), '/api/v1/pods', {}, signal),
             listAllPaged(cluster(), '/apis/apps/v1/deployments', {}, signal),
             listAllPaged(cluster(), '/api/v1/namespaces', {}, signal),
-            // F31-P2:listNodeMetrics 新契约非 404 上抛——本工具是「集群整体状况」首选，
+            // listNodeMetrics 新契约非 404 上抛——本工具是「集群整体状况」首选，
             // metrics 一次 403 不许把 nodes/pods/deployments/namespaces 四项一起炸掉
             listNodeMetrics(cluster(), signal).catch((e) => {
               if (signal?.aborted) throw e
@@ -53,7 +53,7 @@ export function buildOverviewTools(clusterRef, sessionId, permRef) {
           const isReady = (n) =>
             (n.status?.conditions ?? []).some((c) => c.type === 'Ready' && c.status === 'True')
           const byName = new Map((metrics ?? []).map((m) => [m.metadata.name, m]))
-          // 任一维度触分页上限 = 总数是下限（F5-P3，listAllPaged 契约不许把截断当全量）
+          // 任一维度触分页上限 = 总数是下限（listAllPaged 契约不许把截断当全量）
           const trunc = Object.entries({ nodes, pods, deployments: deps, namespaces: nss })
             .filter(([, r]) => r.truncated)
             .map(([k]) => k)
@@ -72,7 +72,7 @@ export function buildOverviewTools(clusterRef, sessionId, permRef) {
               detail: nodes.items.map((n) => {
                 const met = byName.get(n.metadata.name)
                 const cpuU = parseQty(met?.usage?.cpu)
-                // F26-P3:实时支曾按 capacity 作分母,承诺支(:119 注释立 allocatable
+                // 实时支曾按 capacity 作分母,承诺支(:119 注释立 allocatable
                 // 为基准)与 node_view 按 allocatable——同节点同指标两工具差 5-15 点、
                 // hot(≥90) 与 node_view 百分位互殴;统一 allocatable
                 const cpuC = parseQty(n.status?.allocatable?.cpu ?? n.status?.capacity?.cpu)
@@ -126,7 +126,7 @@ export function buildOverviewTools(clusterRef, sessionId, permRef) {
               /** @type {Promise<{ items: Node[] }>} */ (list(cluster(), '/api/v1/nodes', {}, signal)),
               listNodeMetrics(cluster(), signal).catch((e) => {
                 if (signal?.aborted) throw e
-                // F30-P3:失败原因入注——403 被折叠成「不可用」时 RBAC 受限集群
+                // 失败原因入注——403 被折叠成「不可用」时 RBAC 受限集群
                 // 会收到「重装 metrics-server」的错误处方
                 metricsErr = e instanceof Error ? e.message : String(e)
                 return null
@@ -175,7 +175,7 @@ export function buildOverviewTools(clusterRef, sessionId, permRef) {
               const rows = nodes.items.map((n) => {
                 const met = byName.get(n.metadata.name)
                 const cpuU = parseQty(met?.usage?.cpu)
-                // F26-P3:分母 allocatable（与 node_view/承诺水位同基,见上）
+                // 分母 allocatable（与 node_view/承诺水位同基,见上）
                 const cpuC = parseQty(n.status?.allocatable?.cpu ?? n.status?.capacity?.cpu)
                 const memU = parseQty(met?.usage?.memory)
                 const memC = parseQty(n.status?.allocatable?.memory ?? n.status?.capacity?.memory)
@@ -202,10 +202,10 @@ export function buildOverviewTools(clusterRef, sessionId, permRef) {
             try {
               items = await listPodMetrics(cluster(), params.ns, signal)
             } catch (e) {
-              // F26-P2:调用方 abort 不许折成「端点不可达」成功返回——total:0 与
+              // 调用方 abort 不许折成「端点不可达」成功返回——total:0 与
               // 「该 ns 没 Pod」同形,模型拿残缺账继续作答（nodes.js:594 同纪律）
               if (signal?.aborted) throw e
-              // F24-P3:listPodMetrics 只回退 404,403/网络错原样抛——统一定性
+              // listPodMetrics 只回退 404,403/网络错原样抛——统一定性
               // 「metrics-server 不可用」会在 nodes 刚返回实时值时给出错因
               out.pods = { total: 0, returned: 0, items: [], note: 'metrics.k8s.io Pod 端点不可达或无权限（nodes 段口径不受影响），本段无实时用量' }
               return out
@@ -257,11 +257,11 @@ export function buildOverviewTools(clusterRef, sessionId, permRef) {
       async execute(_toolCallId, params, _signal) {
         const key = params.key.slice(0, 300)
         const note = params.note ? params.note.slice(0, 200) : undefined
-        // F30-P3:落盘失败不许对模型报 ok——它会转述「已忽略」而处置实际没生效
+        // 落盘失败不许对模型报 ok——它会转述「已忽略」而处置实际没生效
         const persisted = dispRecord({ cluster: clusterRef.value, key, state: params.state, ...(note ? { note } : {}) })
         if (!persisted) {
           // 审计也不记——不给一次没落盘的处置在「谁改了什么」流里背书。
-          // F31-P2:必须走 result()——裸 {error} 没有 content，pi 归一化成「空内容+成功」
+          // 必须走 result()——裸 {error} 没有 content，pi 归一化成「空内容+成功」
           // (agent-loop content ?? [])，错误文案一个字都到不了模型，谎报原地复活
           return result({ error: `处置记录落盘失败（dataDir 只读/磁盘满），${params.state} 未生效；请如实告知用户并排查服务端数据目录` })
         }

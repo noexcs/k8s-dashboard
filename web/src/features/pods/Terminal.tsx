@@ -112,7 +112,7 @@ export function TerminalView(props: {
 
     setState({ status: 'connecting', exitCode: null, reason: '' })
 
-    // F35-2:握手期取消——F32-P3 的 signal 能力只接了 execCapture 系,本路径在途拨号
+    // 握手期取消—— 的 signal 能力只接了 execCapture 系,本路径在途拨号
     // (≤90s)切页,disposed 门要等拨号完成才生效:容器里命令照起跑=幽灵 exec 会话
     const ac = new AbortController()
     void execPod(cluster, ns, pod, container, { command, signal: ac.signal })
@@ -122,7 +122,7 @@ export function TerminalView(props: {
           return
         }
         handle = h
-        // disposed 门（Q1#8）：deps 变化重建 pane 时旧会话的 exit/output 帧不得谎报新会话状态
+        // disposed 门：deps 变化重建 pane 时旧会话的 exit/output 帧不得谎报新会话状态
         h.onOutput(chunk => {
           if (disposed) return
           term.write(chunk)
@@ -157,7 +157,7 @@ export function TerminalView(props: {
 
     return () => {
       disposed = true
-      ac.abort() // F35-2:掐断 CONNECTING 中的拨号(handle 还没拿到,close 无从下手)
+      ac.abort() // 掐断 CONNECTING 中的拨号(handle 还没拿到,close 无从下手)
       ro.disconnect()
       handle?.close()
       handle = null

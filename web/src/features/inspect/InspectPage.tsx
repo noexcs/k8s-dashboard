@@ -29,7 +29,7 @@ import { askAi } from '@/features/ai/askBus'
 interface Entry {
   ns?: string
   name?: string
-  /** CronJob 派生 Job 的实例名；name 已归一到 owner CronJob 名（F4-P2 键归一，逐实例 ack 追不上排程） */
+  /** CronJob 派生 Job 的实例名；name 已归一到 owner CronJob 名（键归一，逐实例 ack 追不上排程） */
   instance?: string
   kind?: string
   /** 后端 findingKey 产出的处置键单一真源（前端 dispKey 仅为旧报告兜底） */
@@ -95,10 +95,10 @@ export const dispKey = (sectionId: string, e: Entry): string =>
 /** diff 键 `section/ns/kind/name` → 详情路由（kind 缺段解析不出即纯文本） */
 export function diffKeyRoute(key: string, cluster: string): string | null {
   const [section, ns, kind, ...rest] = key.split('/')
-  // F42-P2:warning-events 段键尾带 `|reason`(findingKey 同构设计)——reason 是处置
+  // warning-events 段键尾带 `|reason`(findingKey 同构设计)——reason 是处置
   // 粒度不是名字的一部分,原样入路由拿 "name|BackOff" 去 GET 必 404
   const name = (section === 'warning-events' ? rest.join('/').split('|')[0] : rest.join('/'))
-  // F6-P3:CronJob 派生 Job 的键名已归一为 owner 名(实例名不在键里)——按 Job 路由
+  // CronJob 派生 Job 的键名已归一为 owner 名(实例名不在键里)——按 Job 路由
   // 会 404/撞同名无关对象;这两段的差异名单不产路由(纯文本),行内链接另有 instance
   if (section === 'failed-jobs' || section === 'running-jobs') return null
   const k = kind || SECTIONS[section]?.kind
@@ -113,7 +113,7 @@ export function InspectPage() {
   // 巡检是昂贵动作：不自动跑，首屏空态按「开始巡检」；rerun 换 nonce
   const [sp, setSp] = useSearchParams()
   // 切集群 = 回到「未开始」：巡检昂贵是本页自设前提，路由原地换 cluster 不得静默触发新集群全量扫描。
-  // started/viewOld 必须渲染期按集群派生（F2Web P2）：复位 effect 在 commit 之后才跑，
+  // started/viewOld 必须渲染期按集群派生：复位 effect 在 commit 之后才跑，
   // 同帧 useQuery 已用旧 started=true + 新 cluster key 发出全量扫描，setStarted(false) 收不回在途请求
   const [nonce, setNonce] = useState(0)
   const [startedFor, setStartedFor] = useState<string | null>(null)
@@ -131,19 +131,19 @@ export function InspectPage() {
     enabled: started,
     retry: 0,
     // rerun 换 key 时保留旧报告占位：否则「巡检中」这段最长等待恰恰全白。
-    // F25-P2:占位只许在同簇 nonce 档之间继承——keepPreviousData 无差别保留
+    // 占位只许在同簇 nonce 档之间继承——keepPreviousData 无差别保留
     // 让切到 B 屏整幅显示 A 的报告,exportMd 内容 A 文件名 B,saveHandover 更把
     // A 的结论 POST 成 B 名下台账(审计/深链全污染)
     placeholderData: (prev, prevQ) => (prevQ?.queryKey[1] === cluster ? prev : undefined),
-    // F25-P2/F26-P2/F27-P2:扫描只由显式 run()/新 nonce key 触发。上一版只加
+    // /扫描只由显式 run()/新 nonce key 触发。上一版只加
     // staleTime:Infinity——它挡不住 gcTime(默认 5min)后的返簇:在 B 停留超 gcTime,
     // A 档缓存条目被回收,切回 A 时 startedFor 仍为 'A' 使 enabled=true、新档无数据
     // 必 stale,无任何点击重发全量扫描(锁定版 query-core 5.108.4 复刻页面 options
-    // 实测返簇 1→2 次)。曾考虑 cluster effect 里 setStartedFor(null)——F2Web P2
+    // 实测返簇 1→2 次)。曾考虑 cluster effect 里 setStartedFor(null)—— P2
     // 已证伪:effect 晚于同帧 observer.setOptions,收不回在途请求。改 gcTime:Infinity
     // 让本档永不回收:条目+数据长存 ⇒ shouldFetchOptionally 恒 false。
     // 代价=每集群一份报告驻留内存(仅显式跑过的集群,数 KB/份,可接受)。
-    // F28-P3 残余如实标注(锁版实跑):首跑【失败】的档 dataUpdatedAt=0 恒 stale,
+    // 首跑【失败】的档 dataUpdatedAt=0 恒 stale,
     // 拦不住返簇自动重发(1→2 次)——语义等同「失败扫描的自动重试」,且仅限该簇
     // 从未成功的窗口;options 层无解(错误支 shouldFetchOptionally 不看 staleTime),
     // 不再宣称全闭环
@@ -212,7 +212,7 @@ export function InspectPage() {
   const dispTs = new Map(dispList.map((d) => [d.key, d.ts]))
   // ignored 那一跳自动摊开备注弹层（默认摊开、允许跳过——必填会赶走用户）
   const [notePrompt, setNotePrompt] = useState<string | null>(null)
-  // F42-P2:切集群复位三项——挪到各 setter 声明之后(旧位置在 hideAcked/recurOnly/
+  // 切集群复位三项——挪到各 setter 声明之后(旧位置在 hideAcked/recurOnly/
   // notePrompt 初始化前被本闭包读取,oxlint react(immutability) error 级命中)
   useEffect(() => {
     setRecurOnly(false)
@@ -236,7 +236,7 @@ export function InspectPage() {
   const mark = (key: string, state: DispState | 'none', note?: string) => {
     // 乐观改本地缓存：处置是小写高频动作，等 RTT 会连点错位
     queryClient.setQueryData<{ items: { key: string; state: DispState; note?: string; ts?: string }[] }>(['dispositions', cluster], (old) => ({
-      // ts 必须带上（F2Web P3）：dispTsMap/复发判定读 d.ts 比对报告时间，乐观项缺 ts
+      // ts 必须带上：dispTsMap/复发判定读 d.ts 比对报告时间，乐观项缺 ts
       // 徽章时间丢失且「处置后又被扫出⇒复发」恒不触发，成功路径无 invalidate、错态持续到下次进页
       items: state === 'none' ? (old?.items ?? []).filter((i) => i.key !== key) : [...(old?.items ?? []).filter((i) => i.key !== key), { key, state, note, ts: new Date().toISOString() }],
     }))
@@ -307,7 +307,7 @@ export function InspectPage() {
     try {
       auditItems = (await aiGet<{ items?: AuditLite[] }>('/audit', { limit: '300', cluster: cluster ?? '', since: winSince })).items ?? []
     } catch {
-      // 审计取数失败不拦导出，但必须标注（Q1#5）：整段静默缺失 = 文档头「窗口完整」谎报「本班零变更」
+      // 审计取数失败不拦导出，但必须标注：整段静默缺失 = 文档头「窗口完整」谎报「本班零变更」
       auditFailed = true
     }
     // 窗口标注写进接收人手里的那份文件：无标注=接收方无从知道覆盖面。
@@ -320,7 +320,7 @@ export function InspectPage() {
       ...(snapGap > 2 * 60_000 ? [`> ${tf('inspect:mdSnapshot', { time: shortTime(report.generatedAt) })}`] : []),
       '',
     ]
-    // F19-A:降级维度声明必须随文档带走——缺段声明缺席=残缺快照被接收方当完整账
+    // -A:降级维度声明必须随文档带走——缺段声明缺席=残缺快照被接收方当完整账
     // (mdAuditFail/mdSnapshot 同款纪律;degraded 段 entries 恒空,findings 循环不显示)
     for (const n of report.notes ?? []) lines.push(`> ⚠ ${n}`)
     if ((report.notes ?? []).length > 0) lines.push('')
@@ -330,8 +330,8 @@ export function InspectPage() {
       for (const e of f.entries ?? []) {
         const st = dispMap.get(e.key ?? dispKey(f.id, e))
         const markSuffix = st ? ` [${st === 'acked' ? t('inspect:acked') : t('inspect:ignored')}${dispNote.get(e.key ?? dispKey(f.id, e)) ? `: ${dispNote.get(e.key ?? dispKey(f.id, e))}` : ''}]` : ''
-        // F5-P3:交班包保留实例名——name 已归一为 CronJob 名,不拼 instance 则多实例导出
-        // 三行同名,F4 前写 etl/etl-28930 的信息量退化了
+        // 交班包保留实例名——name 已归一为 CronJob 名,不拼 instance 则多实例导出
+        // 三行同名， 前写 etl/etl-28930 的信息量退化了
         lines.push(`- ${e.ns ? `${e.ns}/` : ''}${e.name}${e.instance ? ` (${e.instance})` : ''} ${Object.values(Object.fromEntries((SECTIONS[f.id]?.cols ?? []).map(([k]) => [k, e[k]]) ?? []))}`.trim() + markSuffix)
       }
       lines.push('')
@@ -363,7 +363,7 @@ export function InspectPage() {
         lines.push('')
       }
     } catch {
-      pendingFailed = true // 不阻断导出，但缺段必须标注——同 auditFailed（Q1#5）
+      pendingFailed = true // 不阻断导出，但缺段必须标注——同 auditFailed
     }
     if (pendingFailed) lines.push(`## ${t('inspect:pendingSection')}`, `> ${t('inspect:mdPendingFail')}`, '')
     return { md: lines.join('\n'), winLabel }
@@ -372,7 +372,7 @@ export function InspectPage() {
   const exportMd = async () => {
     const built = await buildMd()
     if (!built || !report) return
-    // F31-P7:延迟 revoke 统一走 downloadBlob
+    // 延迟 revoke 统一走 downloadBlob
     downloadBlob(`inspect-${cluster}-${report.generatedAt.slice(0, 16)}.md`, new Blob([built.md], { type: 'text/markdown' }))
   }
 
@@ -407,7 +407,7 @@ export function InspectPage() {
       } catch { /* 浏览器拒绝写入：走手动复制态 */ }
       setLinkCopied(copied)
       setSavedLink(link)
-      // F42-P3:落盘成功不刷新「最近交接」弹层——staleTime 30s 内仍列旧账且无手动
+      // 落盘成功不刷新「最近交接」弹层——staleTime 30s 内仍列旧账且无手动
       // 刷新口,交班人看不见自己刚交出去的班。saveHandover 的 label「已更新」落空
       void queryClient.invalidateQueries({ queryKey: ['handover-list', cluster] })
     } catch (e) {
@@ -437,7 +437,7 @@ export function InspectPage() {
     setNonce((n) => n + 1)
   }
   // 落地参数统一消费（两个 effect 各删各的会基于同一旧 sp 互相覆盖）：
-  // (F23-P3:曾消费 ?run=1 并注释称首页 CTA 携带——全仓零生产者,首页决策是
+  // (曾消费 ?run=1 并注释称首页 CTA 携带——全仓零生产者,首页决策是
   // 读档不强制重扫(DashboardPage :743);死分支与谎言注释一并删)
   // ?view=latest=读最近落盘报告（读档不是扫描）；?focus=<处置键>=摊开该行备注（复发直达「当初为什么」）
   useEffect(() => {
@@ -499,7 +499,7 @@ export function InspectPage() {
               </Popover>
             )}
             {(diff.added ?? []).length === 0 && (diff.resolved ?? []).length === 0 && (report?.degradedSections?.length ?? 0) === 0 && (
-              // F19-B:有降级段时「与上次一致」覆盖没读到的维度——假安心,不说
+              // -B:有降级段时「与上次一致」覆盖没读到的维度——假安心,不说
               <span className="text-muted-foreground">{t('inspect:sameAsLast')}</span>
             )}
           </span>
@@ -589,7 +589,7 @@ export function InspectPage() {
                       <span className="shrink-0 font-mono text-muted-foreground tabular-nums">{shortTime(h.ts)}</span>
                       <span className="min-w-0 flex-1 truncate text-muted-foreground">{h.window ?? ''}{h.actor ? ` · ${h.actor}` : ''}</span>
                       {h.ackedTs ? <Badge variant="outline" className="shrink-0 border-positive/40 text-positive">{t('inspect:handoverAckShort')}</Badge> : h.ackUnknown ? (
-                        // F42-P3:服务端对回写上线前旧档给 ackUnknown=无证据可判——
+                        // 服务端对回写上线前旧档给 ackUnknown=无证据可判——
                         // 渲「待接班」caution 色冤枉已接班的班(交接班纪律:证据 > 猜测)
                         <span className="shrink-0 text-[11px] text-muted-foreground" title={t('inspect:handoverAckUnknown')}>—</span>
                       ) : <span className="shrink-0 text-[11px] text-caution">{t('inspect:handoverPendingAck')}</span>}
@@ -740,7 +740,7 @@ export function InspectPage() {
               return !(hideAcked && dispMap.get(k) === 'acked' && !diff?.added.includes(k) && !staleClaimKeys.has(k))
             })
             // 批量 ack 纳回「认领已作废」的旧 acked：它们首页口径就是待办，不能因旧结论免掉
-            // F5-P2:归一键下同 CronJob 多条目同键——Set 去重,「批量认领 N」不虚高、
+            // 归一键下同 CronJob 多条目同键——Set 去重,「批量认领 N」不虚高、
             // 回车不再对同一键连发多次 POST /ai/disposition
             const batchKeys = [...new Set(clean.filter((e) => { const k = e.key ?? dispKey(f.id, e); return dispMap.get(k) !== 'acked' || staleClaimKeys.has(k) }).map((e) => e.key ?? dispKey(f.id, e)))]
             // 部分隐藏也要留痕：徽章 30→29 若无 −N 注脚，「被隐藏」与「异常消失」在账面上无从区分
@@ -770,7 +770,7 @@ export function InspectPage() {
                 <CardContent className="max-h-64 space-y-1 overflow-auto">
                   {clean.length === 0 && (
                     // 「全部被隐藏」≠「本来无异常」：值班语义相反,不许把 30 项已处置显示成正常
-                    // F19-B:降级段同理「读不到」≠「正常」——后端 degradedSections 点名,
+                    // -B:降级段同理「读不到」≠「正常」——后端 degradedSections 点名,
                     // 空条目渲染 caution 而非 secOk(与页底「部分维度不可用」脚注同口径)
                     entries.length > 0
                       ? <div className="text-[13px] text-muted-foreground">{tf('inspect:secHidden', { n: entries.length - clean.length })}</div>
@@ -782,7 +782,7 @@ export function InspectPage() {
                     // 处置接缝：详情链接 + 处置状态 + 问 AI；键与后端 findingKey 同构
                     const kind = entryKind(f.id, e)
                     const def = kind && Object.hasOwn(RESOURCE_MAP, kind) ? RESOURCE_MAP[kind] : undefined
-                    // F5-P2:CronJob 归一条目 name=owner 名而 kind=Job——路由按实例名才指得回
+                    // CronJob 归一条目 name=owner 名而 kind=Job——路由按实例名才指得回
                     // 真 Job(按归一名 404;若恰有同名无关 Job 更会静默跳错对象)
                     const routeName = e.instance ?? e.name
                     const link = def && routeName ? detailRoute(def, cluster ?? '', e.ns ?? 'cluster', routeName) : null
@@ -794,7 +794,7 @@ export function InspectPage() {
                     const hasCause = f.id === 'unready-workloads'
                     return (
                       <div
-                        // F5-P2:归一键下同 CronJob 多个失败 Job 键完全相同——React key
+                        // 归一键下同 CronJob 多个失败 Job 键完全相同——React key
                         // 直用处置键会兄弟重复(dev 告警、重排时行状态错位复用)
                         key={`${key}#${e.instance ?? ''}#${ei}`}
                         data-focuskey={key}
@@ -806,8 +806,8 @@ export function InspectPage() {
                             <NavLink to={link} className="min-w-0 truncate font-mono text-xs hover:underline" title={`${e.ns ?? ''}/${e.name}${e.instance ? ` · ${e.instance}` : ''}`}>
                               {e.ns ? <span className="text-muted-foreground">{e.ns}/</span> : null}
                               {e.name}
-                              {/* CronJob 归一键旁注实例名：处置跟 CronJob 走，取证要看得见具体哪次跑挂（F4 双域同步） */}
-                              {/* F5-P3:truncate 下旁注最先被 ellipsis 吃掉,title 必须带 instance 才补得回 */}
+                              {/* CronJob 归一键旁注实例名：处置跟 CronJob 走，取证要看得见具体哪次跑挂（双域同步） */}
+                              {/* truncate 下旁注最先被 ellipsis 吃掉,title 必须带 instance 才补得回 */}
                               {e.instance ? <span className="text-muted-foreground"> · {e.instance}</span> : null}
                             </NavLink>
                           ) : (
@@ -1034,7 +1034,7 @@ function DiffList({ keys, cluster, audit, generatedAt, prevGeneratedAt, dispKeys
         {keys.map((k) => {
           const route = diffKeyRoute(k, cluster)
           const [section, ns, kind, ...rest] = k.split('/')
-          // F42-P2:归因 join 用对象名,与路由同源剥 |reason——audit.name 不含 reason,
+          // 归因 join 用对象名,与路由同源剥 |reason——audit.name 不含 reason,
           // 原样比对时 warning-events 行「疑似关联变更」永远 join 不上(恢复事件归因缺失)
           const name = section === 'warning-events' ? rest.join('/').split('|')[0] : rest.join('/')
           const kKind = kind || SECTIONS[section]?.kind

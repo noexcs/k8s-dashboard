@@ -123,7 +123,7 @@ async function withTimeout(ms: number): Promise<{ signal: AbortSignal; dispose: 
 
 async function req<T>(cluster: string, path: string, init?: RequestInit, outer?: AbortSignal): Promise<T> {
   const { signal, dispose, abort } = await withTimeout(BASE_TIMEOUT_MS)
-  // F29-P3:调用方 signal 必须接进 fetch——waitForAction 注释承诺「abort 即刻退出」,
+  // 调用方 signal 必须接进 fetch——waitForAction 注释承诺「abort 即刻退出」,
   // 但 req 独用内部超时信号:abort 落在 in-flight 轮询时 fetch 要等自身 ≤120s 落定、
   // 已-aborted signal 上的 sleep 监听又永不触发,关弹窗后连接被占最长 ~2min。
   // 手动串联不用 AbortSignal.any(Safari<17.4 无)
@@ -357,7 +357,7 @@ function actionStatus(cluster: string, name: string, action: HelmAction, namespa
 /**
  * 轮询 actionStatus 直到 success/failed（或超时）。
  * 3s 间隔；timeoutMs 内未完成 reject；signal abort 即刻退出
- * （Q1#9：此前无取消面——关页/关弹窗后仍 3s×100 打满 5 分钟）。
+ * 。
  */
 export async function waitForAction(
   cluster: string,

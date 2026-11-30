@@ -182,7 +182,7 @@ export function PodsListPage() {
     bump(t => t + 1)
   }
 
-  // forbidden 必须消费（F2Web P2，同 EventsPage）：有 list 无 watch 时 watch 被 403 停重连，
+  // forbidden 必须消费（P2，同 EventsPage）：有 list 无 watch 时 watch 被 403 停重连，
   // 不显示停更标记则静止的「同步于」伪装活数据
   const { items, lastSync, reconnecting, forbidden, error } = useWatch<Pod>({
     cluster: cluster!,
@@ -289,7 +289,7 @@ export function PodsListPage() {
       },
       {
         key: 'usage', label: 'res:colUsage', width: '104px', align: 'right',
-        // N2：按内存字节数可排序；无指标按 0 参与排序（降序=真顶用量的排最前、
+        // 按内存字节数可排序；无指标按 0 参与排序（降序=真顶用量的排最前、
         // 无指标的沉底，cell 仍显 '-'），单元格显示不受 value 影响；
         // 表头 tooltip 交代「3m · 39.2Mi」是什么口径（ResourceDataTable 消费 col.tip）
         value: p => usageMap.get(`${p.metadata.namespace}/${p.metadata.name}`)?.mem ?? 0,

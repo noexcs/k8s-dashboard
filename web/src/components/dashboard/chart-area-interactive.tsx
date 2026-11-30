@@ -141,7 +141,7 @@ export function ClusterTrendChart({
           <ToggleGroup
             type="single"
             value={timeRange}
-            // F15-P3:Radix 单选型再点激活项回调 ""(onItemDeactivate)——空值直灌
+            // Radix 单选型再点激活项回调 ""(onItemDeactivate)——空值直灌
             // state 让 RANGE_MINUTES[""]→NaN 窗口,已有采样被「采样中」骨架吞掉
             // (DashboardPage 同款控件有守卫,此处拷贝漏抄)
             onValueChange={v => v && setTimeRange(v)}

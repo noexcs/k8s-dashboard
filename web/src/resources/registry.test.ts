@@ -57,7 +57,7 @@ describe('kindIconFor', () => {
   })
 })
 
-// F15-P2:深链解码值段级编码(穿越防线)
+// 深链解码值段级编码(穿越防线)
 describe('itemPath/listPath 段级编码', () => {
   const dep = { group: 'apps', version: 'v1', resource: 'deployments', scope: 'namespaced' } as const
   it('合法 RFC1123 名编码为 no-op', () => {

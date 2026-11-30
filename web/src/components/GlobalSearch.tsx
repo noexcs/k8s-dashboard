@@ -61,9 +61,9 @@ function parseQuery(raw: string): { kind: string | null; term: string } {
   const s = raw.trim()
   const m = /^(\S+)\s(.*)$/.exec(s)
   if (m) {
-    // F32-P3:KIND_ALIASES 是纯字面量表——输入 'constructor'/'toString' 等前缀命中
+    // KIND_ALIASES 是纯字面量表——输入 'constructor'/'toString' 等前缀命中
     // Object.prototype 成员(truthy)→「命中别名」判据失真,搜索对全部 kind 过滤成空,
-    // 把「查不了」演成「没有」(同 F30/F31 查表纪律)
+    // 把「查不了」演成「没有」(同  查表纪律)
     const aliasKey = m[1].toLowerCase()
     const kind = Object.hasOwn(KIND_ALIASES, aliasKey) ? KIND_ALIASES[aliasKey] : undefined
     if (kind) return { kind, term: m[2].trim() }
@@ -83,7 +83,7 @@ interface KindResult {
   def: AnyResourceDef
   items: K8sObject[]
   ok: boolean
-  /** 该 kind 返回条数触到 limit=500（F3-P3）：结果有盲区，「未找到」不许说满 */
+  /** 该 kind 返回条数触到 limit=500：结果有盲区，「未找到」不许说满 */
   truncated?: boolean
 }
 
@@ -137,7 +137,7 @@ export function GlobalSearch() {
   const labelSel = minLen ? labelSelectorOf(parseQuery(q).term) : null
   const { data, isLoading } = useQuery({
     queryKey: ['global-search', cluster, labelSel],
-    // F25-P2:接注入 signal 并透传给 list——此前 12 kind × 500 的扇出对
+    // 接注入 signal 并透传给 list——此前 12 kind × 500 的扇出对
     // labelSel 每个按键全量重发且一个不取消,HTTP/1.1 同源 6 连接被积压吃满,
     // 界面假死数秒(连本搜索自己的新请求都排在自己旧请求后面)
     queryFn: async ({ signal }): Promise<KindResult[]> => {
@@ -164,7 +164,7 @@ export function GlobalSearch() {
     for (const m of favs) {
       const [kind, ns, ...rest] = m.split('/')
       const name = rest.join('/')
-      // F35-4:kind 来自 localStorage 原文,裸查命中原型成员(truthy)→渲染
+      // kind 来自 localStorage 原文,裸查命中原型成员(truthy)→渲染
       // kindLabel=undefined 可点行→detailRoute 拼 /r/undefined 垃圾路由(同族第四次,范式同 site-header)
       const def = Object.hasOwn(RESOURCE_MAP, kind) ? RESOURCE_MAP[kind] : undefined
       if (def) out.push({ key: m, kind, kindLabel: def.label, name, ns, def })

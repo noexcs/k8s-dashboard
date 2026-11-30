@@ -12,7 +12,7 @@ import { useT } from "@/i18n"
 // 标题行 = [换行切换][下载][复制]；wrap 状态由调用方传给 CodeBlockContent。
 
 function download(value: string, filename: string) {
-  // F31-P7:延迟 revoke 统一走 downloadBlob
+  // 延迟 revoke 统一走 downloadBlob
   downloadBlob(filename, new Blob([value], { type: "text/plain" }))
 }
 

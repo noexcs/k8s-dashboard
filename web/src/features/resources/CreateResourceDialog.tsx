@@ -101,7 +101,7 @@ const JOB_SYSTEM_LABELS = ['controller-uid', 'job-name', 'batch.kubernetes.io/co
 export function stripForClone(obj: Record<string, unknown>, newName?: string): string {
   const o: Record<string, unknown> = { ...obj }
   delete o.status
-  // F23-P3:曾对 o.spec(与 obj 同一对象)原地 delete 注解——穿改调用方持有的
+  // 曾对 o.spec(与 obj 同一对象)原地 delete 注解——穿改调用方持有的
   // react-query 缓存本体,且 cloneYaml 在详情页渲染期 eager 执行,打开详情即
   // 污染缓存。spec/template/metadata/annotations 链逐级浅拷再删,
   // 与下方 Job 分支「绝不改调用方源对象」同款纪律
@@ -211,11 +211,11 @@ export function CreateResourceDialog({
   const t = useT()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  // 克隆态标题（P2-①）：预填源同名呈现在标题上，用户不用滚进 YAML 找 -copy 后缀
+  // 克隆态标题：预填源同名呈现在标题上，用户不用滚进 YAML 找 -copy 后缀
   const dialogTitle = cloneSource
     ? tf('res:cloneTitle', { ref: `${cloneSource.kind}/${cloneSource.name}` })
     : t('res:createTitle')
-  // F23-P3:曾对无模板 kind(CRD 全部/EndpointSlice)回落 ConfigMap 预填——
+  // 曾对无模板 kind(CRD 全部/EndpointSlice)回落 ConfigMap 预填——
   // 编辑器谎称 kind: ConfigMap,「存为模板」也归错类;空编辑器才是诚实态
   const [text, setText] = useState(initialText ?? '')
   const [busy, setBusy] = useState(false)
@@ -226,7 +226,7 @@ export function CreateResourceDialog({
   // 删除确认（AlertDialog 目标）
   const [pendingDelete, setPendingDelete] = useState<{ kind: string; name: string } | null>(null)
   // 克隆：每次打开都用最新源对象 YAML 覆盖（同页克隆不同资源时 text 不残留）
-  // F42-P2:曾在 initialText 任意变化时灌回——克隆态弹窗被无关 re-render 重挂时,
+  // 曾在 initialText 任意变化时灌回——克隆态弹窗被无关 re-render 重挂时,
   // 用户已改的名字/镜像被原始 YAML 吞掉（watch 更新→宿主重渲染→initialText 新引用）。
   // 只在 open false→true 沿灌一次
   const prevOpenRef = useRef(false)
@@ -280,7 +280,7 @@ export function CreateResourceDialog({
 
   const submit = async () => {
     setBusy(true)
-    // 声明在 try 外：catch 分支要报已建/已覆盖条数（作用域必须覆盖,F19-C 同 createdN）
+    // 声明在 try 外：catch 分支要报已建/已覆盖条数（作用域必须覆盖，-C 同 createdN）
     let createdN = 0
     let updatedN = 0
     try {
@@ -299,7 +299,7 @@ export function CreateResourceDialog({
           firstHref ??= detailRoute(def, cluster, useNs, created.metadata.name)
         } catch (e) {
           // 已存在 → 就地 PUT：取服务端最新 resourceVersion 过乐观锁。注意这是整体替换
-          // （非 SSA 字段合并），文案与审计名如实（F3-P3：曾标 kubectl apply 语义，
+          // （非 SSA 字段合并），文案与审计名如实（曾标 kubectl apply 语义，
           // 文档没写的字段如 replicas 会被静默打回默认值）
           if (!(e instanceof ApiError) || e.status !== 409) throw e
           const cur = await get<K8sObject>(cluster, itemHref)
@@ -309,7 +309,7 @@ export function CreateResourceDialog({
         }
       }
       toast.success(tf(updatedN ? 'res:applySuccess' : 'res:createSuccess', { n: createdN, m: updatedN }))
-      // F42-P3:409→PUT 覆盖成功也是数据变更——同文件 POST 成功后进 detail 有失效
+      // 409→PUT 覆盖成功也是数据变更——同文件 POST 成功后进 detail 有失效
       // 链路(YamlTab useQuery 挂载重取),但覆盖后 navigate 到**详情**时 YAML tab
       // 的 ['yaml',cluster,href] 缓存仍是覆盖前旧档,用户点开 YAML 看到旧 spec
       if (firstHref) queryClient.invalidateQueries({ queryKey: ['yaml', cluster] })
@@ -317,9 +317,9 @@ export function CreateResourceDialog({
       if (firstHref) navigate(firstHref)
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
-      // 中途失败不许谎报「整批未建」（F2Web P3）：前面成功的文档已落地,只报最后一条错误
+      // 中途失败不许谎报「整批未建」：前面成功的文档已落地,只报最后一条错误
       // 会让用户以为零副作用而直接重跑→409;如实报已建条数（drainPartial 同款口径）。
-      // F19-C:updated 半边同罪——409→PUT 整体覆盖也是已落地副作用(replicas 等字段
+      // -C:updated 半边同罪——409→PUT 整体覆盖也是已落地副作用(replicas 等字段
       // 可能已被打回),旧式只数 createdN,「全更新后失败」被报成零副作用
       toast.error(createdN + updatedN > 0 ? tf('res:applyPartialFail', { c: createdN, m: updatedN, msg }) : msg)
     } finally {

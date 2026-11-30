@@ -113,17 +113,17 @@ function decodeText(raw: string): { text: string; bytes: number } | { bytes: num
     // U+FFFD（非法 UTF-8 序列）+ 除 \t\n\r 外的 C0/C1 控制字符
     if (cp === 0xfffd || (cp < 32 && cp !== 9 && cp !== 10 && cp !== 13) || (cp >= 0x7f && cp <= 0x9f)) bad++
   }
-  // F5-P3:分块重写时曾删掉双条件闸,往返校验不覆盖它——无损 UTF-8 的控制字符流
+  // 分块重写时曾删掉双条件闸,往返校验不覆盖它——无损 UTF-8 的控制字符流
   // (0x0D 被 textarea 归一成 LF,保存即静默改写原字节)从只读转成可编辑。恢复于往返校验之前
   if (bad >= 3 && bad / text.length > 0.1) return { bytes: buf.length }
-  // F6-P2:CR 不进 bad 计数(合法文本组件常有 CRLF),往返校验也过——但 textarea 的
+  // CR 不进 bad 计数(合法文本组件常有 CRLF),往返校验也过——但 textarea 的
   // value 净化把 CR/CRLF 归一成 LF,编辑弹窗「不动内容直接保存」即静默抹掉所有 \r。
   // 含 CR 的值转只读行(raw 原样带过),注释点名的场景到这里才算真覆盖
   if (text.includes('\r')) return { bytes: buf.length }
-  // 往返校验兜底（F3-P3）：1-2 个坏字节的短值过得了双条件，但解码已损失——
+  // 往返校验兜底：1-2 个坏字节的短值过得了双条件，但解码已损失——
   // 保存走 stringData 重新编码，原字节被 U+FFFD 改写（下次以 Pod 拉取认证失败才暴露）。
   // 重新编码与原 base64 不一致 ⇒ 有损 ⇒ 转只读行（raw 原样带过，绝不重新编码）。
-  // 分块累积（F4-P2）：整体 String.fromCharCode(...bytes) 在 >~120KB 值上爆
+  // 分块累积：整体 String.fromCharCode(...bytes) 在 >~120KB 值上爆
   // RangeError（实参上限），点「编辑」直接静默失效；分块口径同 api/exec.ts:107
   const bytes = new TextEncoder().encode(text)
   let bin2 = ''
@@ -146,8 +146,8 @@ function parseObj(kind: 'ConfigMap' | 'Secret', obj: Record<string, unknown>): {
     return { key, raw, bytes }
   })
   if (kind === 'ConfigMap') {
-    // F23-P3:含 CR 的值转只读行——textarea 值净化把 CRLF 归一成 LF,编辑后
-    // 保存静默抹掉 \r(Windows 作者配置常见);口径同 Secret 路径 F6-P2,
+    // 含 CR 的值转只读行——textarea 值净化把 CRLF 归一成 LF,编辑后
+    // 保存静默抹掉 \r(Windows 作者配置常见);口径同 Secret 路径 ,
     // raw=明文原样带回(buildBody 合回 data)
     const rows: KvRow[] = []
     const roData: RoRow[] = []
@@ -185,15 +185,15 @@ function buildBody(
 ): Record<string, unknown> {
   const body: Record<string, unknown> = { ...base }
   const editable = rows.map(r => ({ key: r.key.trim(), value: r.value })).filter(r => !(r.key === '' && r.value === '')) // 全空行 = 占位行，跳过
-  // F31-P3:null 原型——键名恰为 '__proto__' 时 {} 表的赋值命中 Object.prototype setter
+  // null 原型——键名恰为 '__proto__' 时 {} 表的赋值命中 Object.prototype setter
   // 被静默丢弃(ConfigMap 键规则允许该名字),PUT 整体替换=该键真删且无报错。
-  // F24-P2 修了 hasOwn 读侧,这是赋值写侧的另一半
+  //  修了 hasOwn 读侧,这是赋值写侧的另一半
   const data: Record<string, string> = Object.create(null)
   for (const r of editable) data[r.key] = r.value
   if (kind === 'ConfigMap') {
     // data 由表单完全表达：有行或原本就有 data（表达「清空」意图）才写；stringData 从不写
-    // F23-P3:只读的 CR 值原样合回(键不覆盖用户编辑行),否则编辑保存即丢行
-    // F24-P2:裸 in 命中 Object.prototype——键名恰为 constructor/toString 等的
+    // 只读的 CR 值原样合回(键不覆盖用户编辑行),否则编辑保存即丢行
+    // 裸 in 命中 Object.prototype——键名恰为 constructor/toString 等的
     // CR 值行合回被跳过,PUT 整体替换=该键静默删除(比原缺陷更重);hasOwn 同
     // ca9cf7f format.ts 堵 '1constructor' 的纪律
     for (const r of roData) if (!Object.hasOwn(data, r.key)) data[r.key] = r.raw
@@ -259,7 +259,7 @@ export function KeyValueEditor({
     setRows(parsed.rows)
     setRoData(parsed.roData)
     setRoBinary(parsed.roBinary)
-    // 乐观锁凭据=表单数据所属版本的 RV（F3-P2）：save 时现取的最新 RV 会让 PUT 永远成功，
+    // 乐观锁凭据=表单数据所属版本的 RV：save 时现取的最新 RV 会让 PUT 永远成功，
     // 并发编辑的后写者静默回退先写者的键，isConflict 分支不可达
     baseRvRef.current = (obj.metadata as { resourceVersion?: string } | undefined)?.resourceVersion ?? ''
     setConfirm(false)
@@ -318,7 +318,7 @@ export function KeyValueEditor({
   const { can: canPatchKind } = usePermissions(cluster, restartChecks)
 
   // 串行滚动重启引用方（批量重启同姿势），进度在原 toast 上按 id 原地刷新
-  // F42-P3:在途旗——toast 动作钮无防重入,连点=同批 workload 叠发重启注解
+  // 在途旗——toast 动作钮无防重入,连点=同批 workload 叠发重启注解
   // (每次 PATCH 都推 restartedAt,滚动重启被连环打断);WorkloadActions 用 state busy
   // 挡钮,此处动作钮在 toast 内拿不到 state 投影,用 ref 同效
   const restartBusyRef = useRef(false)

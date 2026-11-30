@@ -90,7 +90,7 @@ export function AIServiceCard() {
   const [testState, setTestState] = useState<'idle' | 'busy' | 'ok' | 'fail'>('idle')
   const [testError, setTestError] = useState('')
   const [testNote, setTestNote] = useState('')
-  // F27-P3:世代闸(同文件 testProvider 的 probeGenRef 先例)——慢 webhook 测试在途时
+  // 世代闸(同文件 testProvider 的 probeGenRef 先例)——慢 webhook 测试在途时
   // 保存新配置,复位后在途 then 曾无条件盖回「发送成功」:新 webhook 顶着上一条
   // 送达结论。每次发起 ++,保存复位也 ++,落笔前比对
   const testGenRef = useRef(0)
@@ -100,9 +100,9 @@ export function AIServiceCard() {
     setTestState('busy')
     try {
       const r = await fetch('/ai/notify-test', { method: 'POST' })
-      // F36-P3:反代 502 HTML 下裸 json() 抛 SyntaxError,红字「Unexpected token」
+      // 反代 502 HTML 下裸 json() 抛 SyntaxError,红字「Unexpected token」
       // 把「服务没起来」指认成「解析出错」(同文件 listItems/cfgQ 已是正确姿势)。
-      // F37-P3:非 2xx 的 JSON 错误体里有服务端病因,优先它,HTML 才落 HTTP 码
+      // 非 2xx 的 JSON 错误体里有服务端病因,优先它,HTML 才落 HTTP 码
       if (!r.ok) {
         const e = await r.json().catch(() => null) as { error?: string } | null
         throw new Error(e?.error ?? `HTTP ${r.status}`)
@@ -128,10 +128,10 @@ export function AIServiceCard() {
     },
     retry: 0,
   })
-  // /ai/config 失败出口（F36-P3）：ai-exec 挂/overrides 坏时,7 枚瓦片曾恒「加载中」、
+  // /ai/config 失败出口：ai-exec 挂/overrides 坏时,7 枚瓦片曾恒「加载中」、
   // 编辑钮灰死、retry:0 不自愈零出口——同屏 /ai/status 横幅诚实「不可达」两套矛盾叙述。
   // 瓦片骨架门 loading→失败落「–」;顶部一条错误行点名病因+重试,不演永久加载。
-  // F37-P0：声明必须紧跟 cfgQ——providersBlock(:821) 在渲染期就调 field()/keyField(),
+  // 声明必须紧跟 cfgQ——providersBlock(:821) 在渲染期就调 field()/keyField(),
   // 曾把本常量留在其后 → 首帧 data 必 undefined 读 TDZ 变量 ReferenceError,
   // 整设置页冷开即崩进 ErrorBoundary(tsc/vitest/curl 全绿,真渲染才抓得到)
   const cfgFail = cfgQ.isError && !cfgQ.data
@@ -183,7 +183,7 @@ export function AIServiceCard() {
         return { ...old, [key]: { ...old[key], value: key === 'inspectIntervalMin' ? Number(draft) : draft, overridden: true } }
       })
       // 测试按钮/提示跨配置存活=说谎：换了 webhook 还挂着上一条送达结论
-      // F28-P3:必须同步作废在途测试(注释先于代码存在的空洞,本轮补实)——
+      // 必须同步作废在途测试(注释先于代码存在的空洞,本轮补实)——
       // 慢 webhook 测试在途时保存,旧在途 resolve 会盖回「发送成功」
       testGenRef.current += 1
       setTestState('idle')
@@ -217,7 +217,7 @@ export function AIServiceCard() {
         void cfgQ.refetch()
         // 模型/网关还原同样改运行时状态——横幅上的「模型数」不刷会留着已消失的覆盖值
         void q.refetch()
-        // F29-P3:「换 webhook 必清测试结论」不变量(saveCfg/F28 同款)对还原路径
+        // 「换 webhook 必清测试结论」不变量(saveCfg/同款)对还原路径
         // 同样成立——还原 notifyWebhookUrl 后瓦上曾继续挂旧通道的「发送成功」,
         // 在途测试(resolve 时)照样落笔。仅 webhook 键触发,其余键的送达结论不受影响
         if (key === 'notifyWebhookUrl') {
@@ -255,17 +255,17 @@ export function AIServiceCard() {
   const [provBusy, setProvBusy] = useState(false)
   // 每 provider 一格测试结果（id→态）：全局单态会把 A 的「可用」串显示在 B 行上
   const [pTests, setPTests] = useState<Record<string, { state: 'busy' | 'ok' | 'fail'; err?: string; models?: ProvModel[] }>>({})
-  // 「新增」表单的测试结果槽跨表单残留（F2Web P3）：取消/保存不清，重开空白表单
+  // 「新增」表单的测试结果槽跨表单残留：取消/保存不清，重开空白表单
   // 顶着上次网关的「可用 · N 个模型」——那是另一个 baseUrl 的探测结论
   const clearNewProbe = () => {
-    // F9-P3:清槽同时推进代际号——慢探测在途时取消/保存,晚到结果不得盖回重开的空表单
+    // 清槽同时推进代际号——慢探测在途时取消/保存,晚到结果不得盖回重开的空表单
     probeGenRef.current.new = (probeGenRef.current.new ?? 0) + 1
-    // F36-P3:编辑既有 Provider 改址触发的自动探测写 pTests[id] 槽,取消同样得清——
+    // 编辑既有 Provider 改址触发的自动探测写 pTests[id] 槽,取消同样得清——
     // 曾只剔 'new',行上永久挂着已放弃草稿地址的「可用/失败」结论(假可用漏修、
     // 假失败诱发重填密钥);id 代际同推,晚到落笔被拦
     const editing = provForm?.id
     if (editing) probeGenRef.current[editing] = (probeGenRef.current[editing] ?? 0) + 1
-    // F13-P3:sig 同步作废——只清结果不清 sig,重开表单填同址网关会被去重闸永久静默
+    // sig 同步作废——只清结果不清 sig,重开表单填同址网关会被去重闸永久静默
     // (闭包事件期调用,probeSigRef 彼时已初始化,无 TDZ)
     probeSigRef.current = ''
     setPTests(m => {
@@ -292,7 +292,7 @@ export function AIServiceCard() {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ ...patch, ...actorPatch() }),
     })
-    // F37-P3:95da330 的 r.ok 门曾把非 2xx 一律压成「HTTP 400」——服务端 400 体内是
+    // 95da330 的 r.ok 门曾把非 2xx 一律压成「HTTP 400」——服务端 400 体内是
     // 具体中文病因(「巡检间隔须为 0-1440…」「provider 数量上限 10」…),全被丢掉;
     // 非 JSON 体(反代 502 HTML)才落 HTTP 码
     if (!r.ok) {
@@ -308,7 +308,7 @@ export function AIServiceCard() {
     void q.refetch()
   }
   const testProvider = async (arg: { id?: string; baseUrl: string; apiKey?: string; api: string }, slot: string) => {
-    // F8-P3:同槽位探测可被慢响应晚到覆写（autoProbe 无 busy 门,改址后旧地址的慢探测
+    // 同槽位探测可被慢响应晚到覆写（autoProbe 无 busy 门,改址后旧地址的慢探测
     // 仍会把「可用/失败·N 模型」写回新地址槽）。代际号:只有发起时的最新一代能落笔
     const gen = (probeGenRef.current[slot] ?? 0) + 1
     probeGenRef.current[slot] = gen
@@ -325,7 +325,7 @@ export function AIServiceCard() {
       if (stale()) return d
       setPTests(m => ({ ...m, [slot]: d.ok ? { state: 'ok', models: d.models ?? [] } : { state: 'fail', err: d.error ?? '' } }))
       // 表单态测通且列表还是空的（新建/刚清完）：目录结果直接落列表，一步到位。
-      // 落地必须在 updater 里比对当前地址（F1Web P3）：冷启动网关数秒才回，期间用户改址
+      // 落地必须在 updater 里比对当前地址：冷启动网关数秒才回，期间用户改址
       // 或失败重开表单，晚到的旧结果会把 A 址的模型清单+名称写进 B 址表单（保存即错配）。
       // 外层闭包 provForm 判的是发起时的表单，拦不住晚到写入。
       if (d.ok && (d.models?.length ?? 0) > 0 && provForm && slot === (provForm.id ?? 'new') && provForm.models.length === 0) {
@@ -357,7 +357,7 @@ export function AIServiceCard() {
       return
     }
     const d = await testProvider({ id: f.id, baseUrl, api: f.api, apiKey: f.apiKey === '' && f.hasKey ? '__KEEP__' : f.apiKey }, f.id ?? 'new')
-    // 同样只落给地址未变的表单（F1Web P3）：获取在途用户改址，旧网关目录不许写进新址表单
+    // 同样只落给地址未变的表单：获取在途用户改址，旧网关目录不许写进新址表单
     if (d?.ok && d.models) {
       const prev = new Map(f.models.map(m => [m.id, m]))
       // 网关为准；但目录没报 ctx 时保留同 id 旧条目的元数据（此前获取/手填的信息不丢）
@@ -383,7 +383,7 @@ export function AIServiceCard() {
   }
   // 地址/密钥/格式失焦后自动拉一次模型目录（sig 去重，不重播）；手动「测试连接」保留
   const probeSigRef = useRef('')
-  // F8-P3:每槽位探测代际号,晚到的旧探测不许落笔（见 testProvider）
+  // 每槽位探测代际号,晚到的旧探测不许落笔（见 testProvider）
   const probeGenRef = useRef<Record<string, number>>({})
   const maybeAutoProbe = (f: null | ProvForm) => {
     if (!f) return
@@ -396,7 +396,7 @@ export function AIServiceCard() {
   }
   // 整表替换语义下,基于页面加载时的旧缓存写回会吞掉期间别的页面/操作加的条目
   // （实锤:测试时一条新加 provider 被 stale 表单的保存覆盖丢失）——写前先拉最新。
-  // 拉失败必须中止本次写（Q1#3）：回退 stale 再 PUT = 本函数要防的静默删条目原样复活，
+  // 拉失败必须中止本次写：回退 stale 再 PUT = 本函数要防的静默删条目原样复活，
   // 且 r.ok 未查时 500 的 JSON 错误体也伪装成「空列表」。
   const listItems = async (): Promise<ProviderItem[]> => {
     const r = await fetch('/ai/config')
@@ -439,7 +439,7 @@ export function AIServiceCard() {
       clearNewProbe()
       afterProvChange()
     } catch (e) {
-      // 失败必须可见（Q1#4）：只 try/finally 时网络断=unhandled rejection，UI 零反馈
+      // 失败必须可见：只 try/finally 时网络断=unhandled rejection，UI 零反馈
       setProvErr(e instanceof Error ? e.message : String(e))
     } finally {
       setProvBusy(false)
@@ -700,8 +700,8 @@ export function AIServiceCard() {
           <Bell className="size-4 shrink-0 text-muted-foreground" aria-hidden />
           <span className="text-[13px] font-medium">{t('settings:aiNotify')}</span>
           {notifyOn === undefined ? (
-            // F38-P3:两条链路皆失败(=ai-exec 不可达)落「–」不演永久加载——
-            // 同卡瓦片在 cfgFail 下已落「–」,徽标骨架是矛盾叙述(F36-P3 同口径)
+            // 两条链路皆失败(=ai-exec 不可达)落「–」不演永久加载——
+            // 同卡瓦片在 cfgFail 下已落「–」,徽标骨架是矛盾叙述(同口径)
             cfgFail ? (
               <Badge variant="outline" className="min-w-0 shrink text-muted-foreground">–</Badge>
             ) : (
@@ -918,7 +918,7 @@ export function AIServiceCard() {
       )}
       {/* 行级操作（删除/设默认/切模型）都在列表态触发，错误出口必须在 provForm 块外，
           否则 provForm===null 时 setProvErr 写进不可见作用域：PUT 失败无提示、radio 弹回，
-          用户以为已生效（F1Web P2）*/}
+          用户以为已生效*/}
       {provErr && <p role="alert" className="mt-2 break-words text-xs text-destructive">{provErr}</p>}
       {!provForm && (
         <Button size="sm" variant="outline" onClick={() => { setProvErr(''); setModelDraft(''); setModelErr(''); setProvForm({ name: '', baseUrl: '', apiKey: '', api: 'openai-completions', models: [] }) }}>

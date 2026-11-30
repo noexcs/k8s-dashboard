@@ -31,7 +31,7 @@ export function PromTrend({
 }) {
   const t = useT()
   const { rows, keys } = useMemo(() => {
-    // F16-2:序列名=Prometheus 标签值,经 config 键原样插进 ChartStyle 的 <style>
+    // 序列名=Prometheus 标签值,经 config 键原样插进 ChartStyle 的 <style>
     // innerHTML——含 `}` 即从属性名位逃出声明块生成任意规则(整页隐藏/属性外带)。
     // 图表数据键一律消毒(白名单 [\w.:-]),展示名走 config.label(React 文本通道)。
     const used = new Set<string>()
@@ -81,7 +81,7 @@ export function PromTrend({
         <ChartTooltip
           content={
             <ChartTooltipContent
-              // F23-P3:formatter 先于 itemConfig.label 分支短路,name=消毒键原样
+              // formatter 先于 itemConfig.label 分支短路,name=消毒键原样
               // 回吐——图例显正名 tooltip 显残键,同卡两名;与图例同走 label 通道
               formatter={(value, name) => [valueFmt ? valueFmt(Number(value ?? 0)) : `${value ?? 0}${unit}`, config[name as string]?.label ?? name]}
             />

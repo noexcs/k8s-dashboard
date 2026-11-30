@@ -103,11 +103,11 @@ export function PromptInput({
   const formRef = useRef<HTMLFormElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const attachUid = useRef(0)
-  const sendSeq = useRef(0) // F38-P3:发送世代,f.text() 慢读取不得盖过发送清空
-  const [pendingCount, setPendingCount] = useState(0) // F39-P3:在途附件读取数(chip 未成形的那批;state 才能驱动置灰)
+  const sendSeq = useRef(0) // 发送世代,f.text() 慢读取不得盖过发送清空
+  const [pendingCount, setPendingCount] = useState(0) // 在途附件读取数(chip 未成形的那批;state 才能驱动置灰)
   const canSend = value.trim().length > 0 && !busy && !disabled && pendingCount === 0
-  // N3：置灰钮必须自带原因（persona 以为没反应连按 3 次）。置灰现场两种：没输入内容 /
-  // 附件在途读取(F39-P3:此时发送会作废在途批次,必须拦);AI 未就绪（disabled 属性）
+  // 置灰钮必须自带原因（persona 以为没反应连按 3 次）。置灰现场两种：没输入内容 /
+  // 附件在途读取(此时发送会作废在途批次,必须拦);AI 未就绪（disabled 属性）
   // 时输入框整体禁用，由 serviceNotReady 区域统一说明，不给发送钮安假承诺
   const sendEmptyHint = !busy && !canSend && !disabled
     ? pendingCount > 0 ? t('ui:attachReading') : t('ai:sendHintEmpty')
@@ -122,7 +122,7 @@ export function PromptInput({
     setFiles([])
   }
 
-  // F39-P3:在途批次计数——canSend 闸见上;读取无论成败最终计数归零
+  // 在途批次计数——canSend 闸见上;读取无论成败最终计数归零
   // 附件：文本类文件（≤50KB）读入内容；二进制/超限只留文件名（k8s 场景：贴 YAML 问 AI）
   const addFiles = (list: File[]) => {
     const seq = sendSeq.current
@@ -137,7 +137,7 @@ export function PromptInput({
             f.type.startsWith('text/') || f.type === '' || /\.(ya?ml|json|md|txt|log|csv)$/.test(name)
           if (textLike && f.size <= MAX_ATTACH_BYTES) {
             try {
-              // F40-F5:f.text() 走 OS 读,iCloud 未本地化/挂死网络盘可永不 settle——
+              // -f.text() 走 OS 读,iCloud 未本地化/挂死网络盘可永不 settle——
               // 无超时则 finally 不跑、pendingCount 恒 >0、发送钮无出口永久置灰。
               // 10s 超时按「仅文件名」收尾(与超限同形态),计数必归零
               const timeout = Promise.withResolvers<never>()
@@ -155,7 +155,7 @@ export function PromptInput({
           attachUid.current += 1
           items.push({ id: `attach-${attachUid.current}`, name: f.name, content: content ?? undefined })
         }
-        // F38-P3:iCloud 占位文件等慢读取可达秒级;期间发送→setFiles([]) 已清空,
+        // iCloud 占位文件等慢读取可达秒级;期间发送→setFiles([]) 已清空,
         // 无条件落笔会把已发送附件挂回输入框并随下一条重发
         if (seq === sendSeq.current) setFiles(cur => [...cur, ...items])
       } finally {
@@ -315,7 +315,7 @@ export function PromptInput({
                   {t('ai:busyInputHint')}
                 </span>
               ) : pendingCount > 0 ? (
-                // F40-F4:在途读取期回车同被提交守卫吞——键帽位如实改字(审计#7 同口径),
+                // -在途读取期回车同被提交守卫吞——键帽位如实改字(审计#7 同口径),
                 // 原因文案不能只藏钮的 tooltip(键盘用户拿不到)
                 <span className="hidden items-center gap-1 text-[11px] text-muted-foreground md:flex">
                   {t('ui:attachReading')}
@@ -329,7 +329,7 @@ export function PromptInput({
               ))}
           {/* 发送↔停止单按钮双图标叠放：纯 opacity crossfade（键盘触发路径,去 scale）。
               aria-label + tooltip 双标识（M3：裸 ↑ 图标此前无声无名）；置灰/busy 两态标识
-              换原因文案（N3：置灰=「输入内容后可发送」、busy=「回答中可停止」；disabled 钮拿不到
+              换原因文案（置灰=「输入内容后可发送」、busy=「回答中可停止」；disabled 钮拿不到
               焦点，aria-label 是读屏唯一通道，hover 由 span 承接 tooltip 照样触发）。 */}
           <TooltipProvider delayDuration={300}>
             <Tooltip>

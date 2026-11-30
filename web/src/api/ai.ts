@@ -33,7 +33,7 @@ async function json<T>(res: Response): Promise<T> {
 }
 
 /**
- * /ai GET 统一出口（Q1#12）：裸 `fetch().then(r.json())` 把 `{error}` JSON 错误体
+ * /ai GET 统一出口：裸 `fetch().then(r.json())` 把 `{error}` JSON 错误体
  * 当「成功且空」——历史下拉变「暂无报告」、处置图空 = 整页谎报。此处一次 ok 门，
  * 调用方只留本地类型。
  */

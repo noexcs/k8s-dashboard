@@ -36,7 +36,7 @@ export function useYamlEdit({ cluster, path }: { cluster: string; path: string }
   const [applying, setApplying] = useState(false)
   const [applyError, setApplyError] = useState<string | null>(null)
   const [conflict, setConflict] = useState(false)
-  // F9-P2:编辑态必须随「集群|对象」身份复位——单 pattern 下切集群/切对象实例复用,
+  // 编辑态必须随「集群|对象」身份复位——单 pattern 下切集群/切对象实例复用,
   // A 集群的 draft 上屏冒充 B,Apply 即跨集群 PUT（RV 乐观锁在「同批创建 RV 相同」
   // 时可撞值静默覆写）。渲染期派生重置,hook 消费方（Resource/Pod 详情）无需各自补
   const [identity, setIdentity] = useState(`${cluster}|${path}`)
@@ -46,17 +46,17 @@ export function useYamlEdit({ cluster, path }: { cluster: string; path: string }
     setDraft('')
     setApplyError(null)
     setConflict(false)
-    // F32-P3:在途 Apply 的收尾不再归属本页(见 doApply 的 mine() 闸),转圈必须随身份复位
+    // 在途 Apply 的收尾不再归属本页(见 doApply 的 mine() 闸),转圈必须随身份复位
     setApplying(false)
   }
-  // F32-P3:doApply 异步回写的身份闸数据源——PUT 结果落谁页看渲染期最新身份,
+  // doApply 异步回写的身份闸数据源——PUT 结果落谁页看渲染期最新身份,
   // 跨对象在途回写会把 A 的 409/红字弹到 B 上(reloadYaml 还会静默弃 B 草稿)。
-  // 同 F27-P3 ResourceDetailPage aliveRef/identRef 纪律,YAML 写路径曾漏收
+  // 同  ResourceDetailPage aliveRef/identRef 纪律,YAML 写路径曾漏收
   const activeIdentRef = useRef(`${cluster}|${path}`)
   activeIdentRef.current = `${cluster}|${path}`
 
   const startEdit = useCallback(() => {
-    // F23-P2:GET 未落定时 startEdit 快照 '' 且永不再回放——空编辑器挂着,
+    // GET 未落定时 startEdit 快照 '' 且永不再回放——空编辑器挂着,
     // Apply 报假 yamlMissingKind;手贴清单则 PUT 无 resourceVersion 旁路
     // 乐观锁。未落定不进编辑态(本按钮与详情页头部按钮共用此口)
     if (yamlText == null) return

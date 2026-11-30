@@ -370,7 +370,7 @@ export function HpaEditor({
     const next = obj ? parseObj(obj) : defaultForm()
     if (obj && name) next.name = name
     setForm(next)
-    // 乐观锁凭据=表单所属版本（F3-P2）：save 现取最新 RV 会静默覆盖并发编辑者
+    // 乐观锁凭据=表单所属版本：save 现取最新 RV 会静默覆盖并发编辑者
     baseRvRef.current = (obj?.metadata as { resourceVersion?: string } | undefined)?.resourceVersion ?? ''
     setConfirm(false)
     setOpen(true)

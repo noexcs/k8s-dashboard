@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import { assertClusterPath, writeSignal } from './k8s.js'
 
 const REJECT = [
-  // 点段逃出 /clusters/{c}/ 代理前缀（R1 修的就是这组）
+  // 点段逃出 /clusters/{c}/ 代理前缀（修的就是这组）
   '/clusters/prod/../../config',
   '/api/../config',
   '/apis/../exec',
@@ -22,7 +22,7 @@ const REJECT = [
   '/apiv1',
   '/apisx/v1',
   '/helmx',
-  // 编码绕过（R2 判定表 #3-#6：fetch 发送时先解 %xx、把 \ 当 /）
+  // 编码绕过（判定表 #3-#6：fetch 发送时先解 %xx、把 \ 当 /）
   '/api/%2e%2e/config',
   '/api/%2E%2E/exec',
   '/api/..%2fconfig',
@@ -30,13 +30,13 @@ const REJECT = [
   '/api/%2e/v1',
   // 归一化后才违规（原始串看着合法）
   '/api/v1/namespaces/default/pods/..%2F..%2Fsecrets',
-  // F7-P1:WHATWG URL 解析静默删除 TAB/LF/CR——拼回 secrets 段,旧表全漏
+  // WHATWG URL 解析静默删除 TAB/LF/CR——拼回 secrets 段,旧表全漏
   '/api/v1/namespaces/prod/secre\nts',
   '/api/v1/namespaces/prod/sec\trets',
   '/api/v1/namespaces/prod/secre\r\ns',
   '/api/v1/namespaces/prod/secrets\x00',
   '/api/v1/namespaces/prod/secret s',
-  // F8-P1:WHATWG 丢弃 # 后片段——`secrets#x` 分段不命中、上线路是 secrets 集合
+  // WHATWG 丢弃 # 后片段——`secrets#x` 分段不命中、上线路是 secrets 集合
   '/api/v1/namespaces/prod/secrets#x',
   '/api/v1/namespaces/prod/secre\nts#x',
 ]
@@ -67,7 +67,7 @@ test('assertClusterPath 放行合法 k8s/helm 透传路径', () => {
   }
 })
 
-// F41-6 回归闸：写动作单发的自持超时夹逼。未修现场：黑洞后端下 Eviction POST/
+//  回归闸：写动作单发的自持超时夹逼。未修现场：黑洞后端下 Eviction POST/
 // cordon PATCH 挂到 undici 分钟级 timeout，写副作用已落服务端而客户端数十分钟
 // 不可见，唯一出口人工「停止」。删 writeSignal 的 AbortSignal.timeout 本闸挂死转红。
 test('writeSignal: 无用户信号也在预算处 abort;用户信号即刻穿透', async () => {

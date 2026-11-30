@@ -86,7 +86,7 @@ export function readOverrides() {
     for (const [k, v] of Object.entries(o)) if (ALLOW.has(k)) out[k] = /** @type {any} */ (v)
     return out
   } catch {
-    // F31-P3:解析失败与「无覆盖」不是一个病——静默回 {} 会把「配置层损坏」报成
+    // 解析失败与「无覆盖」不是一个病——静默回 {} 会把「配置层损坏」报成
     // 「从未配置」（通知/LLM/巡检节奏同时失效且无人知晓）。坏文件隔离留证，
     // 管理员可从 .bad-* 手工合并；下一次成功 PUT 才能合法重建，不再拿半截文件续命
     if (raw.trim()) {
@@ -166,7 +166,7 @@ export function writeOverrides(patch) {
       // 空串 Number('')=0 会静默关扫描：显式拒绝，0 得明明白白地填
       if (String(v).trim() === '') return { ok: false, error: '巡检间隔不能为空，填 0-1440（0=关闭）' }
       const n = Number(v)
-      // F16-P3:同 bug 类的小数等价类——Math.round(0.3)=0 曾静默关扫描还回 ok:true;
+      // 同 bug 类的小数等价类——Math.round(0.3)=0 曾静默关扫描还回 ok:true;
       // 收紧整数,round 删除（非整数没有「四舍五入后意图」可言）
       if (!Number.isInteger(n) || n < 0 || n > 1440) return { ok: false, error: '巡检间隔须为 0-1440 的整数分钟（0=关闭）' }
       o.inspectIntervalMin = n
@@ -185,7 +185,7 @@ export function writeOverrides(patch) {
     }
   }
   try {
-    // F31-P3:tmp+rename 原子落盘（G-5:委托 writeAtomic——本处是全仓最后一份手写
+    // tmp+rename 原子落盘（G-5:委托 writeAtomic——本处是全仓最后一份手写
     // tmp+rename 副本，无 finally 意味着 ENOSPC 中途失败留 config-override.json.tmp-<pid> 残档）
     writeAtomic(FILE, JSON.stringify(o))
     return { ok: true }

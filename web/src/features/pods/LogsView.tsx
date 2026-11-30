@@ -52,14 +52,14 @@ export function LogsView(props: {
     setFollowing(f => !f)
   }
 
-  // F20-P3:「流正常结束→following 翻 false」会触发本 effect 重跑——旧 5000 行被
+  // 「流正常结束→following 翻 false」会触发本 effect 重跑——旧 5000 行被
   // tail=500 快照整体替换、刚补账的末行作废;该路径既不清屏也不重连(流已结束),
   // 用一次性旗标跳过这一次重挂;真·切参重挂照常清屏
   const justEndedRef = useRef(false)
-  // F20-P3:刷新代际——跟随中点刷新旧实现调 toggleFollow() 静默关掉跟随;
+  // 刷新代际——跟随中点刷新旧实现调 toggleFollow() 静默关掉跟随;
   // gen 重开同参数流,跟随态不变
   const [refreshGen, setRefreshGen] = useState(0)
-  // F7-P3:切容器/previous/时间戳等同样重开全新拉流——「流已结束」说明必须一并退场,
+  // 切容器/previous/时间戳等同样重开全新拉流——「流已结束」说明必须一并退场,
   // 否则新流已在跑顶部还挂着「跟随中断」(此前仅 toggleFollow 清,其余入口全漏)
   useEffect(() => {
     setEnded(false)
@@ -73,16 +73,16 @@ export function LogsView(props: {
     setError(null)
     setLines([])
     const ac = new AbortController()
-    // F13-P3:残段入 ref——曾为 effect 闭包 let,「清空」按钮只清 setLines,闭包 buf
+    // 残段入 ref——曾为 effect 闭包 let,「清空」按钮只清 setLines,闭包 buf
     // 存活,下一 chunk 到达即把清空前的旧行尾巴补全成清空后的首行
     bufRef.current = ''
 
     const append = (text: string) => {
       bufRef.current += text
-      // F20-P3:纯 \r(进度条/覆写类输出)永不结算——bufRef 无界增长且 lastIndexOf
+      // 纯 \r(进度条/覆写类输出)永不结算——bufRef 无界增长且 lastIndexOf
       // 每次全串扫 O(n²);\r 也作行界结算,超 64KB 无行界则强制切断防无界
       if (bufRef.current.length > 65_536) {
-        // F22-P3:\n 优先于 \r——CRLF 大块日志按 \r 切会让每段以 \n 开头,
+        // \n 优先于 \r——CRLF 大块日志按 \r 切会让每段以 \n 开头,
         // 视图双倍行距+下载插入源不存在的空行;缓冲内无 \n 才退 \r
         const nl = bufRef.current.lastIndexOf('\n')
         const cut = nl >= 0 ? nl : bufRef.current.lastIndexOf('\r')
@@ -127,11 +127,11 @@ export function LogsView(props: {
           append,
           ac.signal,
         )
-        // F6-P2:follow 流「正常 resolve」= 服务端关流(重启/代理掐断/apiserver 关流/Pod 删除)
+        // follow 流「正常 resolve」= 服务端关流(重启/代理掐断/apiserver 关流/Pod 删除)
         // ——不处理则 following 仍 true,UI 谎报跟随中,值班读成「容器没有新日志」。
         // 如实收尾:末行残段落账(W6)、跟随转关(一次点击即可续流)、给出结束说明
         if (!ac.signal.aborted && following && !previous) {
-          // F21-P2/F22-P3:尾段直排结算,不经 append——append 的 >64KB 强制切断
+          // /尾段直排结算,不经 append——append 的 >64KB 强制切断
           // 分支切完即 return,留尾死在 bufRef(流已关永不落账,≥64KB 末行尾部
           // 永久丢);直排与「阈值内 append('\n')」逐字等价:按 \n 拆全行、
           // 补位喂 pop 契约、\r 留在行内(与阈值内正常路径一致)
@@ -231,7 +231,7 @@ export function LogsView(props: {
 
   const downloadLogs = () => {
     const blob = new Blob([shownText.endsWith('\n') ? shownText : shownText + '\n'], { type: 'text/plain;charset=utf-8' })
-    // F31-P7:延迟 revoke 统一走 downloadBlob（旧立即 revoke 与 ExportButton 实测结论互斥）
+    // 延迟 revoke 统一走 downloadBlob（旧立即 revoke 与 ExportButton 实测结论互斥）
     downloadBlob(`${pod}-${container || 'all'}${timestamps ? '-ts' : ''}.log`, blob)
   }
 
@@ -274,7 +274,7 @@ export function LogsView(props: {
           variant="ghost"
           size="icon"
           onClick={() => {
-            // F20-P3:旧实现 toggleFollow()——跟随中点刷新=静默暂停跟随,
+            // 旧实现 toggleFollow()——跟随中点刷新=静默暂停跟随,
             // 用户预期「重拉且继续跟随」;改为 gen 重开,跟随态不动
             setLines([])
             setError(null)

@@ -51,7 +51,7 @@ export function AppLayout() {
           {t('sys:skipToMain')}
         </a>
         {cluster && (
-          // F20-P2:侧栏/页头在 Outlet 的 ErrorBoundary 之外——它们的渲染期异常
+          // 侧栏/页头在 Outlet 的 ErrorBoundary 之外——它们的渲染期异常
           // （如集群名衍生 RegExp 构造失败）会卸载整树白屏,无错误页无逃生门
           <ErrorBoundary key={`chrome-${cluster}`}>
             <AppSidebar variant="inset" />
@@ -80,7 +80,7 @@ export function AppLayout() {
             endsWith 会误伤名为 ai 的资源页(ns ai / Deployment ai 是高频命名),
             那些页面的「问 AI」按钮会因 Fab 卸载而哑火; / 重定向期间无 cluster 不挂载 */}
         {cluster && location.pathname !== `/c/${encodeURIComponent(cluster)}/ai` && (
-          // F30-P3:F20-P2 纪律补全——FAB 同样挂在 Outlet 边界外,且是 AiChat 面板宿主:
+          //  纪律补全——FAB 同样挂在 Outlet 边界外,且是 AiChat 面板宿主:
           // URL 派生/流内数据引发的 render 异常(见 context.ts/MessageParts hasOwn 组)
           // 曾以「面板收起也白屏」为代价。与 sidebar/header 同口径包边界
           <ErrorBoundary key={`fab-${cluster}`}>

@@ -77,22 +77,22 @@ export function isAutoAllowedGenericRead(name, params) {
     params && typeof params === 'object' ? params : {}
   )
   if (typeof p.apiPath !== 'string' || !p.apiPath) return false
-  // F13-P2:/helm 透传面整段走门——assertClusterPath 的白名单含 /helm,而
+  // /helm 透传面整段走门——assertClusterPath 的白名单含 /helm,而
   // `GET /helm/releases?name=&namespace=` 返回 release 全量 values/config(明文凭据
   // 常见);专用 helm_releases 只回摘要不构成此面,泛型读是该泄漏的唯一通道。
   const wirePath = (name === 'k8s_get' ? k8sGetFinalPath(params) : p.apiPath).split('?')[0] ?? ''
   if (hitsHelmPath(wirePath)) return false
   if (name === 'k8s_request' && p.method !== 'GET') return false
   if (p.decodeSecret === true) return false
-  // F9-P1:k8s_get 判最终路径（name/ns 是 execute 才拼的,旧判定看不见）;
+  // k8s_get 判最终路径（name/ns 是 execute 才拼的,旧判定看不见）;
   // k8s_request 无拼装段,apiPath 即上线路径
   return !hitsSecretsSegment(wirePath)
 }
 
 /**
- * /helm 透传面敏感判据(F13-P2/F14-P2 共用单一实现):release 的 values/config 是
+ * /helm 透传面敏感判据( 共用单一实现):release 的 values/config 是
  * 明文凭据常见载体,泛型读与免询名单两条入路都必须走门——两抄判据曾只进 smart 门,
- * autoAllow 入路把该面原样复活(F14 实跑)。
+ * autoAllow 入路把该面原样复活(实跑)。
  * @param {string} path 上线最终路径(可含 query,自行剥)
  * @returns {boolean}
  */
@@ -102,9 +102,9 @@ function hitsHelmPath(path) {
 }
 
 /**
- * k8s_get 最终上线路径（复刻 tools-helm.js execute 的拼装，F9-P1）：
+ * k8s_get 最终上线路径（复刻 tools-helm.js execute 的拼装，）：
  * 判定曾只看 apiPath，而 name/ns 是判定之后才拼进去的——
- * {apiPath:'/api/v1', name:'secrets'} 免批直读 SecretList。F7/F8 归一化修的是
+ * {apiPath:'/api/v1', name:'secrets'} 免批直读 SecretList。 归一化修的是
  * 「字符串等价类」，这一发是「判定输入不完整」：门必须看见 execute 真正请求的路径。
  * 判不准一律落敏感面（多弹一卡与既有「保守走门」同向；ns='secrets' 这类命名空间
  * 名误伤同样只多弹卡）。
@@ -134,7 +134,7 @@ function k8sGetFinalPath(params) {
  */
 function hitsSecretsSegment(apiPath) {
   const raw = apiPath.split('?')[0] ?? ''
-  // F7-P1 + F8-P1:发送端（WHATWG URL）会静默删除控制字符并丢弃 # 之后的片段——
+  //  + 发送端（WHATWG URL）会静默删除控制字符并丢弃 # 之后的片段——
   // `secre<LF>ts`、`secrets#x` 在上线时都是 secrets 段,判定必须做同一归一。
   // 借 URL pathname 一步完成两类归一（与 assertClusterPath 同口径,后者已直接拒 #）
   /** @param {string} s @returns {string | null} */
@@ -165,7 +165,7 @@ export function isReadTool(name) {
 }
 
 /**
- * 「目标是 Secret」统一判据（F11-P1）：写类工具的真实入参形态三种——
+ * 「目标是 Secret」统一判据：写类工具的真实入参形态三种——
  * apiPath（k8s_request）、kind+ns+name（patch/delete_resource，路径 execute 才拼）、
  * yaml 文本（apply_yaml 多文档）。旧判据只认 apiPath，autoAllow 或 dryRun 免批
  * 遇上 kind 型 `{kind:'Secret', dryRun:true}` 双双放行，dryRun=All 回显体直接
@@ -178,7 +178,7 @@ function hitsSecretsTarget(params) {
   const o = /** @type {Record<string, unknown>} */ (params && typeof params === 'object' ? params : {})
   if (typeof o.apiPath === 'string' && hitsSecretsSegment(o.apiPath)) return true
   if (typeof o.kind === 'string' && o.kind.toLowerCase() === 'secret') return true
-  // F13-P2:YAML 键的可书写形态全覆盖——`kind: Secret`/`kind : Secret`(冒号前空格)/
+  // YAML 键的可书写形态全覆盖——`kind: Secret`/`kind : Secret`(冒号前空格)/
   // JSON 流式 `{"kind":"Secret"}`(YAML 1.2 合法)/单引号;旧正则只认 `kind:\s*`
   if (typeof o.yaml === 'string' && /["']?\bkind\b["']?\s*:\s*["']?Secret\b/.test(o.yaml)) return true
   return false
@@ -206,7 +206,7 @@ export function readOnlySubAction(name, params) {
   const p = /** @type {Record<string, unknown>} */ (params && typeof params === 'object' ? params : {})
   if (name === 'rollout' && (p.action === 'status' || p.action === 'history')) return String(p.action)
   if (!DRY_RUN_TOOLS.has(name) || p.dryRun !== true) return null
-  // 响应回显敏感面的 dryRun：走门（F11-P1：统一三分判据 apiPath/kind/yaml,含编码
+  // 响应回显敏感面的 dryRun：走门（统一三分判据 apiPath/kind/yaml,含编码
   // 等价类——kind 型 patch_resource 的 Secret dryRun 曾靠无 apiPath 漏过此闸）
   // ⚠ 前端批准卡镜像本排除段（web/src/features/ai/MessageParts.tsx hitsSecretsIntent +
   // isReadOnlyIntent/isSensitiveReadIntent，round-5 中#2），改这几行必须同步那边，两处注释互指防漂移
@@ -321,17 +321,17 @@ export function gateWriteTool(toolName, ctx) {
     return Promise.resolve({ ok: true })
   }
   // 再查会话级同类自动放行（批准卡第三键授权过），未命中才发审批帧。
-  // 但敏感面永不进名单（F3-P2）：名单按工具名匹配，泛型读工具（k8s_get/k8s_request）
+  // 但敏感面永不进名单：名单按工具名匹配，泛型读工具（k8s_get/k8s_request）
   // 一旦因普通读取进名单，后续读 Secret 明文/decodeSecret/同路径写都不弹卡——
   // smart 门只放行非敏感 GET，敏感读恰恰全落在这条 gate 路径上，注释里的承诺此前未实现。
   const auto = autoAllow.get(ctx.sessionId)
   if (auto?.has(toolName)) {
-    // F9-P1:k8s_get 用最终拼装路径判敏感——名单按工具名匹配,判定看不见 name 拼装
+    // k8s_get 用最终拼装路径判敏感——名单按工具名匹配,判定看不见 name 拼装
     // 时「普通读取进名单 → 后续 name:'secrets' 直读」整类失效
     const ap = toolName === 'k8s_get' ? k8sGetFinalPath(p) : typeof p.apiPath === 'string' ? p.apiPath : ''
-    // F10/F11:secrets 判据与工具类型解耦,且按工具真实参数形态判（apiPath/kind/
+    // /secrets 判据与工具类型解耦,且按工具真实参数形态判（apiPath/kind/
     // yaml 三分,见 hitsSecretsTarget）——只看 apiPath 对 kind 型写工具恒不命中
-    // F14-P2:/helm 与 smart 门同口径进复查——免询名单不得成为 release 明文旁路
+    // /helm 与 smart 门同口径进复查——免询名单不得成为 release 明文旁路
     const sensitive = hitsSecretsTarget({ ...p, apiPath: ap }) || hitsHelmPath(ap) || p.decodeSecret === true
       || (toolName === 'k8s_request' && String(p.method ?? 'GET').toUpperCase() !== 'GET')
     if (!sensitive) return Promise.resolve({ ok: true })
@@ -396,12 +396,12 @@ export function gateWriteTool(toolName, ctx) {
 }
 
 /**
- * F30-P2:审批卡归属账本——toolCallId → 发卡的 assistant messageId 集合（有界 FIFO）。
+ * 审批卡归属账本——toolCallId → 发卡的 assistant messageId 集合（有界 FIFO）。
  * SDK 续流只认请求目标消息里的 toolCall:对**别条消息**的陈卡回写 tool-output-denied
  * 会让 state.getToolInvocation 直接 throw,整条续流掐死(连本次真该裁决的活卡一起挂)。
  * 续流据此判「这张卡是否属于本次合并目标消息」;未知(服务重启/账本溢出)按同消息放行,
- * 维持 F28 修复的主路径(点自己的超时候补卡必须能解冻)。
- * F33-P2:值改集合——刷新后 GET /sessions 把卡重编进 uimsg-N 行、旧标签页仍持发卡流
+ * 维持  修复的主路径(点自己的超时候补卡必须能解冻)。
+ * 值改集合——刷新后 GET /sessions 把卡重编进 uimsg-N 行、旧标签页仍持发卡流
  * id,同一张卡合法归属不止一个 id;单值覆写会让另一页的活卡被误 suppress
  * (写已真实执行、UI 谎报失败——实跑帧序无 tool-output-\* 即证)。归属只增不替。
  */

@@ -10,7 +10,7 @@ const resultOk = { role: 'toolResult', toolCallId: 't1', content: [{ type: 'text
 /** @type {any} */
 const resultErr = { role: 'toolResult', toolCallId: 't1', isError: true, content: [{ type: 'text', text: 'conflict' }] }
 
-test('F22-P1:完成会话回填后不得残留 stale/errorText（写已生效不许谎报未生效）', () => {
+test('完成会话回填后不得残留 stale/errorText（写已生效不许谎报未生效）', () => {
   const rows = toUIMessages([call, resultOk], new Set(), true)
   const p = /** @type {any} */ (rows[0] ?? {}).parts[0]
   assert.equal(p.state, 'output-available')
@@ -19,7 +19,7 @@ test('F22-P1:完成会话回填后不得残留 stale/errorText（写已生效不
   assert.deepEqual(p.output, { applied: 1 })
 })
 
-test('F22-P1:真失败刷新后仍是失败账（不被 stale 吞）', () => {
+test('真失败刷新后仍是失败账（不被 stale 吞）', () => {
   const rows = toUIMessages([call, resultErr], new Set(), true)
   const p = /** @type {any} */ (rows[0] ?? {}).parts[0]
   assert.equal(p.state, 'output-error')

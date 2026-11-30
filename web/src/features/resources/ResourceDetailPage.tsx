@@ -76,7 +76,7 @@ export function ResourceDetailPage() {
   // 深链刷新时 CRD 发现可能未完成：def 优先取 RESOURCE_MAP，其次直接取发现数据
   //（map 写入在 effect 里、晚于 render，不能只依赖 map）；发现未落定给占位。
   const { defs, isFetched, partial } = useCrds(cluster)
-  // F31-P3:同列表页——URL 原文 kind 不许命中原型成员绕过 NotFoundState 出口
+  // 同列表页——URL 原文 kind 不许命中原型成员绕过 NotFoundState 出口
   const def = kind ? (Object.hasOwn(RESOURCE_MAP, kind) ? RESOURCE_MAP[kind] : undefined) ?? defs.find(d => d.kind === kind) : undefined
   // 发现是两跳 + retry:4（单跳 20s 超时），tailnet 中继深链能挂 30s+。5s 未落定即
   // 放弃「马上就好」的假象：占位从脉冲骨架降级为纯平铺静态块（发现完成时仍增量升级）
@@ -90,7 +90,7 @@ export function ResourceDetailPage() {
     return isFetched ? (
       // #11 死屏补出口：未知 kind 也要能一步回到该集群可落地页（/r/Pod 由列表页重定向到专用 Pods 列表）
       <NotFoundState
-        // F21-P3:发现 partial 时不判「不存在该类型」,说「暂时解析不到+稍后重试」
+        // 发现 partial 时不判「不存在该类型」,说「暂时解析不到+稍后重试」
         title={t(partial ? 'res:kindUnresolvedTitle' : 'res:unknownKindTitle')}
         desc={tf(partial ? 'res:kindUnresolvedPartial' : 'res:unknownKindDesc', { kind: kind ?? '-' })}
         to={cluster ? listRoute(RESOURCE_MAP.Pod, cluster) : undefined}
@@ -171,7 +171,7 @@ function DetailBody({
       { verb: 'update', group: def.group, version: def.version, resource: def.resource, namespace },
       { verb: 'delete', group: def.group, version: def.version, resource: def.resource, namespace },
       { verb: 'create', group: def.group, version: def.version, resource: def.resource, namespace },
-      // F5-P3:PVC 扩容实写是 PATCH,门随实际动作(见 canPatch)
+      // PVC 扩容实写是 PATCH,门随实际动作(见 canPatch)
       { verb: 'patch', group: def.group, version: def.version, resource: def.resource, namespace },
     ]
   }, [def, ns])
@@ -179,7 +179,7 @@ function DetailBody({
   const canUpdate = can(checks[0])
   const canDelete = can(checks[1])
   const canCreate = can(checks[2])
-  const canPatch = can(checks[3]) // F5-P3：PVC 扩容（PATCH 本体）的门
+  const canPatch = can(checks[3]) // PVC 扩容（PATCH 本体）的门
 
   const {
     yamlText,
@@ -220,7 +220,7 @@ function DetailBody({
     setSp(s => { s.set('tab', v); return s }, { replace: true })
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [cloneOpen, setCloneOpen] = useState(false)
-  // 头栏唯一「更多」：聚合日志/暂停/改镜像/暴露/克隆统一收纳（F10，11 按钮等权墙）
+  // 头栏唯一「更多」：聚合日志/暂停/改镜像/暴露/克隆统一收纳（11 按钮等权墙）
   const canLogs = useAggLogsGate(cluster, ns)
   // 菜单除噪（P1#7）：聚合日志只对「有自己的 Pod 且日志弹窗支持聚合」的 kind 渲染——RBAC 通过≠kind 适用，
   // Secret 名找 Pod 只会点开空弹窗；Job 不在 WORKLOAD_KINDS(无 scale/restart)但 Pod 日志真实存在,
@@ -235,7 +235,7 @@ function DetailBody({
   // 方向由渲染期 deployPaused 决定；「回滚到上一版」跳历史 tab 的待处理信号
   const [rolloutOpen, setRolloutOpen] = useState(false)
   const [rollbackPrevReq, setRollbackPrevReq] = useState(false)
-  // F27-P3:「回滚到上一版」信号跨对象残留——置位后 revisionsQ 在途期间切走,
+  // 「回滚到上一版」信号跨对象残留——置位后 revisionsQ 在途期间切走,
   // RevisionsTab 消费 effect 的 `if (!rollbackPrev || isLoading) return` 不落清零,
   // path 变化页侧又无复位 → B 对象 History tab 自动弹 B 的上一版回滚确认,
   // 用户对 A 的意图被静默转嫁。身份变化渲染期清旗（useYamlEdit 同形态,
@@ -252,13 +252,13 @@ function DetailBody({
   // 换资源（同组件实例内 path 变化）：YAML 状态复位。tab 无需重置——站内跳详情一律
   // 不带 query，新 URL 无 ?tab= 时派生值即回默认 tab。渲染期对比 prev-path 而非
   // 挂载 effect（StrictMode 双跑 effect 会把首挂载当换资源；useWatch 同款形态）。
-  // F9-P2:path/cluster 维复位已内聚进 useYamlEdit（身份含 cluster）,页面不再独持 prevPath
+  // path/cluster 维复位已内聚进 useYamlEdit（身份含 cluster）,页面不再独持 prevPath
 
-  // F27-P3 守卫对:挂载旗 + 渲染期同步的资源身份。DELETE/prompt 类慢写完成时两者
+  //  守卫对:挂载旗 + 渲染期同步的资源身份。DELETE/prompt 类慢写完成时两者
   // 任一不匹配 = 用户已离开或换看别的对象,异步收尾不得再动本组件状态与路由
   const aliveRef = useRef(true)
   // setup 复位 true:dev 全程 StrictMode 双挂载,cleanup 跑一次后不复位会把守卫
-  // 终身钉 false——正常删除只出 toast 永不回列表(InstallChartDialog F1Web P3 同坑)
+  // 终身钉 false——正常删除只出 toast 永不回列表(InstallChartDialog  P3 同坑)
   useEffect(() => {
     aliveRef.current = true
     return () => { aliveRef.current = false }
@@ -271,13 +271,13 @@ function DetailBody({
     const ident = `${cluster}|${path}`
     try {
       await deleteObject(cluster, path, `UI 删除 ${def.kind}`)
-      // 失效详情/yaml 缓存（F2Web P3）：不失效则 staleTime 内返回列表再进详情，
+      // 失效详情/yaml 缓存：不失效则 staleTime 内返回列表再进详情，
       // 缓存直接命中已删对象、零报错（YamlTab 的 Apply 路径有失效，删除路径此前独漏）
       queryClient.invalidateQueries({ queryKey: ['yaml', cluster, path] })
-      // F27-P3:慢 DELETE 在途时用户导航离开（或同实例换看 B——站内详情互链），
+      // 慢 DELETE 在途时用户导航离开（或同实例换看 B——站内详情互链），
       // 闭包 resolve 后无条件 setDeleted+navigate 会把用户从正在读的页面瞬移回
       // 被删 kind 列表、deleted 旗还挂到 B 头上。身份已变只落 toast/失效（删除
-      // 事实与位置无关），不再动本组件状态与路由（F9-P2 挂载/世代门同纪律）
+      // 事实与位置无关），不再动本组件状态与路由（挂载/世代门同纪律）
       if (aliveRef.current && ident === identRef.current) setDeleted(true)
       // NS 删除 200 ≠ 消失：级联回收前对象一直 Terminating，toast 只承诺「已发起」，
       // 终态跟随列表如实收敛（行消失 = 真删完），不说谎
@@ -993,7 +993,7 @@ function Overview({
         )}
 
         {/* Service「后端端点」：就绪数与地址来自同名 Endpoints（ExternalName 型无 Endpoints 对象，不预警不误导）。
-            排在规格卡之前（P2-③）：Service 页的信息优先级是「能不能访问」>「配置是什么」 */}
+            排在规格卡之前：Service 页的信息优先级是「能不能访问」>「配置是什么」 */}
         {def.kind === 'Service' && ns !== 'cluster' && (obj.spec as { type?: string } | undefined)?.type !== 'ExternalName' && (
           <ServiceEndpointsCard cluster={cluster} ns={ns} name={name} />
         )}
@@ -2124,7 +2124,7 @@ function SaPermsCard({ cluster, ns, name }: { cluster: string; ns: string; name:
             <div className="mb-2 text-[13px] text-muted-foreground">{tf('rbac:saBindingsCount', { n: rows.length })}</div>
             <div className="space-y-1">
               {rows.map((r, i) => {
-                // F40-F3:渲染侧与 :2098 查询侧同一 hasOwn 判定——只收口一半会让原型成员
+                // -渲染侧与 :2098 查询侧同一 hasOwn 判定——只收口一半会让原型成员
                 // kind 行查询判未知(恒 pending)+渲染判已知(rDef 真值)→ 永久骨架+假链接
                 const bDef = Object.hasOwn(RESOURCE_MAP, r.bindingKind) ? RESOURCE_MAP[r.bindingKind] : undefined
                 const rDef = Object.hasOwn(RESOURCE_MAP, r.roleKind) ? RESOURCE_MAP[r.roleKind] : undefined

@@ -33,7 +33,7 @@ interface ChainItem {
 /** ownerReferences 链（含直接父）：child → parent → …；父取不到（跨 ns/RBAC/未知 kind）即停 */
 export function useOwnerChain(cluster: string, ns: string, owners: OwnerRef[] | undefined, defMap: Record<string, AnyResourceDef>) {
   const first = owners?.[0]
-  // F27-P3:CRD 发现未落定时 defMap 里没有 CRD kind,build 在首个 owner 就 `if (!def)
+  // CRD 发现未落定时 defMap 里没有 CRD kind,build 在首个 owner 就 `if (!def)
   // break`——GET 都没发就 resolve [],且被当成功缓存(staleTime 内)+全仓无失效点,
   // CRD 属主对象首开关联 tab 渲染「无关联资源」假空态。用发现的 isFetched 门住:
   // 落定后 enabled 翻转自动发链。残余:discovery partial(某组读不到)时该组 kind 的
@@ -220,7 +220,7 @@ export function RelatedTab({
   // workloadKind/workloadName——TopologyTab 恒以当前 kind/name 传入
   const roleBinds = useRoleBindingRefs(cluster, workloadKind, ns, workloadName)
   const isWl = workloadKind === 'Deployment' || workloadKind === 'StatefulSet' || workloadKind === 'DaemonSet'
-  // enabled 与骨架共用一条闸（useQuery 结果不回传 enabled，F4-P2）
+  // enabled 与骨架共用一条闸（useQuery 结果不回传 enabled，）
   const ctrlEnabled = isWl && !!workloadName && !!matchLabels && Object.keys(matchLabels ?? {}).length > 0
   const ctrlQ = useQuery({
     queryKey: ['wl-control-plane', cluster, ns, workloadName, workloadKind],
@@ -230,13 +230,13 @@ export function RelatedTab({
       try {
         hpas = (await hpaAt('v2')).items
       } catch (e) {
-        // F5-P3:v1 回退自身失败(v1 403/代理 5xx)不许把刚容错好的 PDB/Service 一起
+        // v1 回退自身失败(v1 403/代理 5xx)不许把刚容错好的 PDB/Service 一起
         // 拖成整卡蒸发——HPA 维度塌成空,其余两源照列
         if (e instanceof ApiError && e.status === 404) {
           try { hpas = (await hpaAt('v1')).items } catch { /* HPA 不可得,单维度留空 */ }
         }
       }
-      // 三源各自容错（F4-P2/P3）：403（受限账号无 pdbs/svcs list 权限）或 policy/v1
+      // 三源各自容错（/P3）：403（受限账号无 pdbs/svcs list 权限）或 policy/v1
       // 未注册曾让整个 queryFn reject——本可列出的 HPA/Service 一起无声蒸发
       const pdbs = (await list<K8sObject>(cluster, `/apis/policy/v1/namespaces/${ns}/poddisruptionbudgets`).catch(() => ({ items: [] as K8sObject[] }))).items
       const svcs = (await list<K8sObject>(cluster, `/api/v1/namespaces/${ns}/services`).catch(() => ({ items: [] as K8sObject[] }))).items
@@ -342,7 +342,7 @@ export function RelatedTab({
         </Card>
       )}
       {/* disabled 的 query isPending 恒真（同文件 chainQ 注释同款陷阱）：
-          selector 只写 matchExpressions 时 enabled 永假，骨架必须与 enabled 同闸否则永久转圈（F4-P2） */}
+          selector 只写 matchExpressions 时 enabled 永假，骨架必须与 enabled 同闸否则永久转圈 */}
       {ctrlEnabled && ctrlQ.isPending && <Skeleton className="h-24 w-full" />}
       {isWl && ctrlQ.data && (ctrlQ.data.hpa.length > 0 || ctrlQ.data.pdb.length > 0 || ctrlQ.data.svc.length > 0) && (
         <Card>

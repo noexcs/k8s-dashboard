@@ -64,7 +64,7 @@ interface ConsumerPod extends K8sObject {
     containers?: ConsumerContainer[]
     initContainers?: ConsumerContainer[]
     ephemeralContainers?: ConsumerContainer[]
-    // F25-P3:imagePullSecrets 曾不扫——regcred 显示「0 个工作负载引用」,删除确认
+    // imagePullSecrets 曾不扫——regcred 显示「0 个工作负载引用」,删除确认
     // 据假空放行,删后同 ns 新调度 Pod ImagePullBackOff;csi 盘 nodePublishSecretRef 同漏
     imagePullSecrets?: { name?: string }[]
     volumes?: {
@@ -97,9 +97,9 @@ function scanPod(pod: ConsumerPod, kind: string, name: string): ConsumeMethod[] 
     return used === name ? [] : undefined
   }
   const m = new Set<ConsumeMethod>()
-  // F37-P3:ephemeralContainers(kubectl debug/本仓 DebugDialog 建的临时容器)同含
+  // ephemeralContainers(kubectl debug/本仓 DebugDialog 建的临时容器)同含
   // env/envFrom——只扫 containers+initContainers 会假 0 引用,删除确认按 0 放行不加
-  // caution——:65 F25-P3 注释立的不变量(「引用藏在 Pod spec 里」全量)本就该含它
+  // caution——:65 注释立的不变量(「引用藏在 Pod spec 里」全量)本就该含它
   for (const c of [...(spec.containers ?? []), ...(spec.initContainers ?? []), ...(spec.ephemeralContainers ?? [])]) {
     for (const e of c.env ?? []) {
       const ref = kind === 'ConfigMap' ? e.valueFrom?.configMapKeyRef : e.valueFrom?.secretKeyRef
@@ -163,8 +163,8 @@ export function useConfigConsumers(cluster: string, ns: string, kind: string, na
     path: `/apis/apps/v1/namespaces/${encodeURIComponent(ns)}/replicasets`,
     enabled: tracked && needRs,
   })
-  // F42-P3:Secret 面 SA 一跳——Pod 不写 imagePullSecrets 而是挂 SA 时,regcred 卡片
-  // 显示「无工作负载引用」(同 F25-P3 假空族):删除确认据假空放行,删后该 SA 驱动的
+  // Secret 面 SA 一跳——Pod 不写 imagePullSecrets 而是挂 SA 时,regcred 卡片
+  // 显示「无工作负载引用」(同  假空族):删除确认据假空放行,删后该 SA 驱动的
   // 全部新调度 ImagePullBackOff。只扫 spec SA 的 pull secrets,SA 自身 env 引用
   // (kind==='ServiceAccount' 目标)不适用本卡 kind 域
   const saWatch = useWatch<K8sObject>({
@@ -220,14 +220,14 @@ export function useConfigConsumers(cluster: string, ns: string, kind: string, na
     podWatch.error == null &&
     (neverSynced ||
       (needRs && rsWatch.lastSync === null && rsWatch.error == null) ||
-      // F42-P3:SA 链在途同 RS 口径计入——否则卡片先闪「无工作负载引用」再长 SA 行,
+      // SA 链在途同 RS 口径计入——否则卡片先闪「无工作负载引用」再长 SA 行,
       // 一闪而过的假空正落在删除确认的读取窗口里
       (kind === 'Secret' && saWatch.lastSync === null && saWatch.error == null))
-  // F39-P2:error 不得只在首帧未同步时暴露——同步后 watch 断流(403 永久停/代理长断)
+  // error 不得只在首帧未同步时暴露——同步后 watch 断流(403 永久停/代理长断)
   // error 常挂而旧门归 null,陈旧快照冒充「确证 0 引用」喂进删除确认框。
   // 错误门只看 tracked:失败即如实外带,卡片落报错条,引用数三态通道转「失败沉默」
   // (ResourceDetailPage:808「绝不猜 0」门自动生效),与 RepoChartsTab 失败可-export 同口径
-  // F42Web 复核 P3:SA 维同纪律——读不到 SA ≠ 没有 SA 引用,insight epReadFailed 同闸
+  // SA 维同纪律——读不到 SA ≠ 没有 SA 引用,insight epReadFailed 同闸
   const error = tracked ? podWatch.error ?? saWatch.error : null
   return { workloads, pods, loading, error }
 }

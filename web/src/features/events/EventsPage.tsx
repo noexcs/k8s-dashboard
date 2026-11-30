@@ -27,7 +27,7 @@ export function EventsPage() {
   const allNs = ns === undefined
   const [showNormal, setShowNormal] = useState(true)
   const [nsFilter, setNsFilter] = useState<string | null>(null)
-  // F9-P3:页内 ns 筛选是本地态,兄弟列表页靠 URL 化天然复位,本页独漏——A 选 prod
+  // 页内 ns 筛选是本地态,兄弟列表页靠 URL 化天然复位,本页独漏——A 选 prod
   // 切到无 prod 的 B 后整表滤成真空、表头仍宣称范围 prod、Export 拿新集群+旧 ns
   const [nsFilterCluster, setNsFilterCluster] = useState(cluster)
   if (nsFilterCluster !== cluster) {
@@ -40,7 +40,7 @@ export function EventsPage() {
   // 用 ref 而非 state 回传，避免「新数组 → setState → 新数组」渲染死循环）
   const filteredRowsRef = useRef<Event[] | null>(null)
 
-  // forbidden 必须消费（F1Web P2）：账号有 events list 无 watch 权限时本页能列出快照，
+  // forbidden 必须消费：账号有 events list 无 watch 权限时本页能列出快照，
   // 但 watch 被 403 后 useWatch 永不重连——不显示停更标记，静止的「同步于」看起来像活数据。
   // ResourceListPage/NodeDetailPage 都渲染 sys:watchStopped，本页此前独漏。
   const { items, lastSync, reconnecting, forbidden, error } = useWatch<Event>({
@@ -59,7 +59,7 @@ export function EventsPage() {
         const hay = `${e.involvedObject.kind}/${e.involvedObject.name} ${e.reason ?? ''} ${e.message ?? ''}`.toLowerCase()
         if (!hay.includes(filter.toLowerCase())) continue
       }
-      // F42-P3:键自陈「同对象」但缺 kind——同 ns 同名不同 kind(Service/Endpoints
+      // 键自陈「同对象」但缺 kind——同 ns 同名不同 kind(Service/Endpoints
       // 常同名)同 reason 同前缀会误并,count 虚高、行点击跳错对象
       const key = `${e.involvedObject.namespace}/${e.involvedObject.kind}/${e.involvedObject.name}|${e.reason}|${(e.message ?? '').slice(0, 64)}`
       const g = groups.get(key)
@@ -85,7 +85,7 @@ export function EventsPage() {
 
   // 与其他列表页同一表格（ResourceDataTable）：表头/行高/排序/筛选/分页/问 AI 全部共用，
   // 专用 grid 已退役——同类列表不该有两套密度和两种表头
-  // cols 声明必须先于下方 error 早退（Q1#2）：markRecovered→setError(null) 帧 hook 数 +1 = 崩页
+  // cols 声明必须先于下方 error 早退：markRecovered→setError(null) 帧 hook 数 +1 = 崩页
   const cols = useMemo<Col<Event>[]>(
     () => [
       {
@@ -153,7 +153,7 @@ export function EventsPage() {
           {/* 元信息与其他列表页同构：一段式「范围 · 数 · 同步于」 */}
           <span className="whitespace-nowrap text-[13px] tabular-nums text-muted-foreground">
             {allNs ? (nsFilter ? tf('sys:eventsNsOf', { ns: nsFilter }) : t('sys:allNamespaces')) : ns} ·{' '}
-            {/* F9-P3:同 ResourceListPage/PodsListPage 已立守卫——切集群骨架帧 rows
+            {/* 同 ResourceListPage/PodsListPage 已立守卫——切集群骨架帧 rows
                 清空而 filteredCount 还是上一集群的数,表头谎报范围×旧计数 */}
             {sorted.rows.length === 0 ? 0 : (filteredCount ?? sorted.rows.length)}
             {' · '}

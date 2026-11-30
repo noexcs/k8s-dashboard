@@ -1,5 +1,5 @@
 // 内置 kind 起始模板库：覆盖 registry.tsx 全部内置 kind（顺序与 RESOURCES 一致，
-// 新增 kind 未配模板时创建对话框给空编辑器（诚实态），不再回落 ConfigMap——F23-P3。
+// 新增 kind 未配模板时创建对话框给空编辑器（诚实态），不再回落 ConfigMap——。
 // 下拉直接按 Object.keys 顺序渲染）。每份示例都带占位名 my-xxx，解析即可直接 apply；
 // Node/Event/Lease 等手工创建无真实意义的 kind 只给最小合法示例。
 // 自定义模板存 localStorage（键 k8s-templates，{kind: [{name, yaml}]}）：

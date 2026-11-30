@@ -1,6 +1,6 @@
 // @ts-check
 /**
- * degraded 链回归（F20-P1/P2）：
+ * degraded 链回归（/P2）：
  * ① DIM_SECTIONS 键必须等于 attemptAll 的 label 实值——曾用变量名 deps/sts/… 作键,
  *    `?? []` 静默吞掉 6/10 维度的降级,unready-workloads 三个来源维零保护、
  *    假恢复实测复现。本测试逐维 429 → 断言对应段的 degradedSections 非空。
@@ -58,7 +58,7 @@ const dimCases = /** @type {const} */ ([
   ['/api/v1/secrets', 'tls-certs-expiring'],
 ])
 
-test('F20-P1:每维失败都把受影响段写进 degradedSections（label↔DIM_SECTIONS 键对齐）', async () => {
+test('每维失败都把受影响段写进 degradedSections（label↔DIM_SECTIONS 键对齐）', async () => {
   for (const [failPath, section] of dimCases) {
     stubFetch(healthy(), [failPath])
     const { report } = await inspectCluster('d20', undefined)
@@ -66,7 +66,7 @@ test('F20-P1:每维失败都把受影响段写进 degradedSections（label↔DIM
   }
 })
 
-test('F20-P2:降级轮不假恢复、恢复轮不假新增（单维 429→恢复，存量读数不变）', async () => {
+test('降级轮不假恢复、恢复轮不假新增（单维 429→恢复，存量读数不变）', async () => {
   const cluster = 'd20b'
   const key = findingKey({ id: 'unready-workloads' }, { ns: 'ns', kind: 'Deployment', name: 'web' })
   // R1 基线：健康读数（含 1 条 unready）→ 首巡 added 含该键
@@ -86,7 +86,7 @@ test('F20-P2:降级轮不假恢复、恢复轮不假新增（单维 429→恢复
   assert.ok(!r3.diff.resolved.includes(key), `R3 该异常仍在，不得报恢复`)
 })
 
-test('F21-P2:降级窗内真新增延迟一轮补叫（深基线），存量仍不假新增', async () => {
+test('降级窗内真新增延迟一轮补叫（深基线），存量仍不假新增', async () => {
   const cluster = 'd21'
   const depKey = findingKey({ id: 'unready-workloads' }, { ns: 'ns', kind: 'Deployment', name: 'web' })
   const stsKey = findingKey({ id: 'unready-workloads' }, { ns: 'ns', kind: 'StatefulSet', name: 'db' })
@@ -102,16 +102,16 @@ test('F21-P2:降级窗内真新增延迟一轮补叫（深基线），存量仍�
   const r2 = await inspectCluster(cluster, undefined)
   assert.ok((r2.report.degradedSections ?? []).includes('unready-workloads'))
   assert.ok(!r2.diff.added.includes(stsKey), 'R2 窗内真新增当轮抑制（保守一轮）')
-  // R3 恢复：sts db 是真新增——深基线（R1 无 db）判新增，延迟一轮补叫
+  // R3 恢复：sts db 是真新增——深基线（无 db）判新增，延迟一轮补叫
   stubFetch(stsOnly([obj('StatefulSet', 'ns', 'db', { spec: { replicas: 1 }, status: { readyReplicas: 0 } })]), [])
   const r3 = await inspectCluster(cluster, undefined)
   assert.ok(r3.diff.added.includes(stsKey), 'R3 恢复轮必须补叫窗内真新增（不得永久静默）')
   assert.ok(!r3.diff.added.includes(depKey), 'R3 存量 web 不在恢复轮假新增（深基线已有）')
 })
 
-// F42-P2:failed-jobs 判据=「一次都没成功」∪「Failed=True condition」,running 段用
+// failed-jobs 判据=「一次都没成功」∪「Failed=True condition」,running 段用
 // 同一并集排除——旧判据让 Failed=True 的永久失败 Job 从两段同时蒸发(CRIT 不叫修)
-test('F42-P2:Failed=True 的 Job 进 failed-jobs 且不双计入 running', async () => {
+test('Failed=True 的 Job 进 failed-jobs 且不双计入 running', async () => {
   /** @param {any[]} jobs */
   const withJobs = (jobs) => ({ ...healthy(), '/apis/batch/v1/jobs': listRes(jobs) })
   const cluster = 'd20j'

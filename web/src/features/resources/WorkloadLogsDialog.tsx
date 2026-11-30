@@ -60,12 +60,12 @@ export function WorkloadLogsDialog({
   const [error, setError] = useState<string | null>(null)
   const [following, setFollowing] = useState(true)
   const [ended, setEnded] = useState(false)
-  // F20-P2:重连代际——本对话框流生命周期由 open effect 管,follow 流被掐断后
+  // 重连代际——本对话框流生命周期由 open effect 管,follow 流被掐断后
   // 「播放」按钮只翻滚动态不能重开流,需显式 gen 重启
   const [gen, setGen] = useState(0)
   const boxRef = useRef<HTMLDivElement>(null)
 
-  // 打开时重置：effect 开头同步复位（F20-P2:旧实现挂在 handleOpenChange,而三个
+  // 打开时重置：effect 开头同步复位（旧实现挂在 handleOpenChange,而三个
   // 常驻宿主全部 setLogsOpen(true) 直开、不经 Radix onOpenChange,复位分支永不
   // 执行→第二次打开 mergeRows 把两会话的行叠双份、上会话 error 框冒充本会话）
   useEffect(() => {
@@ -113,7 +113,7 @@ export function WorkloadLogsDialog({
           // chunk 边界残段跨块保留（LogsView 同款 buf 模式）：follow 流 TCP 在任意
           // 字节切开是常态，直接 pop 丢弃 = 每次切在行中丢半行 + 后半截错序到队首
           let carry = ''
-          // F7-P3:carry 落账行曾用 ts:''——mergeRows 升序归并把它顶到视图最前,
+          // carry 落账行曾用 ts:''——mergeRows 升序归并把它顶到视图最前,
           // 且缓冲满 3000 行截尾时即刻被削掉;改用该流最后一条带戳行的 ts,
           // 末行落回本 Pod 末尾(取证场景真正在意的时间位)
           let lastTs = ''
@@ -125,7 +125,7 @@ export function WorkloadLogsDialog({
             chunk => {
               const parts = (carry + chunk).split('\n')
               carry = parts.pop() ?? ''
-              // F20-P3:纯 \r 进度条类输出无 \n,carry 无界增长+每块全串扫描 O(n²)
+              // 纯 \r 进度条类输出无 \n,carry 无界增长+每块全串扫描 O(n²)
               // ——超 64KB 强制结算一段(截尾防内存,首行防静默丢失)
               if (carry.length > 65_536) {
                 buf.push({ ts: lastTs, pod: s.pod, line: carry.slice(0, 200) + '…' })
@@ -141,7 +141,7 @@ export function WorkloadLogsDialog({
             ac.signal,
           )
             .then(() => {
-              // F6-P3:流正常结束时的 carry 残段=容器退出前不带 \n 的最后一行,
+              // 流正常结束时的 carry 残段=容器退出前不带 \n 的最后一行,
               // kubectl 可见、这里曾永久丢弃——崩溃取证最在意的一行必须落账
               if (carry) {
                 buf.push({ ts: lastTs, pod: s.pod, line: carry })
@@ -152,8 +152,8 @@ export function WorkloadLogsDialog({
             if (!ac.signal.aborted) setError(e instanceof Error ? e.message : String(e))
           })
         })
-        // F20-P2:全部 follow 流「正常 resolve」= 服务端关流(Pod 删除/重启/代理掐断)
-        // ——LogsView(F6-P2)同款如实收尾:旧实现静默,视图与「没有新日志」不可区分
+        // 全部 follow 流「正常 resolve」= 服务端关流(Pod 删除/重启/代理掐断)
+        // ——LogsView同款如实收尾:旧实现静默,视图与「没有新日志」不可区分
         if (!allDone) {
           await Promise.allSettled(streamPromises)
           if (!ac.signal.aborted) setEnded(true)
@@ -175,7 +175,7 @@ export function WorkloadLogsDialog({
 
   const download = () => {
     const text = rows.map(r => `${r.ts} [${r.pod}] ${r.line}`).join('\n')
-    // F31-P7:延迟 revoke 统一走 downloadBlob
+    // 延迟 revoke 统一走 downloadBlob
     downloadBlob(`${name}-combined.log`, new Blob([text], { type: 'text/plain;charset=utf-8' }))
   }
 

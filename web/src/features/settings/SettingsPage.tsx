@@ -56,7 +56,7 @@ function useColorChannel(ref: RefObject<HTMLInputElement | null>, preview: (hex:
     const revert = () => {
       if (!dirty) return
       dirty = false
-      // F29-P3:顺序必须先擦后读——--primary 经 var 链解析,preview 的 inline 幽灵色
+      // 顺序必须先擦后读——--primary 经 var 链解析,preview 的 inline 幽灵色
       // 未擦除前 committedOf() 读回的正是被放弃的颜色(注释承诺「重开面板显示 store
       // 真值」当场落空)。先 reapplyTheme 擦幽灵,再取 store 真值复位 input
       reapplyTheme()
@@ -179,7 +179,7 @@ function ColorField({ label, hint, className, presets, value, onPick, preview, d
 // 未自定义时滑杆停在工程默认值上（Tailwind 基准）；拖回默认 = 该项清零（交还主题）
 const RADIUS_DEFAULT = 5
 const DENSITY_DEFAULT = 4
-// F10-P3:主题基值读取内聚进 useTheme（themeBasePx 导出）——判定基准必须与
+// 主题基值读取内聚进 useTheme（themeBasePx 导出）——判定基准必须与
 // apply 的覆盖写入口径同源,页面侧不再自持 livePx 读法
 const FONT_DEFAULT = 100
 
@@ -298,12 +298,12 @@ export function SettingsPage() {
   }, [])
   const flashT = useRef(0)
   const flashRaf = useRef(0)
-  // 卸载清理（Q1#13）：600ms 闪光定时器与在途 rAF 回调（Q2F3）组件销毁即撤——
+  // 卸载清理：600ms 闪光定时器与在途 rAF 回调组件销毁即撤——
   // 只 clear 已存 timer 会漏掉 rAF 里再排的 setTimeout（detached DOM 上残留）
   useEffect(() => () => {
     clearTimeout(flashT.current)
     cancelAnimationFrame(flashRaf.current)
-    // F23-P3:jump 的 wheel/pointerdown/keydown 挂在全局滚动口,仅下次 jump 才
+    // jump 的 wheel/pointerdown/keydown 挂在全局滚动口,仅下次 jump 才
     // abort——锁定窗内切走路由,三监听与闭包(持 setActiveSec)滞留全局元素
     spyAbort.current?.abort()
   }, [])

@@ -57,7 +57,7 @@ function parseRouteNs(pathname: string): RouteNs | null {
     /* 保留原始段 */
   }
   if (!ns || ns === 'cluster') return null
-  // F5-P3:集群名同样可能是编码态(registry 明示可含空格是受支持场景)——不解码则
+  // 集群名同样可能是编码态(registry 明示可含空格是受支持场景)——不解码则
   // list() 二次编码出 %2520 404,被 catch 吞成「无配额」,与 namespaces 查询键也不同源
   let cluster = segs[1]
   try {
@@ -123,7 +123,7 @@ export function NsQuotaChip() {
     queryKey: ['quota', cluster, ns],
     enabled: !!cluster && !!ns,
     staleTime: 30_000,
-    // F40-F2:旧 catch 把 403/5xx 吞成 data=null → 渲染肯定性断言「无配额」,
+    // -旧 catch 把 403/5xx 吞成 data=null → 渲染肯定性断言「无配额」,
     // 用户据此扩容必被 API 拒;错误照 throw,UI 按 isError 落中性「-」
     queryFn: async (): Promise<Quota | null> => {
       const res = await list<Quota>(cluster!, `/api/v1/namespaces/${encodeURIComponent(ns!)}/resourcequotas`)
@@ -179,7 +179,7 @@ export function NsQuotaChip() {
 
       {isPending && <Skeleton className="h-3 w-24 rounded-sm" aria-label={t('nsq:loading')} />}
 
-      {/* F40-F2:读取失败落中性「-」+病因 title(NsStatsCell:119 同口径),
+      {/* -读取失败落中性「-」+病因 title(NsStatsCell:119 同口径),
           不得与「确证没配额」共用肯定性文案 */}
       {!isPending && isError && (
         <span className="pr-1 text-xs text-muted-foreground" title={tf('nsq:loadFailed', { msg: quotaError instanceof Error ? quotaError.message : String(quotaError ?? '') })}>
@@ -194,7 +194,7 @@ export function NsQuotaChip() {
         </span>
       )}
 
-      {/* F41-F2:v5 的 error reducer 保留上次 data——「先成功后重取失败」isError 与 bars
+      {/* -v5 的 error reducer 保留上次 data——「先成功后重取失败」isError 与 bars
           同真,旧写法既显「-」又把旧水位当现值挂着。三态互斥:NsStatsCell:119 同口径 */}
       {!isPending && !isError && bars.length > 0 && (
         <Link

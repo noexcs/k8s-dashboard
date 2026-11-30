@@ -1,6 +1,6 @@
-// SessionRegistry 容量闸回归（F27-P1）：插入侧逐出永不许选中刚插入、已交给
+// SessionRegistry 容量闸回归：插入侧逐出永不许选中刚插入、已交给
 // 调用方的那条——自逐出=把 dispose 过的会话 return 出去，run 静默空转、abort
-// 失效。F26-P3 的 while 重写与 54de2c8 的插入侧闸都踩过这里，固化钉死。
+// 失效。 的 while 重写与 54de2c8 的插入侧闸都踩过这里，固化钉死。
 // 只测容量闸的纯账目逻辑（records/_put/_evictIfFull），不构造真 AgentSession。
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -31,7 +31,7 @@ function mk(streaming) {
   return rec
 }
 
-test('F27-P1 全 busy 时插入新会话：不自逐出，新会话存活且未 dispose（软超限）', () => {
+test(' 全 busy 时插入新会话：不自逐出，新会话存活且未 dispose（软超限）', () => {
   const reg = new SessionRegistry()
   const max = config.maxActiveSessions
   for (let i = 0; i < max; i++) {
@@ -80,7 +80,7 @@ test('插入侧逐出选最旧的旧 idle，而不是新插入的更“旧”缺
   assert.equal(reg.records.size, max)
 })
 
-// F41-2 回归闸：boundCluster 三态+内存权威回落。未修现场：readMeta 把 EACCES/EMFILE
+//  回归闸：boundCluster 三态+内存权威回落。未修现场：readMeta 把 EACCES/EMFILE
 // 等瞬时读故障与真坏档同判 undefined → server 闸 403「元数据损坏」，常驻会话
 // （registry.clusterRef 才是权威绑定）被谎报损坏，且闸在 acquire 前，永无自愈机会。
 test('boundCluster: 好档用盘值;缺档 null;坏档先回落内存绑定;两头皆无才 undefined', () => {
@@ -104,7 +104,7 @@ test('boundCluster: 好档用盘值;缺档 null;坏档先回落内存绑定;两�
   }
 })
 
-// F40-P2 回归闸：侧车 meta 三态 + 原子写。未修现场：writeMeta 裸 writeFileSync
+//  回归闸：侧车 meta 三态 + 原子写。未修现场：writeMeta 裸 writeFileSync
 // 以 'w' 打开先截断，满盘/进程崩留 0 字节档；readMeta 把坏档 catch 成 null=「没绑集群」，
 // server.js 两道换集群 403 闸（判据 bound && bound !== cluster）整体短路——
 // 带 sessionId 的换集群请求静默改绑，挂起审批卡「批旧集群、写新集群、审计记新集群」，

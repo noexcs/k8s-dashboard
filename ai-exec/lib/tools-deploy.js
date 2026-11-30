@@ -170,7 +170,7 @@ export function buildDeployTools(clusterRef) {
           /** @type {Array<{ kind: string; name: string; namespace: string | null }>} */
           const deleted = []
           for (const t of targets) {
-            // per-target 容错（F4-P2，与 drain 同口径）：中途取消/断网时已删的 k 个
+            // per-target 容错（与 drain 同口径）：中途取消/断网时已删的 k 个
             // 必须留在 deleted 里可入账，不许整包逃成 {error} 谎报「什么都没删」
             if (signal?.aborted) {
               skipped.push({ kind: params.kind, name: t.name, namespace: t.ns, message: '已取消，未执行删除' })
@@ -218,7 +218,7 @@ export function buildDeployTools(clusterRef) {
             const hpaPath = (/** @type {string} */ v) => `/apis/autoscaling/${v}/namespaces/${encodeURIComponent(params.ns)}/horizontalpodautoscalers`
             let r = await request(cluster(), 'GET', hpaPath('v2'), { signal })
             if (r.status === 404) r = await request(cluster(), 'GET', hpaPath('v1'), { signal })
-            // F6-P3:双 404=autoscaling 组未注册(k8s 语义:组不存在 404、RBAC 拒绝 403)
+            // 双 404=autoscaling 组未注册(k8s 语义:组不存在 404、RBAC 拒绝 403)
             // ——HPA 不可能存在,视同「确认无 HPA」;曾当「读不到」永久 skip,
             // 「确认后重试」的指引在该类集群永不兑现,模型只能空转
             if (r.status === 404) r = { status: 200, body: { items: [] } }
@@ -300,13 +300,13 @@ export function buildDeployTools(clusterRef) {
           if (kind === 'DaemonSet') {
             const d = o.status?.desiredNumberScheduled ?? 0
             const ready = (o.status?.numberReady ?? 0) >= d
-            // F30-P2:OnDelete 策略 updatedNumberScheduled 只有手动删 Pod 才追平——
+            // OnDelete 策略 updatedNumberScheduled 只有手动删 Pod 才追平——
             // 等它=等一个永远不会自己发生的事件，超时假报「未收敛」。只判就绪，口径附 note
             if ((o.spec?.updateStrategy?.type ?? '') === 'OnDelete') return ready
             return (o.status?.updatedNumberScheduled ?? 0) >= d && ready
           }
           if (kind === 'StatefulSet') {
-            // F30-P2:partition 金丝雀只滚动 ordinal≥partition 的 Pod，上方旧 ordinal 副本
+            // partition 金丝雀只滚动 ordinal≥partition 的 Pod，上方旧 ordinal 副本
             // 永久滞留：Deployment 的「总副本≤更新数」尾删项恒假，健康分批被误判未收敛。
             // 改核未分区段：updated/ready/available 均 ≥（replicas−partition）
             const want = (o.spec?.replicas ?? 0) - (o.spec?.updateStrategy?.rollingUpdate?.partition ?? 0)
@@ -317,7 +317,7 @@ export function buildDeployTools(clusterRef) {
           const want = o.spec?.replicas ?? 0
           // updatedReplicas=新 RS 的 Pod 数（不要求 Ready），readyReplicas=全部 RS 汇总——
           // 单副本滚动（maxSurge=1）首拍新 Pod 还 Pending、老 Pod 顶着 ready 就会误判收敛
-          // （F3-P2）。补 kubectl 口径：可用副本达标 且 总副本数≤更新数（旧副本已全部终止）
+          // 。补 kubectl 口径：可用副本达标 且 总副本数≤更新数（旧副本已全部终止）
           return (o.status?.updatedReplicas ?? 0) >= want
             && (o.status?.readyReplicas ?? 0) >= want
             && (o.status?.availableReplicas ?? 0) >= want
@@ -328,7 +328,7 @@ export function buildDeployTools(clusterRef) {
           let ticks = 0
           for (;;) {
             if (signal?.aborted) throw new Error('aborted')
-            // F35-P3:时限此前只在轮次边界判、get() 无自持超时——黑洞上游(连接挂起)
+            // 时限此前只在轮次边界判、get() 无自持超时——黑洞上游(连接挂起)
             // 一个 tick 就能击穿 timeoutSec,「有界轮询」的承诺对不可达 apiserver 失效。
             // 每次 get 限时到剩余额度(insight.js diagnose 的 30s 自持超时同型修法)
             const remain = cap * 1000 - (Date.now() - started)
@@ -345,7 +345,7 @@ export function buildDeployTools(clusterRef) {
             try {
               o = await get(cluster(), path, tickSig)
             } catch (e) {
-              // F41-5+G-1:只吞 tick 预算超时(tickSig 到点且非用户取消)——403/5xx 等
+              // +G-1:只吞 tick 预算超时(tickSig 到点且非用户取消)——403/5xx 等
               // 真实病因必须走 safe() 的 {error} 诚实路径(首版把病因折成「末次探测
               // 超时(黑洞/网络故障)」+waitedSec 谎报 cap,比改前更糟);首拍无快照 rethrow
               if (signal?.aborted || !tickSig.aborted) throw e
@@ -360,8 +360,8 @@ export function buildDeployTools(clusterRef) {
             const ready = kind === 'DaemonSet' ? o.status?.numberReady : o.status?.readyReplicas
             const updated = kind === 'DaemonSet' ? o.status?.updatedNumberScheduled : o.status?.updatedReplicas
             const desired = kind === 'DaemonSet' ? o.status?.desiredNumberScheduled : o.spec?.replicas
-            // F23-P2/F24-P2:只认「永不自愈的硬失败」——正常在途滚动不许判卡住
-            // (F23),但 F23 留的 FailedCreate 是死判据:k8s 从不把 FailedCreate
+            // /只认「永不自愈的硬失败」——正常在途滚动不许判卡住
+            // ,但  留的 FailedCreate 是死判据:k8s 从不把 FailedCreate
             // 写成 condition type——RS 失败镜像为 type=ReplicaFailure(reason=
             // FailedCreate),建不出新 RS 写 Progressing reason=ReplicaSetCreateError
             // (quota/admission/坏模板,quota 类永不自愈)。deadline 类要等集群
@@ -370,7 +370,7 @@ export function buildDeployTools(clusterRef) {
               .filter((/** @type {any} */ c) => (c.type === 'ReplicaFailure' && c.status === 'True')
                 || (c.type === 'Progressing' && (c.reason === 'ProgressDeadlineExceeded' || c.reason === 'ReplicaSetCreateError')))
               .map((/** @type {any} */ c) => `${c.type}: ${c.reason || c.message || '非 True'}`)
-            // F25-P2:paused 的 Deployment 控制器不做任何扩缩(Progressing=
+            // paused 的 Deployment 控制器不做任何扩缩(Progressing=
             // Unknown/DeploymentPaused),人 resume 前永不收敛——不进 stuck 就
             // 烧满窗口再谎称「仍在滚动」;同仓 restart 早已为 paused 写专门告警
             const paused = (o.status?.conditions ?? []).some(
@@ -385,11 +385,11 @@ export function buildDeployTools(clusterRef) {
               updated: updated ?? null,
               stuck: stuck.length || paused ? [...stuck, ...(paused ? ['Progressing: DeploymentPaused'] : [])] : null,
             }
-            // F26-P3:收敛档摘 stuck——计数达标又挂「硬失败」自相矛盾（paused+达标
+            // 收敛档摘 stuck——计数达标又挂「硬失败」自相矛盾（paused+达标
             // 曾返回 converged:true + stuck:[DeploymentPaused]，两头都能引）
             if (converged(o)) {
               const { stuck: _sk, ...restLast } = last
-              // F31-P2:partition==replicas 时 want≤0，三项 ≥ 判定真空成立——updated:0 也报
+              // partition==replicas 时 want≤0，三项 ≥ 判定真空成立——updated:0 也报
               // converged:true。判定保留（kubectl 语义：无副本参与即无待滚），但口径必须显式，
               // 否则模型把「updated 0」转述成发布成功
               const stsVacuous =
@@ -402,7 +402,7 @@ export function buildDeployTools(clusterRef) {
                 ...(stsVacuous
                   ? { note: 'partition=replicas：无副本参与本次滚动，收敛判定真空成立——这不是「新版本已就绪」，确认滚动进度需下调 partition' }
                   : {}),
-                // F30-P2:OnDelete 口径显式声明，模型不许把「updated 没动」当异常转述
+                // OnDelete 口径显式声明，模型不许把「updated 没动」当异常转述
                 ...(kind === 'DaemonSet' && (o.spec?.updateStrategy?.type ?? '') === 'OnDelete'
                   ? { note: 'OnDelete 更新策略：updated 计数只在手动删除 Pod 后追平，本判定只核就绪数达标' }
                   : {}),
@@ -424,7 +424,7 @@ export function buildDeployTools(clusterRef) {
                   ? '已卡住:按 cause 修复或用 rollout undo 回滚(走审批),继续等待无意义'
                   : kind === 'Deployment'
                     ? '仍在滚动:可再等一次或告知用户继续观察,勿重复空转'
-                    // F24-P2:DS 无 progressDeadlineSeconds/控制器不发 Progressing,
+                    // DS 无 progressDeadlineSeconds/控制器不发 Progressing,
                     // STS 的 StatefulSetProgressing 需特性门——两 kind 的 stuck
                     // 恒空是「无信号」不是「健康」,不许断言「仍在滚动」
                     : `已到时限但未收敛;${kind} 无 Progressing 卡住信号(stuck 恒空不代表健康),用 k8s_list Pods/events 查未就绪副本的具体病因再决定去留`,
@@ -432,8 +432,8 @@ export function buildDeployTools(clusterRef) {
               }
             // 前 10 拍 3s 快采样,之后 8s 退避:600s 上限下对 apiserver 约 70 次而非 200 次
             ticks++
-            // 用可 abort 的 sleep（F2-P3）：裸 setTimeout 让「停止」最长迟滞 8s。
-            // F36-P3:sleep 夹逼剩余额度——固定档位让末拍睡越预算(timeoutSec=10
+            // 用可 abort 的 sleep：裸 setTimeout 让「停止」最长迟滞 8s。
+            // sleep 夹逼剩余额度——固定档位让末拍睡越预算(timeoutSec=10
             // 实测 12022ms 才收口,waitedSec/hint 随之失真;drain 的 500ms 档同型
             // 夹逼 nodes.js:644,同一意图两处不许两种实现)
             await sleep(Math.min(ticks < 10 ? 3000 : 8000, Math.max(0, cap * 1000 - (Date.now() - started))), signal)
@@ -508,7 +508,7 @@ export function buildDeployTools(clusterRef) {
               const b = body && typeof body === 'object' ? /** @type {{ message?: string }} */ (body) : {}
               throw new Error(typeof b.message === 'string' ? b.message : `restart 失败（HTTP ${status}）`)
             }
-            // paused Deployment 的注解 PATCH 也返回 200，但 RS 不会滚动（F4-P3）：
+            // paused Deployment 的注解 PATCH 也返回 200，但 RS 不会滚动：
             // note 必须如实，否则 wait_rollout 秒回 converged 拼成「已重启并收敛」假闭环
             if (/** @type {{ spec?: { paused?: boolean } }} */ (body ?? {})?.spec?.paused === true) {
               return {
@@ -582,7 +582,7 @@ export function buildDeployTools(clusterRef) {
                   revisions,
                 }
               }
-              // F30-P3:undo 到当前修订 = 零 diff。此前照发一次同模板 patch 还报
+              // undo 到当前修订 = 零 diff。此前照发一次同模板 patch 还报
               // 「已按 revision N 的模板下发」——模型转述成做了一次回滚，实际集群没动
               if (params.revision != null && params.revision === currentRev) {
                 return {
@@ -661,7 +661,7 @@ export function buildDeployTools(clusterRef) {
                   params.revision == null
                     ? 'no older revision found'
                     : params.revision === currentRevision
-                      // F30-P3:当前版被候选排除（:596），报「找不到 revision N」是误导——
+                      // 当前版被候选排除（596），报「找不到 revision N」是误导——
                       // RS 明明存在；undo 到当前版=零 diff，如实拒绝
                       ? `revision ${params.revision} 已是当前修订，undo 不产生任何变更；如需重新触发滚动用 rollout restart`
                       : `no ReplicaSet found for revision ${params.revision}`,
@@ -780,7 +780,7 @@ export function buildDeployTools(clusterRef) {
         ns: Type.Optional(Type.String({ description: '命名空间，缺省 default（仅 namespaced 资源）' })),
         name: Type.String(),
         // pi 在 execute 前按 schema 校验且 isObject 显式排除数组——曾写 Type.Object 时
-        // patchType=json 的操作数组必被拒（F2-P2：描述教模型传数组，每次 Validation failed）
+        // patchType=json 的操作数组必被拒（描述教模型传数组，每次 Validation failed）
         patch: Type.Union([Type.Object({}), Type.Array(Type.Object({}, {}))], {
           description: '补丁内容（JSON）；patchType=json 时为操作数组 [{op,path,value}]',
         }),

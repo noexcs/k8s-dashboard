@@ -115,7 +115,7 @@ export interface Col<T extends K8sObject = K8sObject> {
   align?: 'left' | 'right'
   /** 排序/筛选用的原始值；不填 = 该列不可排序/筛选（ResourceDataTable 读取） */
   value?: (o: T) => string | number | undefined
-  /** F40-F1:k8s Quantity 字符串列(cpu/mem/capacity)标 'quantity' 走数值排序——
+  /** -k8s Quantity 字符串列(cpu/mem/capacity)标 'quantity' 走数值排序——
       自动采样 typeof 对串恒 text,「10 核」会排「8 核」前 */
   sort?: 'quantity'
   /** 列筛选形态：select = 低基数字段用取值复选列表；缺省 text = 子串输入 */
@@ -256,7 +256,7 @@ function RoleRefCell({ roleRef, ns }: { roleRef?: RbacRoleRef; ns: string }) {
   const name = roleRef?.name
   if (!name) return cell(undefined)
   const kind = roleRef?.kind ?? ''
-  // F38-P3:hasOwn 纪律第五处——roleRef.kind API 侧无枚举校验,`kind:"toString"`
+  // hasOwn 纪律第五处——roleRef.kind API 侧无枚举校验,`kind:"toString"`
   // 命中原型成员拼出 /r/undefined/ 死链(同型已修 GlobalSearch/site-header/
   // ResourceListPage/crds,本处是这张表最后一处裸查)
   const def = Object.hasOwn(RESOURCE_MAP, kind) ? RESOURCE_MAP[kind] : undefined
@@ -894,8 +894,8 @@ export function kindIconFor(kindOrDef: string | { kind: string; iconName?: strin
   const kind = typeof kindOrDef === 'string' ? kindOrDef : kindOrDef.kind
   const def = typeof kindOrDef === 'string' ? (RESOURCE_MAP[kind] as { iconName?: string } | undefined) : kindOrDef
   const anno = def?.iconName?.trim().toLowerCase()
-  // F31-P2:白名单机制本体就是这两张表——原型成员(注解值 'Constructor'/kind '__proto__')
-  // 命中的是 Object/Object.prototype,非组件被当 <Icon/> 渲染=侧栏整组崩(同 F30 三连纪律)
+  // 白名单机制本体就是这两张表——原型成员(注解值 'Constructor'/kind '__proto__')
+  // 命中的是 Object/Object.prototype,非组件被当 <Icon/> 渲染=侧栏整组崩(同  三连纪律)
   if (anno && Object.hasOwn(CRD_ICON_LIBRARY, anno)) return CRD_ICON_LIBRARY[anno]
   return Object.hasOwn(NAV_ICONS, kind)
     ? NAV_ICONS[kind]
@@ -928,7 +928,7 @@ export function apiBase(d: Pick<ResourceDef, 'group'>): string {
 }
 
 /** 列表路径。ns 省略 = 全部命名空间（namespaced kind）。
- *  F15-P2:ns/name 一律段级 encodeURIComponent——react-router useParams 对路由段
+ *  ns/name 一律段级 encodeURIComponent——react-router useParams 对路由段
  *  decodeURIComponent,深链 `x%2F..%2F..` 裸拼后经 WHATWG URL 归一,「Deployment
  *  详情」可实际 GET/DELETE 到归一后的任意资源(跨 ns Secret 读取/删错目标);
  *  k8s 合法名(RFC1123)编码为 no-op,不影响真实请求。 */

@@ -144,7 +144,7 @@ export function PodDetailPage() {
         <Badge variant="secondary" className={cn('shrink-0', toneChip[chipTone])}>
           {h.label}
         </Badge>
-        {/* F42-P3:主 watch 断线可见——Phase 徽标会冻结在断线瞬间的状态,
+        {/* 主 watch 断线可见——Phase 徽标会冻结在断线瞬间的状态,
             无标时「没有变化」被读成「真的没变化」(events 区同款断线可见口径) */}
         {reconnecting && (
           <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs text-caution">
@@ -481,9 +481,9 @@ export function PodDetailPage() {
 
         <TabsContent value="logs" className="min-h-0 flex-1">
           <LogsView
-            // F7-P3:Pod->Pod 同路由 pattern 复用实例--container 只在首挂载取
+            // Pod->Pod 同路由 pattern 复用实例--container 只在首挂载取
             // containers[0],带着旧 Pod 的容器名直连新 Pod -> apiserver 400 假故障红框
-            // F8-P3:ClusterSwitcher 保后缀切集群同样复用,旧容器名跨集群照撞 400 → key 并入 cluster
+            // ClusterSwitcher 保后缀切集群同样复用,旧容器名跨集群照撞 400 → key 并入 cluster
             key={`${cluster!}/${ns!}/${pod!}`}
             cluster={cluster!}
             ns={ns!}
@@ -505,7 +505,7 @@ export function PodDetailPage() {
 
         <TabsContent value="files" className="min-h-0 flex-1">
           <FilesTab
-            // F20-P2:与 LogsView/TerminalView 同款实例 key——container/目录只首挂载
+            // 与 LogsView/TerminalView 同款实例 key——container/目录只首挂载
             // 取,⌘K 跨 Pod/切集群复用实例时列表停旧 Pod、操作打新 Pod+旧容器名
             // (mv 覆盖静默落 B Pod);key 变化强制重挂载
             key={`${cluster!}/${ns!}/${pod!}`}
@@ -624,7 +624,7 @@ function PodMonitor({ cluster, ns, pod }: { cluster: string; ns: string; pod: st
       </Empty>
     )
   }
-  // F42-P3:探测在途不得喊「不可达」——checking 分支先行(PromSettingsCard:174 同口径),
+  // 探测在途不得喊「不可达」——checking 分支先行(PromSettingsCard:174 同口径),
   // 首访/缓存过期秒级窗口内整 tab 谎报病因
   if (checking) return <div className="px-2 py-6 text-center text-[13px] text-muted-foreground">{t('sys:promChecking')}</div>
   if (!reachable) return <div className="px-2 py-6 text-center text-[13px] text-muted-foreground">{t('sys:promUnreachable')}</div>

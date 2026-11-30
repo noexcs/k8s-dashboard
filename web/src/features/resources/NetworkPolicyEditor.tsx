@@ -54,7 +54,7 @@ import { useHighlightedCode } from '@/hooks/use-highlighted-code'
 
 type PolicyType = 'Ingress' | 'Egress'
 type Direction = 'from' | 'to'
-// F35-1:SCTP 是 NetworkPolicyPort 的 v1 合法枚举(PortLinks.tsx:63 已承认其存在),
+// SCTP 是 NetworkPolicyPort 的 v1 合法枚举(PortLinks.tsx:63 已承认其存在),
 // 纳入类型面,不再被回填/下拉静默改写回 TCP
 type Protocol = 'TCP' | 'UDP' | 'SCTP'
 /** 规则来源种类：全部 / 同 ns pod 标签 / 命名空间标签 / 跨 ns（ns+pod 标签）/ ipBlock */
@@ -192,7 +192,7 @@ function portRowsFrom(v: unknown): PortRow[] {
   return asArray(v).map(it => {
     const rec = asRecord(it) ?? {}
     const port = typeof rec.port === 'number' ? String(rec.port) : typeof rec.port === 'string' ? rec.port : ''
-    // F35-1:仅认合法枚举原样回填;'SCTP' 规则不得在打开编辑器那一刻被静默改写成
+    // 仅认合法枚举原样回填;'SCTP' 规则不得在打开编辑器那一刻被静默改写成
     // TCP(collectLossy 不查 protocol→无告警→PUT 落 TCP,放行语义反转)
     const proto = rec.protocol === 'UDP' || rec.protocol === 'SCTP' ? (rec.protocol as Protocol) : 'TCP'
     return { protocol: proto, port }
@@ -337,7 +337,7 @@ function buildBody(form: FormState, ns: string): { body: Record<string, unknown>
   if (form.policyTypes.length) spec.policyTypes = [...form.policyTypes]
   spec.podSelector = form.podAll ? {} : selectorOf(form.podLabels)
   const invalidPorts: string[] = []
-  // ipBlock 空 CIDR（F2Web P2）：peerOf 会静默丢该来源→from 整段省略=放行所有来源，
+  // ipBlock 空 CIDR：peerOf 会静默丢该来源→from 整段省略=放行所有来源，
   // 安全语义反转；必须进 errors 拦保存，不许悄悄写成 allow-all
   let invalidCidr = false
   for (const pt of POLICY_TYPES) {
@@ -652,7 +652,7 @@ export function NetworkPolicyEditor({
     setForm(next)
     setNameDirty(false)
     setSubmitAttempted(false)
-    // 乐观锁凭据=表单所属版本（F3-P2）：save 现取最新 RV 会静默覆盖并发编辑者的规则
+    // 乐观锁凭据=表单所属版本：save 现取最新 RV 会静默覆盖并发编辑者的规则
     baseRvRef.current = (obj?.metadata as { resourceVersion?: string } | undefined)?.resourceVersion ?? ''
     setConfirm(false)
     setOpen(true)
@@ -699,7 +699,7 @@ export function NetworkPolicyEditor({
     setBusy(true)
     try {
       if (isEdit) {
-        // 表单值来自打开时的对象：RV 用定格值而非现取值（F3-P2），他人已改 → 409 冲突提示；
+        // 表单值来自打开时的对象：RV 用定格值而非现取值，他人已改 → 409 冲突提示；
         // GET 仍负责 metadata 透传（仅去 managedFields），ownerReferences/finalizers 不丢
         const cur = await get<K8sObject>(cluster, path)
         const { managedFields: _mf, ...meta } = cur.metadata as unknown as Record<string, unknown>

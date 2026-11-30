@@ -1,11 +1,11 @@
 // @ts-check
 /**
- * F36-P3 回归：wait_rollout 采样 sleep 必须夹逼剩余额度。
+ *  回归：wait_rollout 采样 sleep 必须夹逼剩余额度。
  * 未修现场：cap 下限 10s 档下 3s/8s 固定 sleep 档不看剩余额度，末拍睡越预算
  * （实测 12022ms 才收口，8s 档最坏 +8s）。行为判据=运行级：import 前整体替换
  * 全局 fetch（k8s.js doFetch 走全局 fetch，零 socket、无并发尾流），timeoutSec
  * 夹到下限 10s 全程 ~10s——删夹逼必红（12022 > 10500）。静态闸只留 drain 同型
- * 档在场一条（内联字面式正则对等价重构会假红，不当行为判据，F36Exec 复核口径）。
+ * 档在场一条（内联字面式正则对等价重构会假红，不当行为判据， 复核口径）。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -29,7 +29,7 @@ globalThis.fetch = async () => {
 }
 const { buildDeployTools } = await import('./tools-deploy.js')
 
-test('F36-P3:timeoutSec 上限内含调度抖动不越界（运行级，~10s）', async () => {
+test('timeoutSec 上限内含调度抖动不越界（运行级，~10s）', async () => {
   const t0 = Date.now()
   const r = await buildDeployTools({ value: 'c1' }).wait_rollout
     .execute('x', { ns: 'default', name: 'web', timeoutSec: 10 }, undefined)
@@ -40,17 +40,17 @@ test('F36-P3:timeoutSec 上限内含调度抖动不越界（运行级，~10s）'
   assert.ok(hits >= 3, `轮询次数异常(${hits})，测试本身失效`)
 })
 
-test('F36-P3:drain 同型夹逼在场（两处同意图不许单侧漂移）', () => {
+test('drain 同型夹逼在场（两处同意图不许单侧漂移）', () => {
   const nodes = readFileSync(new URL('./nodes.js', import.meta.url), 'utf8')
   assert.ok(/Math\.min\(500, Math\.max\(50, deadline - Date\.now\(\)\)\)/.test(nodes),
     'drain 轮询 sleep 夹逼被删——与 wait_rollout 同型修法必须同批在场')
 })
 
-// F41-5 回归闸（运行级）：末拍黑洞按 exhausted 收口。未修现场：tick 级
-// AbortSignal.timeout 到点抛错直落 safe() 折成裸 error——F35-P3 的
+//  回归闸（运行级）：末拍黑洞按 exhausted 收口。未修现场：tick 级
+// AbortSignal.timeout 到点抛错直落 safe() 折成裸 error—— 的
 // converged:false+末次快照恰在黑洞场景不可达，模型反复空转重调。
 // 桩:首拍 200（拿到快照），此后 fetch 永挂只随 signal 拒绝。
-test('F41-5: 末拍探测黑洞 → exhausted+末次快照收口，不折裸 error（~7s）', async () => {
+test('末拍探测黑洞 → exhausted+末次快照收口，不折裸 error（~7s）', async () => {
   let n = 0
   globalThis.fetch = async (_u, opts) => {
     n++

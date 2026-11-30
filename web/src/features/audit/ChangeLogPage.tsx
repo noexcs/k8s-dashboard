@@ -64,7 +64,7 @@ export const VERB_LABELS: Record<string, string> = {
   config: 'audit:verbConfig',
 }
 /** 破坏性动作用 caution（与全站状态色一致）；其余中性。export 同 VERB_LABELS（首屏摘要卡共用） */
-/** F26-P3:F25 verb 归一唯一实现,审计页与首页「最近改动」卡共用
+/**  verb 归一唯一实现,审计页与首页「最近改动」卡共用
  * （UI 历史连字符账 → AI 侧下划线形;export 先例同 VERB_LABELS） */
 export const normVerbOf = (v?: string) => (v && v.startsWith('helm-') ? v.replace(/-/g, '_') : v)
 
@@ -110,7 +110,7 @@ export function ChangeLogPage() {
     retry: 0,
   })
   const [filter, setFilter] = useState('')
-  // F25-P2:UI 侧 helm verb 曾上报连字符形(helm-uninstall),字典/破坏性表登记的
+  // UI 侧 helm verb 曾上报连字符形(helm-uninstall),字典/破坏性表登记的
   // 是 AI 侧下划线形 → chip 分裂,选「Helm 卸载」漏掉全部 UI 侧账,卸载不按破坏性
   // 上色。写侧已统一( helm.ts ),读侧对历史连字符账同样归一
   const normVerb = normVerbOf
@@ -130,11 +130,11 @@ export function ChangeLogPage() {
     const all = [...new Set((q.data ?? []).map((e) => normVerb(e.verb) ?? ''))].filter(Boolean)
     const keep = ['deny', 'expired', 'acked', 'ignored', 'unack'].filter(v => all.includes(v))
     const list = [...keep, ...all.filter(v => !keep.includes(v)).slice(0, 12 - keep.length)].slice(0, 12)
-    // F37-P2 的 list[0]= 强留有双重洞(F38-F1/F2)：挤掉真实 verb(deny 恰排 keep 首位,
+    //  的 list[0]= 强留有双重洞(-)：挤掉真实 verb(deny 恰排 keep 首位,
     // 被顶掉后 hidden 谎报 0)；且只剩已选 verb 时 >1 渲染闸仍压整行,筛选生效却无清除
     // 入口。改头部 prepend 不占名额,hidden 只按 all↔list 计;「筛选生效」本身即行在场资格
     const shown = verbFilter && !list.includes(verbFilter) ? [verbFilter, ...list] : list
-    // F39-F2:hidden 按「实际未显示」计——强留入场的已选 verb 不得再计入隐藏集
+    // -hidden 按「实际未显示」计——强留入场的已选 verb 不得再计入隐藏集
     return { list: shown, hidden: all.filter(v => !shown.includes(v)).length }
   }, [q.data, verbFilter])
   const verbLabel = (v: string) => (Object.hasOwn(VERB_LABELS, v) ? t(VERB_LABELS[v]) : v)
@@ -148,13 +148,13 @@ export function ChangeLogPage() {
         <span className="text-[13px] text-muted-foreground">{t('audit:sub')}</span>
         {/* 计数元信息与其他列表页同构（N 条 · 更新于） */}
         <span className="whitespace-nowrap text-[13px] tabular-nums text-muted-foreground">
-          {/* F5-P3:服务端 300 条窗口打满时页头不得把窗口下限报成账面全量
+          {/* 服务端 300 条窗口打满时页头不得把窗口下限报成账面全量
               (同页 verb 截断有「+N」明示,条数独漏) */}
-          {/* F25-P3:「+」判据必须是服务端窗口(q.data),过滤后的 rows 打不满
-              300 却把子集报成账面全量——正是 F5-P3 注释要消灭的口径 */}
+          {/* 「+」判据必须是服务端窗口(q.data),过滤后的 rows 打不满
+              300 却把子集报成账面全量——正是 注释要消灭的口径 */}
           {tf('audit:metaCount', { n: (q.data?.length ?? 0) >= 300 ? `${rows.length}+` : rows.length })}
           {' · '}
-          {/* F9-P3:首载失败时 dataUpdatedAt=0,|| Date.now() 把「从没成功过」演成
+          {/* 首载失败时 dataUpdatedAt=0,|| Date.now() 把「从没成功过」演成
               「刚刚更新」——没有时间就明说 */}
           {q.dataUpdatedAt
             ? tf('audit:metaUpdated', { time: new Date(q.dataUpdatedAt).toLocaleTimeString('zh-CN', { hour12: false }) })
@@ -297,7 +297,7 @@ export function ChangeLogPage() {
         {rows.map(e => {
           // 有 kind+name 的条目一跳进详情（意图层→对象层；旧条目无 kind 保持纯文本）
           const def = e.kind && Object.hasOwn(RESOURCE_MAP, e.kind) ? RESOURCE_MAP[e.kind] : undefined
-          // F9-P3:namespaced 条目缺 ns 时不得伪造 'cluster' 命名空间——AI patch_resource
+          // namespaced 条目缺 ns 时不得伪造 'cluster' 命名空间——AI patch_resource
           // 的 ns 可选（服务端兜底 default）而审计存原始参数,伪造 ns 的深链对存活对象
           // 宣判 404。仓内规范守卫见 registry.tsx/EventsPage,scope 复核后才产链接
           const link = def && e.name && (def.scope === 'cluster' || e.ns)

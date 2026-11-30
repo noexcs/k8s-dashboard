@@ -52,7 +52,7 @@ export function getConfig(): Promise<ConfigResponse> {
 
 /** 列出资源。`params` 原样拼 query；managedFields 已剥离。`signal` 中止在途请求（卸载/切集群）。 */
 /**
- * F15-P2 收口闸：REST 出站路径含 `.`/`..` 段一律拒发。
+ *  收口闸：REST 出站路径含 `.`/`..` 段一律拒发。
  * 手写 `${ns}` 拼接散点多处（podsPath/eventsPath/RelatedTab/详情页内联），
  * 深链 decode 出的 `x%2F..%2F..` 不逐点堵不保完备；合法 k8s 路径永不出现
  * 点段（RFC1123 名与资源段字符集都不含裸 `.` 段），闸对真实流量恒 no-op。
@@ -143,7 +143,7 @@ export async function watchStream<T extends K8sObject>(
       buf = buf.slice(idx + 1)
       if (!line) continue
       // parse 与回调分离：空 catch 只兜脏帧（半行），onEvent 的业务抛出必须逃逸
-      // ——useWatch 靠它把流内 ERROR 帧送进统一重连（R2 N1：混在一个 try 里
+      // ——useWatch 靠它把流内 ERROR 帧送进统一重连（混在一个 try 里
       // ERROR 帧的 ApiError 会被当脏帧吞掉，RV 过期修复整体失效）
       let ev: WatchEvent<T>
       try {
@@ -181,7 +181,7 @@ export async function streamLogs(
   if (opts.previous) qs.set('previous', 'true')
   // timestamps = 每行前置 RFC3339 时间戳（由 containerd 落盘时间生成）
   if (opts.timestamps) qs.set('timestamps', 'true')
-  // F15-P2:段级编码——同 registry itemPath 口径,深链参数不得借 `..` 归一穿越
+  // 段级编码——同 registry itemPath 口径,深链参数不得借 `..` 归一穿越
   const path = `/api/v1/namespaces/${encodeURIComponent(namespace)}/pods/${encodeURIComponent(pod)}/log?${qs}`
   const timeoutMs = opts.connectTimeoutMs ?? LOGS_CONNECT_TIMEOUT_MS
 
@@ -198,7 +198,7 @@ export async function streamLogs(
 
   try {
     const res = await fetch(`/clusters/${encodeURIComponent(cluster)}${assertNoDotSegments(path)}`, { signal: ctrl.signal })
-    // 响应头一到即撤定时器（F4-P2）：拨号挂死的表现是无响应头；headers 已到、
+    // 响应头一到即撤定时器：拨号挂死的表现是无响应头；headers 已到、
     // 首块迟迟不来是 follow 流的正常态（安静容器 90s 不产日志），旧口径把正常态
     // 掐死并谎报「连接超时」，LogsView/聚合日志对话框双双红框且流只能手动重开
     clearTimeout(connectTimer)
@@ -212,7 +212,7 @@ export async function streamLogs(
       if (done) break
       onChunk(decoder.decode(value, { stream: true }))
     }
-    // F6-P3:流终冲刷解码器残段(多字节字符恰被切断时不吞尾)
+    // 流终冲刷解码器残段(多字节字符恰被切断时不吞尾)
     const tail = decoder.decode()
     if (tail) onChunk(tail)
   } catch (err) {
@@ -384,7 +384,7 @@ function reportWrite(cluster: string, verb: string, rawPath: string, summary?: s
   const name = nameSeg ? decodeURIComponent(nameSeg) : ''
   const target = [ns || undefined, resource || undefined, name || undefined].filter(Boolean).join('/')
   // Secret 载荷（data 为 base64、stringData 为明文）一律不落审计盘——名字可查，值不可存。
-  // F19-P3:summary 形如「note｜payload」(withNote),取意图半边后按 JSON 起始判丢弃;
+  // summary 形如「note｜payload」(withNote),取意图半边后按 JSON 起始判丢弃;
   // 旧式 `includes('｜')` 判据把 note-only(DELETE 无 payload,如「UI 删除 Secret」)
   // 整体误弃,而注释宣称该场景已入账——实跑 DELETE Secret summary 恒 undefined
   const safeSummary = /\/secrets(\/|$)/.test(rawPath)
@@ -413,7 +413,7 @@ function reportWrite(cluster: string, verb: string, rawPath: string, summary?: s
 /** plural resource → Kind（审计跳详情要用 def；RESOURCE_MAP 值上带 resource 字段，反查） */
 function kindOf(resource: string): string | undefined {
   if (!resource) return undefined
-  // F6-P3:曾终身缓存——CRD 在运行期才注册进 RESOURCE_MAP(crds.ts 明示),首条写上报
+  // 曾终身缓存——CRD 在运行期才注册进 RESOURCE_MAP(crds.ts 明示),首条写上报
   // 早于注册落定即永久定格,该会话所有 CR 审计条目 kind 缺失、无法一跳详情。
   // 表仅数十键,每次现建
   const map = Object.fromEntries(
@@ -422,7 +422,7 @@ function kindOf(resource: string): string | undefined {
       .map(([kind, def]) => [(def as { resource: string }).resource, kind]),
   )
   // resource 可来自审计/接口的任意串:'constructor' 命中原型会把 Function 当 kind 用
-  // (JSON.stringify 静默丢字段,审计跳详情链接失效)。F32-P3 同纪律
+  // (JSON.stringify 静默丢字段,审计跳详情链接失效)。同纪律
   return Object.hasOwn(map, resource) ? map[resource] : undefined
 }
 
@@ -463,7 +463,7 @@ export async function canI(
 // 后端把 kubeconfig 持久化进 headlamp 自己的 kubeconfig 文件（非挂载的只读源），
 // 之后 /clusters/:name/* 代理与内置集群完全同路径，前端 API 层零特判。
 
-/** F22-P2:两条 P2 的公共闸——`.`/`..` 名在 WHATWG URL 层连 %2E 都按点段
+/** 两条 P2 的公共闸——`.`/`..` 名在 WHATWG URL 层连 %2E 都按点段
  * 移除,路由不可达(点击即整站 404)。addCluster 有两处写入口(设置页/首屏
  * FirstRun),校验必须在 POST 之前于两处同卡;文案由调用方生成(错误消息
  * 判据不得依赖语言前缀)。解析失败返回 null 放行,坏 kubeconfig 由后端报原文。 */
@@ -494,9 +494,9 @@ export async function deleteCluster(name: string): Promise<void> {
   if (!res.ok) throw new Error((await res.text()).trim().slice(0, 200) || `HTTP ${res.status}`)
 }
 
-// F32-P3:段级编码补齐——ns 来自 useParams 解码原文(深链 x%3Fq%3D1 → "x?q=1"),
+// 段级编码补齐——ns 来自 useParams 解码原文(深链 x%3Fq%3D1 → "x?q=1"),
 // 裸插值把路径截断且向代理注入任意 query(assertNoDotSegments 只查 ? 前,拦不住);
-// 与 listPath/itemPath/streamLogs 的 F15-P2 口径对齐
+// 与 listPath/itemPath/streamLogs 的口径对齐
 export const podsPath = (ns: string) => `/api/v1/namespaces/${encodeURIComponent(ns)}/pods`
 export const eventsPath = (ns: string) => `/api/v1/namespaces/${encodeURIComponent(ns)}/events`
 export const namespacesPath = '/api/v1/namespaces'

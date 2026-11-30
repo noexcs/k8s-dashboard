@@ -99,7 +99,7 @@ export function createK8sExtension(clusterRef, permRef, sessionId, sseRef) {
           const p = /** @type {Record<string, unknown>} */ (params ?? {})
           const isGenericRead =
             name === 'k8s_get' || (name === 'k8s_request' && String(p.method ?? 'GET').toUpperCase() === 'GET')
-          // F2（实测）：域工具报错走 safe() 返回 {error}、HPA 托管/零命中走
+          // （实测）：域工具报错走 safe() 返回 {error}、HPA 托管/零命中走
           // skipped——这些「没发生的写」以前照样入账，制造「把无关服务缩到 3」式幽灵条目。
           // isError 由 result() 永远不置位，判据必须看 details
           const d = /** @type {Record<string, unknown> | undefined} */ (out?.details)
@@ -113,7 +113,7 @@ export function createK8sExtension(clusterRef, permRef, sessionId, sseRef) {
             !(typeof d.status === 'number' && d.status >= 300) &&
             !(Array.isArray(d.results) && d.results.length > 0 &&
               d.results.every((r) => r == null || typeof r !== 'object' || (typeof /** @type {any} */ (r).status === 'number' && /** @type {any} */ (r).status >= 300) || /** @type {any} */ (r).error !== undefined)) &&
-            // helm 结果 unknown/pending/processing = 没确认落地，不许记「已变更」（F2-P2/F4-P2：
+            // helm 结果 unknown/pending/processing = 没确认落地，不许记「已变更」（/
             // processing 是主要中间态——chart 拉取 >7.5s 轮询窗口是常态，动作随后失败即幽灵条目）
             !(/failed|unknown|pending|processing/i.test(String(/** @type {any} */ (d).actionStatus?.status ?? '')))
           const brief =
@@ -137,7 +137,7 @@ export function createK8sExtension(clusterRef, permRef, sessionId, sseRef) {
               // kind 供审计页跳详情；params 里不带的工具（helm/ssh 类）留空不强猜
               kind: typeof p.kind === 'string' ? p.kind : undefined,
               ns: typeof (p.namespace ?? p.ns) === 'string' ? String(p.namespace ?? p.ns) : undefined,
-              // 对象名派生补 pod/node（F3-P2）：exec_pod（ns+pod）此前 target 记成裸命名空间、
+              // 对象名派生补 pod/node：exec_pod（ns+pod）此前 target 记成裸命名空间、
               // drain（node）连 target 都没有——审计里指认不出动了哪个 Pod/节点
               name: [p.name, p.pod, p.node].find((/** @type {unknown} */ v) => typeof v === 'string'),
               target:
@@ -146,7 +146,7 @@ export function createK8sExtension(clusterRef, permRef, sessionId, sseRef) {
                 (typeof p.node === 'string' ? String(p.node) : undefined) ||
                 apiPathTarget(p.apiPath) ||
                 undefined,
-              // exec 命令进 summary（F3-P2）：exec_pod 的 changed 恒真（ls 也算变更），
+              // exec 命令进 summary：exec_pod 的 changed 恒真（ls 也算变更），
               // 没有 command 的审计条目既看不出干了什么又挤占账本轮换
               ...(name === 'exec_pod' && Array.isArray(p.command)
                 ? { summary: String(/** @type {unknown[]} */ (p.command).join(' ')).slice(0, 200) }

@@ -13,7 +13,7 @@ const FILE = join(config.dataDir, 'dispositions.jsonl')
 const MAX_BYTES = 512 * 1024
 
 /**
- * 追加一条处置。返回是否真正落盘——F30-P3:曾吞尽一切异常恒成功，
+ * 追加一条处置。返回是否真正落盘——曾吞尽一切异常恒成功，
  * dataDir 只读/满盘时 UI 照弹「已忽略」、审计照记，处置决定实际没发生。
  * @param {Record<string, unknown>} entry
  * @returns {boolean}

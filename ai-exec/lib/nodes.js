@@ -2,7 +2,7 @@
 /**
  * 节点视角工具（契约 T1）：node_view 只读诊断 + drain 驱逐编排（写，走权限门）。
  * 纯导出模块：不 import tools.js；result/safe/parseQty 直接 import tools-helpers（逐字同实现）。
- * 导出 committedByNode 供 capacity.js/tools-overview.js 在 metrics-server 缺失时退化用（F13-P3 改正：原注谎报 tools.js）。
+ * 导出 committedByNode 供 capacity.js/tools-overview.js 在 metrics-server 缺失时退化用（改正：原注谎报 tools.js）。
  */
 import { Type } from 'typebox'
 import { list, get, request, listAllPaged, BackendError, writeSignal, isWriteTimeout } from './k8s.js'
@@ -57,7 +57,7 @@ function pct(part, whole) {
  */
 
 /**
- * 节点实时用量（v1 优先）。F30-P3:仅双 404（API 组未注册=真没装）返回 null；
+ * 节点实时用量（v1 优先）。仅双 404（API 组未注册=真没装）返回 null；
  * 403/429/5xx/超时原样抛——调用方拿得到原因，「RBAC 未授权」不再被伪装成「metrics-server 不可用」。
  * @param {string} cluster @param {AbortSignal | undefined} [signal]
  */
@@ -130,7 +130,7 @@ function podRequests(p) {
       }
     }
     for (const c of spec.containers ?? []) add(c.resources)
-    // init 容器语义（F4-P3/F4-P2 两半都补齐）：restartPolicy=Always 的 native sidecar
+    // init 容器语义（两半都补齐）：restartPolicy=Always 的 native sidecar
     // 常驻运行，requests 计入 Σcontainers 总和（spec.containers 永不含 init 容器，此前
     // 两条路径同时跳过 = sidecar 资源凭空消失）；普通 init 串行执行，取各维度最大值
     let ic = 0
@@ -153,7 +153,7 @@ function podRequests(p) {
       if (m1 != null) im = Math.max(im, m1)
     }
     // 没声明过该维度时保持 null（显示 '-'），别冒充 0 承诺
-    // kubelet 有效请求 = max(Σcontainers, max(initContainers))，不是两者相加（F3-P3）：
+    // kubelet 有效请求 = max(Σcontainers, max(initContainers))，不是两者相加：
     // init 串行执行完才起主容器；相加把「还能塞几个副本」系统性算少、容量卡跟着错
     return { cpu: anyCpu || ic > 0 ? Math.max(cpu ?? 0, ic) : null, memory: anyMem || im > 0 ? Math.max(mem ?? 0, im) : null }
   }
@@ -164,22 +164,22 @@ function podRequests(p) {
  * 按节点聚合 Pod requests/limits 承诺水位（cpu 核、内存字节）。
  * 排除 Succeeded/Failed——已终结的 Pod 不占调度容量（与 kubectl describe node 的 Allocated resources 同口径）。
  * @param {string} cluster @param {AbortSignal | undefined} [signal]
- * @param {string[]} [notes] 可选告警收集器：分页触顶等口径告警 push 于此（F5-P3）
+ * @param {string[]} [notes] 可选告警收集器：分页触顶等口径告警 push 于此
  * @returns {Promise<Record<string, {pods: number, requestsCpu: number, requestsMem: number, limitsCpu: number, limitsMem: number}>>}
  */
 export async function committedByNode(cluster, signal, notes) {
-  // 分页拉取（F4-P3）：无界全量 /api/v1/pods 在数千 Pod 集群是数百 MB 瞬时响应
+  // 分页拉取：无界全量 /api/v1/pods 在数千 Pod 集群是数百 MB 瞬时响应
   const { items, truncated } = await listAllPaged(cluster, '/api/v1/pods', {}, signal)
-  // 触顶不许静默当全量（F5-P3，k8s.js listAllPaged 契约）：水位按截断集会系统性偏小
+  // 触顶不许静默当全量（k8s.js listAllPaged 契约）：水位按截断集会系统性偏小
   if (truncated) notes?.push('Pod 清单触分页上限（80×500），承诺水位按截断集计算，实际更高')
   return committedFromPods(/** @type {K8sPod[]} */ (/** @type {unknown} */ (items)))
 }
 
-/** 内部聚合 helper：仅本模块 committedByNode 消费（F13-P3:曾 export 而零外部导入） */
+/** 内部聚合 helper：仅本模块 committedByNode 消费（曾 export 而零外部导入） */
 /** @param {K8sPod[]} items */
 function committedFromPods(items) {
   /** @type {Record<string, {pods: number, requestsCpu: number, requestsMem: number, limitsCpu: number, limitsMem: number}>} */
-  // F31-P5:null 原型——节点名叫 constructor/__proto__ 时 {} 表让读取命中原型、
+  // null 原型——节点名叫 constructor/__proto__ 时 {} 表让读取命中原型、
   // 写入直接污染全局 Object.*（NaN 水位 + 跨请求串数据），同 parseQty 的 hasOwn 纪律
   const out = Object.create(null)
   for (const p of items) {
@@ -220,7 +220,7 @@ export function buildNodeTools(clusterRef) {
       async execute(_toolCallId, params, signal) {
         const data = await safe(async () => {
           if (!params.name) {
-            // 一份分页 Pod 列表喂两件事（F4-P3）：曾并发 committedByNode(全量) + podsRes(全量)
+            // 一份分页 Pod 列表喂两件事：曾并发 committedByNode(全量) + podsRes(全量)
             // 拉两遍 /api/v1/pods；字段过滤与服务端同集合（排除 Succeeded/Failed），聚合复用
             const [nodesRes, podsRes] = await Promise.all([
               /** @type {Promise<{ items: K8sNode[] }>} */ (list(cluster(), '/api/v1/nodes', {}, signal)),
@@ -229,8 +229,8 @@ export function buildNodeTools(clusterRef) {
             const committed = committedFromPods(/** @type {any} */ (podsRes.items))
             // DS pod 数：ownerReferences kind=DaemonSet（从上面已拉的 pods 里筛，不再发一次全量 list）
             /** @type {Record<string, number>} */
-            // F33-P3:null 原型——节点名=constructor 读命中 Object ctor、=__proto__ 写静默
-            // 丢计数,与 F31-P5 committedFromPods 完全同构的毒表,同纪律补齐
+            // null 原型——节点名=constructor 读命中 Object ctor、=__proto__ 写静默
+            // 丢计数,committedFromPods 完全同构的毒表,同纪律补齐
             const dsByNode = Object.create(null)
             const pods = /** @type {K8sPod[]} */ (/** @type {unknown} */ (podsRes.items))
             for (const p of pods) {
@@ -266,7 +266,7 @@ export function buildNodeTools(clusterRef) {
                   pods: c?.pods ?? 0,
                 }
               }),
-              // 触顶时明示口径（F5-P3）：committed/dsPods 按截断集算，不报等于谎称全量
+              // 触顶时明示口径：committed/dsPods 按截断集算，不报等于谎称全量
               ...(podsRes.truncated ? { note: 'Pod 清单触分页上限（80×500），committed/DS 计数按截断集计算，实际更高' } : {}),
             }
           }
@@ -282,7 +282,7 @@ export function buildNodeTools(clusterRef) {
               list(cluster(), '/api/v1/events', { fieldSelector: `involvedObject.kind=Node,involvedObject.name=${name}` }, signal)
             ),
             // metrics 缺失是常态（metrics-server 未装）：失败置 null，不让整个 view 失败；
-            // F30-P3:非 404 失败原因记下，note 区分「未安装」与「RBAC/网络失败」
+            // 非 404 失败原因记下，note 区分「未安装」与「RBAC/网络失败」
             listNodeMetrics(cluster(), signal).catch((e) => {
               if (signal?.aborted) throw e
               nodeMetricsErr = e instanceof Error ? e.message : String(e)
@@ -292,9 +292,9 @@ export function buildNodeTools(clusterRef) {
           ])
           const allocCpu = parseQty(node.status?.allocatable?.cpu)
           const allocMem = parseQty(node.status?.allocatable?.memory)
-          // F22-P2:曾再经 committedByNode 拉满整集群 Pod(80×500 分页)只为索引
+          // 曾再经 committedByNode 拉满整集群 Pod(80×500 分页)只为索引
           // [name],与上面 fieldSelector 已拿到的本节点 podsRes 重复——node_list
-          // 路径(F4-P3)同款迁移本支漏网;本节点 podsRes 直接喂同一聚合。
+          // 路径同款迁移本支漏网;本节点 podsRes 直接喂同一聚合。
           // 原 agg 累加为半截重构死变量(全文件零读取),一并删
           const c = committedFromPods(/** @type {K8sPod[]} */ (/** @type {unknown} */ (podsRes.items)))[name]
           const podRows = podsRes.items.map((p) => {
@@ -345,11 +345,11 @@ export function buildNodeTools(clusterRef) {
             }
           }
           const readyCond = (node.status?.conditions ?? []).find((cd) => cd.type === 'Ready')
-          // F6-P3:曾两处各写一个 note 键——metrics 缺失分支后写覆盖前写,
+          // 曾两处各写一个 note 键——metrics 缺失分支后写覆盖前写,
           // 「截断集冒充全量」最需要告警的组合(无 metrics-server + Pod 触分页上限)反而静默
           /** @type {string[]} */
           const viewNotes = []
-          // F26-P3:「metrics-server 不可用」与「服务端正常但本节点无采样」是两个
+          // 「metrics-server 不可用」与「服务端正常但本节点无采样」是两个
           // 病因——后者（刚 join/kubelet 未上报,恰是 NotReady 关键信号）曾被统一定性
           // 成前者,指错了处方
           if (!metricBlock)
@@ -360,7 +360,7 @@ export function buildNodeTools(clusterRef) {
                   ? 'metrics-server 未注册（API 组 404），已用承诺水位'
                   : 'metrics-server 无本节点采样（未上报/刚加入），已用承诺水位',
             )
-          // F30-P3:node 级有采样但 pod 级整表缺失曾是静默空洞——topPods 空数组
+          // node 级有采样但 pod 级整表缺失曾是静默空洞——topPods 空数组
           // 被读成「本节点没有 Pod」；缺失必须自报
           if (metricBlock && podMetrics === null) viewNotes.push('Pod 级实时用量不可得（metrics.k8s.io pods），topPods 缺省——不代表本节点无 Pod')
           return {
@@ -374,7 +374,7 @@ export function buildNodeTools(clusterRef) {
               message: cd.message?.slice(0, 200) ?? null,
               lastHeartbeat: cd.lastHeartbeatTime ?? null,
             })),
-            // lastHeartbeat 稳态下持续刷新，「就绪时长」恒显示刚刚；翻转时刻才是语义（F3-P3）
+            // lastHeartbeat 稳态下持续刷新，「就绪时长」恒显示刚刚；翻转时刻才是语义
             readySince: readyCond?.lastTransitionTime ?? node.metadata.creationTimestamp ?? null,
             nodeInfo: node.status?.nodeInfo ?? null,
             addresses: node.status?.addresses ?? [],
@@ -397,7 +397,7 @@ export function buildNodeTools(clusterRef) {
             pods: podRows,
             warningEvents: eventsRes.items
               .filter((e) => e.type === 'Warning')
-              // 最近 N 条必须先排序（F3-P3）：apiserver 不保证 events 按时间返回，
+              // 最近 N 条必须先排序：apiserver 不保证 events 按时间返回，
               // 未排序 slice(-10) 拿到的是「随机 10 条」而非最近
               .sort((a, b) => String(b.lastTimestamp ?? b.eventTime ?? '').localeCompare(String(a.lastTimestamp ?? a.eventTime ?? '')))
               .slice(0, 10)
@@ -454,7 +454,7 @@ export function buildNodeTools(clusterRef) {
             )
             for (const pdb of pdbs) {
               if (pdb.ns !== p.metadata.namespace) continue
-              // k8s LabelSelector 语义（F4-P3）：selector 缺失/空对象=匹配本 ns 全部 Pod
+              // k8s LabelSelector 语义：selector 缺失/空对象=匹配本 ns 全部 Pod
               // （此前当「不匹配」，drain dryRun 把必被挡的 Pod 列进 wouldEvict）；
               // matchExpressions 必须求值，只有 matchLabels 的 PDB 不再被忽略
               // matchLabels 部分：空/缺失 selector 不在此判（下面 expressions 一并处理）
@@ -478,7 +478,7 @@ export function buildNodeTools(clusterRef) {
           const nsScope = params.namespaces?.length
             ? params.namespaces
             : [...new Set(targets.flatMap((p) => (p.metadata.namespace ? [p.metadata.namespace] : [])))]
-          /** F30-P2:PDB 读取失败的 ns——403/429/500/超时 ≠「无 PDB」，dryRun 不许据缺数放行 @type {string[]} */
+          /** PDB 读取失败的 ns——403/429/500/超时 ≠「无 PDB」，dryRun 不许据缺数放行 @type {string[]} */
           const pdbFailedNs = []
           await Promise.all(
             nsScope.map(async (ns) => {
@@ -520,7 +520,7 @@ export function buildNodeTools(clusterRef) {
               wouldEvict,
               blocked,
               skippedDs: skippedDs.map((p) => `${p.metadata.namespace}/${p.metadata.name}`),
-              // F30-P2:403/429/5xx 读不到 PDB 的 ns 显式落字段——wouldEvict 含「PDB 未核」
+              // 403/429/5xx 读不到 PDB 的 ns 显式落字段——wouldEvict 含「PDB 未核」
               // 的 Pod 时模型曾据「blocked 空」断言驱逐全安全，实际 Eviction 429 当场被拒
               ...(pdbFailedNs.length ? { pdbUnverifiedNamespaces: pdbFailedNs } : {}),
               note:
@@ -541,7 +541,7 @@ export function buildNodeTools(clusterRef) {
               signal: writeSignal(signal),
             })
           } catch (e) {
-            // G-3 同族（F41Exec 四轮附带）：30s 到点 PATCH 很可能已被 apiserver 受理
+            // G-3 同族（四轮附带）：30s 到点 PATCH 很可能已被 apiserver 受理
             // （丢的是响应不是写）——裸 timeout 文案不提「节点可能已 cordon」，
             // cordoned/note 全不产出、审计无条目，节点带 unschedulable 沉默悬着
             if (!signal?.aborted && isWriteTimeout(e)) {
@@ -561,14 +561,14 @@ export function buildNodeTools(clusterRef) {
           /** @type {Array<{ pod: string; pdb?: string; reason: string }>} */ const blocked = []
           /** @type {Array<{ pod: string; reason: string }>} */ const failed = []
           // G-2:预算跳过 ≠ 尝试失败——进 failed 会被 attempted 计入，notAttempted
-          // 少报、note 落成功分支，与干净排空逐字相同（F24-P2 病灶回归形状）
+          // 少报、note 落成功分支，与干净排空逐字相同（病灶回归形状）
           /** @type {string[]} */ const phaseSkipped = []
           let abortedInFlight = false
-          // F41-6:驱逐阶段总预算 5min——单发 Eviction POST 已由 writeSignal 夹到
+          // 驱逐阶段总预算 5min——单发 Eviction POST 已由 writeSignal 夹到
           // ≤30s,但黑洞后端 × Pod 数串行仍会数十分钟结果不可见(节点已 cordon)。
           const evictPhaseDeadline = Date.now() + 300_000
           for (const p of targets) {
-            // 逐 Pod Eviction 必须 per-pod 容错（F2-P2）：cordon 已落地，中途网络错/取消
+            // 逐 Pod Eviction 必须 per-pod 容错：cordon 已落地，中途网络错/取消
             // 若裸逃到 safe()，evicted/blocked/failed 全清单丢失、审计 changed 判 false——
             // 已 cordon + 已驱逐若干 Pod 却零条目，AI 转述「drain 失败」
             if (signal?.aborted) break
@@ -605,7 +605,7 @@ export function buildNodeTools(clusterRef) {
               const msg = body && typeof body === 'object' ? /** @type {{ message?: string }} */ (body).message : undefined
               blocked.push({ pod, reason: typeof msg === 'string' ? msg.slice(0, 200) : 'Eviction API 拒绝（PDB 预算不足）' })
             } else if (status === 404) {
-              // 404 不许直接下结论（F4-P3）：policy/v1 未注册的 404 也带 reason:'NotFound'，
+              // 404 不许直接下结论：policy/v1 未注册的 404 也带 reason:'NotFound'，
               // 与「该 Pod 不存在」同形——GET 复核 Pod 真没了才算驱逐成功
               try {
                 await get(cluster(), `/api/v1/namespaces/${encodeURIComponent(p.metadata.namespace ?? '')}/pods/${encodeURIComponent(p.metadata.name)}`, signal)
@@ -622,11 +622,11 @@ export function buildNodeTools(clusterRef) {
             } catch (e) {
               // 网络错/5xx 抛异常：记该 Pod 失败继续下一个；abort 则带已完成清单出循环
               if (signal?.aborted) {
-                // F25-P3:Eviction 在途被 abort——请求早已发出（apiserver 通常已
+                // Eviction 在途被 abort——请求早已发出（apiserver 通常已
                 // 受理），直接 break 会让该 Pod 落进 notAttempted 差集，返回体
                 // 「尚未发出驱逐、仍在运行」双重不实；单独归类，等待循环口径不变
                 failed.push({ pod, reason: '中止时驱逐请求已发出、结果未确认（apiserver 可能已受理，用 node_view 复查）' })
-                // F26-P2:在途 abort 独立成态——单 Pod/全已尝试现场 notAttempted 与
+                // 在途 abort 独立成态——单 Pod/全已尝试现场 notAttempted 与
                 // remaining 皆空,abortedEarly 判 false,note 与「干净排空」逐字相同,
                 // e25be84 修的病灶就此回归（当时 note 至少明说「收到中止」）
                 abortedInFlight = true
@@ -634,7 +634,7 @@ export function buildNodeTools(clusterRef) {
               }
               // G-3:writeSignal 的 30s 自持超时是非用户 abort——落通用 e.message
               // （"This operation was aborted"）丢了「请求已发出、apiserver 可能已受理」
-              // 的 F25-P3 口径，会被转述成确定的「驱逐失败」
+              // 的  口径，会被转述成确定的「驱逐失败」
               failed.push({
                 pod,
                 reason: isWriteTimeout(e)
@@ -645,7 +645,7 @@ export function buildNodeTools(clusterRef) {
           }
 
           // 等 evicted 消失：轮询 get 404，总预算 timeoutSeconds 均摊到每 500ms 一轮。
-          // abort 必须出循环（F1-P2）：否则 get 抛 AbortError 被下 catch 判「仍存在」，
+          // abort 必须出循环：否则 get 抛 AbortError 被下 catch 判「仍存在」，
           // 空转满 timeoutSeconds 还把「探针被取消」谎报成「驱逐超时」；session.abort()
           // 等 idle 也一起挂住（pi waitForIdle）
           const deadline = Date.now() + timeoutSeconds * 1000
@@ -656,7 +656,7 @@ export function buildNodeTools(clusterRef) {
                 const [ns, n] = pod.split('/')
                 if (!ns || !n) return true
                 if (signal?.aborted) return false
-                // F35-P3:探测 get 自持剩余额度——黑洞上游让 Promise.all 卡死单拍,
+                // 探测 get 自持剩余额度——黑洞上游让 Promise.all 卡死单拍,
                 // timeoutSec 只在轮次边界判被击穿(wait_rollout 同型修法)。超时按
                 // 「未证实消失」计(非 404 分支),循环 deadline 收口,不虚报排空
                 const left = deadline - Date.now()
@@ -678,7 +678,7 @@ export function buildNodeTools(clusterRef) {
             }
           }
           // abort 出循环 ≠ 驱逐超时：语义分开，note 不许谎报病因
-          // F24-P2:abort 早于首个驱逐落地时 evicted=[]⇒remaining=[]——旧判据
+          // abort 早于首个驱逐落地时 evicted=[]⇒remaining=[]——旧判据
           // 要求 remaining>0，中止现场与「干净排空」返回体逐字相同（节点已
           // cordon、Pod 全在、三清单全空、note 成功口径，模型只能报排空完成）。
           // 差集=从未尝试的 targets，并入 abortedEarly 判据与返回体
@@ -699,7 +699,7 @@ export function buildNodeTools(clusterRef) {
             remaining,
             timedOut: remaining.length > 0 && !abortedEarly,
             uncordoned: false,
-            // F24-P2:未发出驱逐的 Pod 必须进清单（键缺省=无此项，成功形态不变）
+            // 未发出驱逐的 Pod 必须进清单（键缺省=无此项，成功形态不变）
             ...(notAttempted.length ? { notAttempted: notAttempted.map((p) => `${p.metadata.namespace}/${p.metadata.name}`) } : {}),
             note: abortedEarly && notAttempted.length > 0
               ? `收到中止：${notAttempted.length} 个 Pod 尚未发出驱逐（notAttempted，节点已 cordon 但它们仍在运行），其余见各清单；继续排空请重发 drain 或 node_view 复查`

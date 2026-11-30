@@ -69,7 +69,7 @@ export function themeBaseValue(name: string): string {
   return raw
 }
 
-/** themeBaseValue 版 cssVarHex：取色器「主题原色」回显用（F10-P3 同根因） */
+/** themeBaseValue 版 cssVarHex：取色器「主题原色」回显用（同根因） */
 export function cssVarHexBase(name: string, fallback: string): string {
   const raw = typeof document === 'undefined' ? '' : themeBaseValue(name)
   return raw ? hexFromColor(raw, fallback) : fallback

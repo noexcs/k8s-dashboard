@@ -1,7 +1,7 @@
 // @ts-check
 /**
- * F41-3 回归闸：writeAtomic 的两条不变量——
- * ① 正常路径内容正确、不留 .tmp-<pid> 残档（F41-1 同口径）；
+ *  回归闸：writeAtomic 的两条不变量——
+ * ① 正常路径内容正确、不留 .tmp-<pid> 残档（同口径）；
  * ② 写失败主档原样在场——裸 writeFileSync('w') 在同场景抛错前已把
  *    reports.jsonl/daily/handover 整份历史截掉（崩溃/ENOSPC 窗口的等价复现）。
  */

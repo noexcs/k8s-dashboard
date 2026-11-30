@@ -55,7 +55,7 @@ docker run -d --name k8s-dashboard -p 4467:4467 \
   -e KUBECONFIG=/home/headlamp/.kube/config \
   k8s-dashboard
 # 打开 http://localhost:4467
-# 注意（F42）：目录整挂 + 显式 KUBECONFIG——文件名不是 config 时必须设该变量；
+# 注意：目录整挂 + 显式 KUBECONFIG——文件名不是 config 时必须设该变量；
 # 离线镜像（Dockerfile.local，USER node）内 HOME=/home/node，挂载目标要换成
 # /home/node/.kube，否则 backend 静默 0 集群（只有一行日志）
 ```

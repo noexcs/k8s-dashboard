@@ -55,7 +55,7 @@ export function ResourceListPage() {
   // 深链刷新时 CRD 发现可能未完成：def 优先取 RESOURCE_MAP，其次直接取发现数据
   //（map 写入在 effect 里、晚于 render，不能只依赖 map）；发现未落定给占位。
   const { defs, isFetched, partial } = useCrds(cluster)
-  // F31-P3:kind 段是 URL 原文——'constructor' 命中原型拿到 Object(truthy)会跳过
+  // kind 段是 URL 原文——'constructor' 命中原型拿到 Object(truthy)会跳过
   // 「未知类型」出口并打 GET /api/undefined/undefined 假请求;hasOwn 后落 defs.find 正常路径
   const def = kind ? (Object.hasOwn(RESOURCE_MAP, kind) ? RESOURCE_MAP[kind] : undefined) ?? defs.find(d => d.kind === kind) : undefined
   // 搜索 ?q=（形态=逐字符写 URL 一律 replace，不污染前进后退历史；刷新/分享首屏按 URL 回填）。
@@ -88,7 +88,7 @@ export function ResourceListPage() {
 
   if (!def) {
     return isFetched ? (
-      // F21-P3:发现 partial 时「解析不到」≠「不存在该类型」——单组读取失败的
+      // 发现 partial 时「解析不到」≠「不存在该类型」——单组读取失败的
       // 窗口里谎称 unknown 会把合法 CRD 说死(与侧栏 crdsPartial 同口径)
       partial ? (
         <div className="text-sm text-muted-foreground">{tf('res:kindUnresolvedPartial', { kind: kind ?? '' })}</div>
@@ -224,7 +224,7 @@ function ListBody({
   const canDelete = can(checks[2])
   // 行级「编辑键值」（PUT）的门：与详情页 KeyValueEditor 的 update 权限同一 SSAR 口径
   const canUpdate = can(checks[3])
-  // F5-P3:PVC 扩容实写是 PATCH——门必须问 patch。只授 patch 的角色曾按钮灰置
+  // PVC 扩容实写是 PATCH——门必须问 patch。只授 patch 的角色曾按钮灰置
   // 并点名 update(实际能扩);只授 update 的放行后吃 403。checks[4] 即批量重启的 patch 门
   const canPatch = can(checks[4])
   // 批量重启：仅 RESTARTABLE kind；门随实际动作（rollout 注解=patch 本体；RS=delete pods）

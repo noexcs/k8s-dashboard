@@ -623,7 +623,7 @@ export function IngressEditor({
     const next = obj ? parseObj(obj) : defaultForm()
     if (obj && name) next.name = name
     setForm(next)
-    // 乐观锁凭据=表单所属版本（F3-P2）：save 现取最新 RV 会静默覆盖并发编辑者
+    // 乐观锁凭据=表单所属版本：save 现取最新 RV 会静默覆盖并发编辑者
     baseRvRef.current = (obj?.metadata as { resourceVersion?: string } | undefined)?.resourceVersion ?? ''
     setConfirm(false)
     setOpen(true)
@@ -639,7 +639,7 @@ export function IngressEditor({
   })
   const serviceQuery = useQuery({
     queryKey: ['ing-editor-services', cluster, ns],
-    // F42-P3:曾用集群全域 LIST 再客户端滤 ns——ns 级 RBAC 账号(本仓 HpaEditor
+    // 曾用集群全域 LIST 再客户端滤 ns——ns 级 RBAC 账号(本仓 HpaEditor
     // 头注释自认常见)恒 403,端口下拉永久退化手输;与 HpaEditor/RelatedTab 同用 namespaced
     queryFn: () => list<K8sObject>(cluster, `/api/v1/namespaces/${encodeURIComponent(ns)}/services`),
     enabled: open,

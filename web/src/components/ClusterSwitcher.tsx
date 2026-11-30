@@ -24,7 +24,7 @@ export function ClusterSwitcher() {
   }
 
   if (loading) return <div className="h-8 rounded-md bg-muted" />
-  // F41-P3:useClusters 恢复聚焦刷新后,「瞬时失败+缓存名单在手」成常态——
+  // useClusters 恢复聚焦刷新后,「瞬时失败+缓存名单在手」成常态——
   // 整块红框顶掉可用名单是误伤;红框只留「无名单」场景,有缓存改下拉内淡字提示
   if (error && clusters.length === 0) {
     return (

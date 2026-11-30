@@ -79,7 +79,7 @@ export function providerSpecs() {
   const specs = []
   const ov = readOverrides()
   const list = Array.isArray(ov.llmProviders) ? ov.llmProviders : []
-  // 闸门与取值必须同读生效值（F1-P1，两病同根）：曾判 String(config.llmGatewayBase)（仅 env 底座）
+  // 闸门与取值必须同读生效值（两病同根）：曾判 String(config.llmGatewayBase)（仅 env 底座）
   // 却取 ov.llmGatewayBase ?? config.llmGatewayBase——发行镜像 env 默认为空，设置页首次配置
   // 永远进不了 models.json（provider 表恒空、聊天报「模型不可用」，/status 却显示已配置）；
   // 且「空串=显式留空」语义下 '' ?? x 不回退，会写出 baseUrl:"" 触发 pi schema minLength:1
@@ -154,7 +154,7 @@ export function modelRuntime() {
     writeModelsJson()
     const p = createRuntime()
     runtimePromise = p
-    // F41-4:拒绝不缓存（insight.js「部分失败不缓存为已完成」同口径）——
+    // 拒绝不缓存（insight.js「部分失败不缓存为已完成」同口径）——
     // rejected promise 永久驻留会把每条 /chat、/models 打死在同一条陈旧拒绝上，
     // 而出口只剩「再存一次设置」或重启
     p.catch(() => {
@@ -173,7 +173,7 @@ export async function refreshLlmRuntime() {
   writeModelsJson()
   const p = createRuntime()
   runtimePromise = p
-  // F41-4:同 modelRuntime——重建失败不许把拒绝留在缓存里
+  // 同 modelRuntime——重建失败不许把拒绝留在缓存里
   p.catch(() => {
     if (runtimePromise === p) runtimePromise = null
   })
@@ -187,7 +187,7 @@ export async function resolveModel(modelId) {
   const normalized = String(modelId)
   const active = activeLlm()
   if (normalized.includes('/')) {
-    // F35-P2:前缀支只认**自家 provider 键**(k8s / k8s-<id>)。pi 运行时目录自带
+    // 前缀支只认**自家 provider 键**(k8s / k8s-<id>)。pi 运行时目录自带
     // 1700+ 条内置 provider——任何含 '/' 的模型名先在未限定的 rt 上按前缀查,
     // 'openai/gpt-4o' 这类会命中内置目录直接 return baseUrl=api.openai.com:
     // 网关被静默旁路(集群数据出网实跑坐实)、models.json 的 samplingParams/
@@ -199,7 +199,7 @@ export async function resolveModel(modelId) {
       const model = rt.getModel(prov, normalized.slice(slash + 1))
       if (model) return model
     }
-    // F7-P3:网关型裸 id 本身就含 '/'（deepseek/deepseek-chat——overrides 明面支持
+    // 网关型裸 id 本身就含 '/'（deepseek/deepseek-chat——overrides 明面支持
     // one-api/OpenRouter 形态）。前缀不命中/不是自家的都改走下方裸 id 目录序,两头都不误伤
   }
   // 裸 id：active provider 优先，其次目录序——旧前端/旧会话只带模型名不受影响

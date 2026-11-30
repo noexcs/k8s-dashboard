@@ -56,7 +56,7 @@ test('白名单外键名整体拒绝，不写盘', () => {
   assert.equal(JSON.stringify(readOverrides()), before)
 })
 
-test('F16-P3 巡检间隔：小数不得经 round 静默变 0（关闭），整数照常收', () => {
+test(' 巡检间隔：小数不得经 round 静默变 0（关闭），整数照常收', () => {
   for (const bad of [{ inspectIntervalMin: 0.3 }, { inspectIntervalMin: '0.3' }, { inspectIntervalMin: '10.5' }]) {
     const before = JSON.stringify(readOverrides())
     const r = writeOverrides(bad)

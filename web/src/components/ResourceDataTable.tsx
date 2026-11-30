@@ -288,7 +288,7 @@ function Pagination<T extends K8sObject>({
             <DropdownMenuSeparator />
             {table
               .getAllLeafColumns()
-              // F40-F7:按「可隐藏」滤而非只滤 select id——ask 尾列(enableHiding:false)
+              // -按「可隐藏」滤而非只滤 select id——ask 尾列(enableHiding:false)
               // 此前挂着未翻译内部 id「ask」进面板,恒勾选且被 table-core 守卫点不动
               .filter(c => c.getCanHide())
               .map(col => (
@@ -509,7 +509,7 @@ export function ResourceDataTable<T extends K8sObject>({
     [rows],
   )
 
-  // F23-P3:值类型签名——rowsSig 只串键,可空数字列(updated 对 0 省略字段)值后到
+  // 值类型签名——rowsSig 只串键,可空数字列(updated 对 0 省略字段)值后到
   // 时键不变 defs 不重建,sortFn 永钉首帧判定 → 数字按串排「10」<「9」。
   // 仅类型真正翻转(全 none→number 等)才触发 defs 重建,单元格重挂代价可接受
   const typeSig = React.useMemo(
@@ -554,7 +554,7 @@ export function ResourceDataTable<T extends K8sObject>({
       }
       if (col.value) {
         // 按首个非空值判定数字/文本排序（v9：字段名 sortFn）
-        // F40-F1:quantity 列(cpu/mem/capacity 恒串如 "10"/"1Gi")typeof 采样恒落 text,
+        // -quantity 列(cpu/mem/capacity 恒串如 "10"/"1Gi")typeof 采样恒落 text,
         // 字典序把「10 核」排「8 核」前;标了 sort:'quantity' 的列走数值比较,
         // 比较器本体在 lib/format#compareQuantity(缺值垫底/双值串取首段,见其注释)
         const sample = rowsRef.current.find(r => col.value!(r) != null)
@@ -714,7 +714,7 @@ export function ResourceDataTable<T extends K8sObject>({
     ro.observe(probe)
     ro.observe(tableRef.current)
     return () => ro.disconnect()
-    // F23-P3:hOverflow 翻转换父级重挂 table(旧节点脱离文档)——[] 依赖让 RO
+    // hOverflow 翻转换父级重挂 table(旧节点脱离文档)——[] 依赖让 RO
     // 永远观察死节点,重叠探测失明;随翻转重绑当前节点
   }, [hOverflow])
 

@@ -92,7 +92,7 @@ export function podHealth(pod: Pod): PodHealth {
 /** 资源量：500m → "500m", 2 → "2", 1Gi → "1Gi"（原样展示已足够，仅补 CPU 单位） */
 export function cpuDisplay(v: string): string {
   if (v.endsWith('m')) return v
-  // F23-P3:非 m 后缀一律拼 'c' 会把合法量上屏成假单位(1000000n→「1000000nc」,
+  // 非 m 后缀一律拼 'c' 会把合法量上屏成假单位(1000000n→「1000000nc」,
   // 1e-1→「1e-1c」);解析成功走核数格式化,解析失败原样透传不造单位
   const n = parseQty(v)
   return n === null ? v : fmtCpu(n)
@@ -105,7 +105,7 @@ const QTY_MULT: Record<string, number> = {
   Ki: 1024, Mi: 1024 ** 2, Gi: 1024 ** 3, Ti: 1024 ** 4, Pi: 1024 ** 5, Ei: 1024 ** 6,
 }
 
-/** 资源表 quantity 列排序值(F41-F1/F2,ResourceDataTable 共用):
+/** 资源表 quantity 列排序值(-,ResourceDataTable 共用):
  *  数字直取;串走 parseQty;扩容在途双值串「10Gi → 20Gi」(registry pvcCapText
  *  自述常态)按首个可解析段取,整串判不可解析会让该表整列恒序。解析不出返回 null。 */
 export function quantityValue(v: unknown): number | null {
@@ -134,7 +134,7 @@ export function compareQuantity(a: unknown, b: unknown): number {
 /** k8s quantity → 数值（cpu 毫核归一为核，内存归一为字节）；无法解析 → null */
 export function parseQty(v: string | undefined): number | null {
   if (!v) return null
-  // F23-P3:补 k8s 合法记法——科学计数(1e6)与 Ei(旧表缺,1Ei 内存配额曾回退「-」)
+  // 补 k8s 合法记法——科学计数(1e6)与 Ei(旧表缺,1Ei 内存配额曾回退「-」)
   const m = /^([0-9]+(?:\.[0-9]+)?)(?:e([+-]?[0-9]+))?([A-Za-z]*)$/i.exec(v.trim())
   if (!m) return null
   // 裸下标让 '1constructor' 命中原型链对象→NaN 闯过下游「===null」闸门;hasOwn 只认字面键

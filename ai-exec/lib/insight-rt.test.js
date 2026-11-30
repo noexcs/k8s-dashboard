@@ -1,13 +1,13 @@
 // @ts-check
 /**
- * F37/F38 回归闸(运行级,F38Exec 探针转正):
+ *  回归闸(运行级， 探针转正):
  * ① Secret diff_yaml 免批外带守卫——data/stringData 与 last-applied-configuration
  *    注解双路内嵌现值,from/to 必须抹除;ConfigMap 对照组必须照常回显(证明抹除
  *    生效而非 diff 缺行)。
  * ② diagnose 工作负载事件严格 kind 归属——Warning 只挂 Deployment/web 时,同名
- *    StatefulSet/web 的异常不得借 byName 裸名兜底捡到它(F35-P3 张冠李戴);
+ *    StatefulSet/web 的异常不得借 byName 裸名兜底捡到它(张冠李戴);
  *    bad() 的 ?? 兜底曾把 lookupKind 的严格 null 又落回 lookup,把本修复整成死
- *    代码(F38-P2),删「undefined 才兜底」的区分必红。
+ *    代码,删「undefined 才兜底」的区分必红。
  * 手法同 wait-budget.test.js:import 前替换全局 fetch,零 socket。
  */
 import { test } from 'node:test'
@@ -99,7 +99,7 @@ test('diagnose 事件按严格 kind 归属:同名跨 kind 事件不得借兜底�
   const d1 = JSON.parse(out(await tools.diagnose.execute('t', { ns: 'ns1' }, undefined)))
   const ss1 = /** @type {any} */ (d1.anomalies.find((/** @type {any} */ a) => a.kind === 'statefulset'))
   assert.ok(ss1, 'ns1 StatefulSet 异常在场')
-  assert.ok(!String(ss1.why).includes(DEP_ONLY_MARK), 'SS 不得挂同名 Deployment 的事件(F35-P3 张冠李戴)')
+  assert.ok(!String(ss1.why).includes(DEP_ONLY_MARK), 'SS 不得挂同名 Deployment 的事件(张冠李戴)')
   const d2 = JSON.parse(out(await tools.diagnose.execute('t', { ns: 'ns2' }, undefined)))
   const dep2 = /** @type {any} */ (d2.anomalies.find((/** @type {any} */ a) => a.kind === 'deployment'))
   const ss2 = /** @type {any} */ (d2.anomalies.find((/** @type {any} */ a) => a.kind === 'statefulset'))

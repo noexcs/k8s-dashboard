@@ -375,7 +375,7 @@ export function slimObject(obj) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return obj
   const o = /** @type {Record<string, unknown>} */ (obj)
   /** @type {Record<string, unknown>} */ const out = { ...o }
-  // F35-P0:Secret 的 data/stringData 是 base64 明文等价物,瘦身面必须剥除——
+  // Secret 的 data/stringData 是 base64 明文等价物,瘦身面必须剥除——
   // k8s_get 的 `full:true` 直通 `cap(params.full ? obj : slimObject(obj))` 曾把
   // 整包凭据原样免批回显(判据只挡了 decodeSecret/secrets 路径,full 面整类漏防;
   // decodeSecret 走门解码是凭据进上下文的唯一合法通道,slim 不拦它)
@@ -461,7 +461,7 @@ export function helmValuesB64(values) {
 /** @param {number} ms @param {AbortSignal | undefined} signal @returns {Promise<void>} */
 export function sleep(ms, signal) {
   return new Promise((resolve) => {
-    // 正常唤醒也摘 abort 监听（F2-P3）：{once:true} 只在事件真触发时自摘，实测 60 次
+    // 正常唤醒也摘 abort 监听：{once:true} 只在事件真触发时自摘，实测 60 次
     // sleep 后 signal 上滞留 60 个监听器；drain 等待循环（600s 上限 ≈ 1200 次/轮）
     // 与 helmActionStatus 每轮 5 次全在泄漏，连同闭包驻留到 run 结束
     /** @type {ReturnType<typeof setTimeout>} */
@@ -478,22 +478,22 @@ export function sleep(ms, signal) {
 
 /**
  * helm 写操作触发后的终态确认：轮询 /action/status 到 processing 结束（≤6 轮 × 1.5s，
- * 总时限 ≤12s——F40-P3 补的自持预算，见 loop 注释）。
+ * 总时限 ≤12s—— 补的自持预算，见 loop 注释）。
  * 实测：只查一次会稳定拿到 processing（后端异步还没落库），模型因此连查 4 次
  * helm_releases 并去翻 helm secret 猜结果；而失败原因（如「repo bitnami not found」）
  * 就在同一响应的 message 里，之前被丢掉，模型只能自己猜。
  * @param {string} cluster @param {string} name @param {'install' | 'upgrade' | 'uninstall' | 'rollback'} action
- * @param {string} namespace ns 作用域状态键（F3-P3）：后端键含 ns，跨 ns 同名 release 状态互不串台
+ * @param {string} namespace ns 作用域状态键：后端键含 ns，跨 ns 同名 release 状态互不串台
  * @param {AbortSignal | undefined} [signal]
  * @returns {Promise<{ status: string; message?: string }>}
  */
 export async function helmActionStatus(cluster, name, action, namespace, signal) {
   /** @type {{ status: string; message?: string } | null} */
   let last = null
-  // F40-P3:轮次上界不是时限——request() 不自持超时,上游挂起时单拍挂到 undici
+  // 轮次上界不是时限——request() 不自持超时,上游挂起时单拍挂到 undici
   // headersTimeout,「≤6 轮 × 1.5s」名存实亡,写已落地而结果长时间不可见。
   // 总预算 12s（6×1.5s 轮询 + 3s 单拍 IO 余量）,每拍按剩余额度夹逼
-  // （wait_rollout F35-P3 / drain F36-P3 同意图,本路是漏做的第三处,现拉齐）
+  // （wait_rollout  / drain同意图,本路是漏做的第三处,现拉齐）
   const deadline = Date.now() + 12_000
   for (let i = 0; i < 6; i++) {
     if (i > 0) {
@@ -519,10 +519,10 @@ export async function helmActionStatus(cluster, name, action, namespace, signal)
     }
     if (signal?.aborted) break
   }
-  // abort 与「读不到」语义分开（F4-P3，与 drain 等待循环同口径）：首轮就被取消
+  // abort 与「读不到」语义分开（与 drain 等待循环同口径）：首轮就被取消
   // 不许转述成「后端连续报错」
   if (signal?.aborted && !last) return { status: 'unknown', message: `已取消 ${action} 状态查询，动作结果未确认，请用 helm_releases 复查` }
-  // 6 轮/12s 预算内一次都没读到状态 ≠ processing（F1-P3）：端点持续报错也报「进行中」是谎报，
+  // 6 轮/12s 预算内一次都没读到状态 ≠ processing：端点持续报错也报「进行中」是谎报，
   // 模型会转述「还在跑」然后什么都不等。unknown + 原因让失败可见。
   return last ?? { status: 'unknown', message: `读取 ${action} 状态失败或超出 12s 轮询预算（端点报错/挂起/一直 404），无法确认结果，请用 helm_releases 复查` }
 }
@@ -534,7 +534,7 @@ export async function helmActionStatus(cluster, name, action, namespace, signal)
  */
 export function helmTriggered(status, body) {
   if (status >= 300) {
-    // F30-P3:Go 端多数错误走 http.Error 明文（"release: not found"、"404 page not
+    // Go 端多数错误走 http.Error 明文（"release: not found"、"404 page not
     // found"），只认 JSON {message} 时同步失败全被报成裸「HTTP nnn」——helm_upgrade
     // 描述明确让模型拿错误文本判「release 不存在=未落库」，明文必须进错误。
     // 先试 JSON（后端若哪天回结构化消息优先它），否则取可打印明文
@@ -568,7 +568,7 @@ export const QTY_MULT = {
 /** @param {string | undefined} v @returns {number | null} */
 export function parseQty(v) {
   if (!v) return null
-  // F24-P3:与 web/src/lib/format.ts(F23-P3)同口径——补科学计数(1e9)与 Ei;
+  // 与 web/src/lib/format.ts同口径——补科学计数(1e9)与 Ei;
   // 旧表漏解析时下游把 null 当「没声明该维度」,1GB 承诺从水位链静默蒸发;
   // hasOwn 防 '1constructor' 命中原型链(同 ca9cf7f web 侧纪律)
   const m = /^([0-9]+(?:\.[0-9]+)?)(?:e([+-]?[0-9]+))?([A-Za-z]*)$/i.exec(v.trim())
@@ -586,7 +586,7 @@ export function parseQty(v) {
  * @returns {Promise<NodeMetric[] | null>}
  */
 export async function listNodeMetrics(cluster, signal) {
-  // F30-P3:此前任意失败(403 RBAC/429/5xx/超时)一律塌成 null,上层据此宣称
+  // 此前任意失败(403 RBAC/429/5xx/超时)一律塌成 null,上层据此宣称
   // 「metrics-server 不可用」——RBAC 受限集群被开「重装监控」的错误处方。
   // 现契约:双 404=API 组未注册→null;其余错误上抛,由调用方按错误文本降级并区分口径
   let firstErr

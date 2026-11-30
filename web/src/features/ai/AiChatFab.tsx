@@ -97,7 +97,7 @@ export function AiChatFab({ cluster }: { cluster: string }) {
   // 也必须可见——按集群过滤会让待办在切集群时静默消失直至 TTL 自动拒绝
   const [inbox, setInbox] = useState(false)
   const pendingQRef = useRef({ refetch: () => void 0 })
-  // F27-P3:startGesture 注册的 window 手势监听的手动清理入口（见 startGesture）
+  // startGesture 注册的 window 手势监听的手动清理入口（见 startGesture）
   const gestureEndRef = useRef<(() => void) | null>(null)
   useEffect(() => () => gestureEndRef.current?.(), [])
   const pendingQ = useQuery({
@@ -124,11 +124,11 @@ export function AiChatFab({ cluster }: { cluster: string }) {
   const pendingTitle = tf('ai:fabPendingByCluster', {
     list: [...new Set(pendingItems.map(i => i.cluster || '?'))].join(', '),
   })
-  // r6 L6：pendingQ 错态三分（retry:0 下 isError=服务不可达）——谎报 0 / 冻旧值都不行：
+  // ：pendingQ 错态三分（retry:0 下 isError=服务不可达）——谎报 0 / 冻旧值都不行：
   // 曾有成功帧→角标灰显旧数（数字仅供参考，title 说明不可信）；从未成功→中性占位「—」
   const pendingError = pendingQ.isError
 
-  // F23-P3:收件箱 Popover 随 !open/无挂起条件卸载,inbox 态却滞留 true
+  // 收件箱 Popover 随 !open/无挂起条件卸载,inbox 态却滞留 true
   // (Radix 卸载不回调 onOpenChange)——弹层失去渲染条件即复位,
   // 否则下次挂起出现时重挂 open=true 无交互自发弹出
   useEffect(() => {
@@ -193,7 +193,7 @@ export function AiChatFab({ cluster }: { cluster: string }) {
       setGeo(clampGeometry(derive(start, ev.clientX - sx, ev.clientY - sy)))
     }
     const onUp = () => {
-      // F27-P3:元素已分离（拖拽中途组件卸载——切簇/进 /ai 即卸 Fab）时
+      // 元素已分离（拖拽中途组件卸载——切簇/进 /ai 即卸 Fab）时
       // releasePointerCapture 抛异常，曾跳过后面三行 removeEventListener →
       // window 级监听永久泄漏+此后每次 pointerup 抛未捕获异常
       try {
@@ -212,7 +212,7 @@ export function AiChatFab({ cluster }: { cluster: string }) {
       window.removeEventListener('pointercancel', onUp)
       gestureEndRef.current = null
     }
-    // F27-P3:onUp 之外的第二条清理路——组件卸载时手势还活着（onUp 永不到场），
+    // onUp 之外的第二条清理路——组件卸载时手势还活着（onUp 永不到场），
     // effect 清理兜底摘除 window 监听
     gestureEndRef.current = () => {
       window.removeEventListener('pointermove', onMove)
@@ -290,7 +290,7 @@ export function AiChatFab({ cluster }: { cluster: string }) {
           <span title={t('ai:running')} className="absolute -left-0.5 top-1 size-2 rounded-full bg-positive ring-2 ring-background" />
         )}
         {!open && (pendingCount > 0 || pendingError) && (
-          // F23-P3:条件卸载不收尾 inbox 态(Radix 不在卸载时回调 onOpenChange),
+          // 条件卸载不收尾 inbox 态(Radix 不在卸载时回调 onOpenChange),
           // 滞留 true 会让下次挂起出现时弹层无交互自发弹出——失配即复位
           <Popover
             open={inbox}
@@ -302,7 +302,7 @@ export function AiChatFab({ cluster }: { cluster: string }) {
           >
             {/* 真 button 作 trigger：可聚焦、原生 Enter/Space、focus 环走全站惯例。
                 r6 新手C：裸数字「9」没人看得懂（新手以为和旁边权限档有关）——加短单位，
-                title 给完整口径「{n} 项待批准」；r6 L6：错态角标置灰不再谎报/caution 色 */}
+                title 给完整口径「{n} 项待批准」；错态角标置灰不再谎报/caution 色 */}
             <PopoverTrigger
               asChild
               aria-label={pendingError ? t('ai:fabCountUnavailable') : pendingTitle}
@@ -328,7 +328,7 @@ export function AiChatFab({ cluster }: { cluster: string }) {
             {/* 待批准收件箱：工具名 + 归属集群 + 剩余时限 + 深链直达裁决现场（渲染/恢复链路全部现成） */}
             <PopoverContent side="top" align="end" className="w-72 p-2">
               <div className="mb-1 px-1 text-xs font-medium">{t('ai:inboxTitle')}</div>
-              {/* r6 L6：错态进弹层明告+重试；下方如有旧帧残留仅作线索，不作为现值 */}
+              {/* 错态进弹层明告+重试；下方如有旧帧残留仅作线索，不作为现值 */}
               {pendingError && (
                 <div role="alert" className="mb-1 flex items-center justify-between gap-2 rounded border border-destructive/30 bg-destructive/10 px-2 py-1.5 text-xs text-destructive">
                   <span>{t('ai:fabCountUnavailable')}</span>

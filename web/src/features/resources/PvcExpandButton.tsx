@@ -98,7 +98,7 @@ export function PvcExpandButton({ cluster, ns, name, pvc, allowed }: PvcExpandBu
   // SC 还没读到（首次加载）：按钮禁用并显示 spinner，避免点开对话框才发现不支持扩容
   const checking = !sc && !scError
   // 按钮不可用的原因（同时作 tooltip 文案）：无权限（点名 patch PVC，门控 SSAR 同口径——
-  // 扩容实写是 PATCH，F5-P3）> SC 读失败 > SC 还在加载 > SC 不支持
+  // 扩容实写是 PATCH，）> SC 读失败 > SC 还在加载 > SC 不支持
   const hint = !allowed
     ? deniedReason({ verb: 'patch', group: '', version: 'v1', resource: 'persistentvolumeclaims', namespace: ns })
     : scError

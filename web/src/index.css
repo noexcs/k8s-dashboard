@@ -230,7 +230,7 @@
 .cn-menu-target {}
 .cn-menu-translucent {}
 
-/* F18-P3 删除:cn-calendar-*/cn-input-otp 四条孤儿规则——package.json 无
+/*  删除:cn-calendar-*/cn-input-otp 四条孤儿规则——package.json 无
    react-day-picker/input-otp 依赖、src 零引用、bundle 无 DayPicker 标记,
    注释「calendar 引用」系失实立论(对照 .cn-menu-target 占位类的如实注释) */
 
@@ -247,7 +247,7 @@
    官方无 CSS 定义（上游死类）。以下按官方 typeset 排版规范
    （apps/v4/app/(app)/(typeset)/typeset.css）适配到组件作用域，
    颜色 token 映射为本项目 --foreground / --muted-foreground / --muted /
-   --border / --ring / --primary（:root 与 .dark 两套，自动适配明暗）；
+   --border / --ring / --primary（root 与 .dark 两套，自动适配明暗）；
    豁免仅限 markdown 根「内部」嵌入的 shadcn 组件（CodeBlock 等）：写作
    [data-slot], .cn-markdown [data-slot] *。不能裸写 [data-slot] *——
    .cn-markdown 自身嵌在 Message/MessageContent 等 data-slot 组件里，

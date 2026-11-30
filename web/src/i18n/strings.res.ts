@@ -41,7 +41,7 @@ export const STRINGS_RES: Record<string, Entry> = {
   'res:colCpuUsage': { zh: 'CPU 用量', en: 'CPU usage' },
   'res:colMemUsage': { zh: '内存用量', en: 'MEM usage' },
   'res:colUsage': { zh: '实时用量', en: 'Usage' },
-  // N2：组合用量列表头说明（悬停一句，弹窗不遮行由原生 title 保证）
+  // 组合用量列表头说明（悬停一句，弹窗不遮行由原生 title 保证）
   'res:usageTip': { zh: 'CPU·内存实时用量（metrics-server）；点表头按内存排序', en: 'Live CPU / memory usage (metrics-server); click the header to sort by memory' },
   // 新手#4：就绪比例（如 0/3 红）悬停交代口径，红色数字不再靠猜
   'res:readyRatioTip': { zh: '就绪 {a} / 期望 {d} 个副本（全就绪才是绿；0 个就绪为红）', en: '{a} of {d} desired replicas ready (green only when all ready; red when none)' },
@@ -59,7 +59,7 @@ export const STRINGS_RES: Record<string, Entry> = {
 
   // —— 列单元格值（registry render 回调内 t()）——
   'res:valSuspended': { zh: '暂停', en: 'Suspended' },
-  // N4：状态词悬停解释（CronJob 调度暂停口径；Deployment rollout 暂停另见 pausedValTip）
+  // 状态词悬停解释（CronJob 调度暂停口径；Deployment rollout 暂停另见 pausedValTip）
   'res:valSuspendedTip': { zh: '已暂停调度：后续不再按计划起新 Job；已运行的 Job 不受影响', en: 'Scheduling suspended: no new Jobs will be created on schedule; running Jobs are unaffected' },
   'res:pausedValTip': { zh: '已暂停更新：改镜像/配置也不会自动发布新版本，直到有人恢复发布；现有 Pod 照常运行', en: 'Updates paused: image/config changes will not publish a new version automatically until someone resumes; existing pods keep running' },
   'res:valActive': { zh: '启用', en: 'Active' },
@@ -107,7 +107,7 @@ export const STRINGS_RES: Record<string, Entry> = {
   'res:discard': { zh: '放弃', en: 'Discard' },
   'res:editYaml': { zh: '编辑 YAML', en: 'Edit YAML' },
   'res:clone': { zh: '克隆', en: 'Clone' },
-  // 克隆态的创建弹窗标题（P2-①）：明示源对象，与纯新建/Apply 区分
+  // 克隆态的创建弹窗标题：明示源对象，与纯新建/Apply 区分
   'res:cloneTitle': { zh: '克隆自 {ref}', en: 'Clone from {ref}' },
   // 第 2 轮 medium#4：resume 侧修过的语义地雷在 pause 侧补平——单字「暂停」实义是暂停
   // 滚动更新（资源本身照跑），label 点名对象，与「继续滚动」对仗

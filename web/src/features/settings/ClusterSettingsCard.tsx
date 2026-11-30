@@ -48,7 +48,7 @@ export function ClusterSettingsCard({ id }: { id?: string }) {
   }
 
   // 新增行闪光确认（库内 [data-flash] 约定）：对比上一帧集群名单，认不出的行闪 400ms
-  // F29-P3:名单未落定(null)时不得让挂载即跑的 effect 把首份名单钉成基线——
+  // 名单未落定(null)时不得让挂载即跑的 effect 把首份名单钉成基线——
   // 深链/慢网首访 /settings 时全部既有集群齐闪「刚添加」。基线只在 config 数据
   // 真正换过一轮后建立:ref 恒等于「上一份已渲染名单」,首帧空集 no-flash 由
   // prevNames 为 null 走空集分支保持(渲染式,不吃 StrictMode 双跑)
@@ -56,7 +56,7 @@ export function ClusterSettingsCard({ id }: { id?: string }) {
   const curNames = clusters.map(c => c.name)
   const fresh = prevNames.current ? new Set(curNames.filter(n => !prevNames.current!.has(n))) : new Set<string>()
   useEffect(() => {
-    // F29-P3:基线只从非空名单建立——config 未落定时 clusters=[] 是常态,拿它钉基线
+    // 基线只从非空名单建立——config 未落定时 clusters=[] 是常态,拿它钉基线
     // 等于首份真实名单「全认不出」:深链/慢网首访 /settings 全部既有集群齐闪
     // 「刚添加」,null 哨兵的首帧不闪设计被这步播种作废。代价:零集群场景首个
     // 新增行不闪,少一个视觉反馈远好过整表烟花
@@ -70,7 +70,7 @@ export function ClusterSettingsCard({ id }: { id?: string }) {
     setBusy(true)
     setAddErr(null)
     try {
-      // F22-P2:闸门在 addCluster 共享(findUnroutableClusterName);此前在
+      // 闸门在 addCluster 共享(findUnroutableClusterName);此前在
       // try 内 throw+按中文前缀重抛,en 界面下被自家 catch 吞掉形同虚设
       const dotName = findUnroutableClusterName(kcText)
       if (dotName) throw new Error(tf('settings:clusterDotRejected', { name: dotName }))
@@ -121,7 +121,7 @@ export function ClusterSettingsCard({ id }: { id?: string }) {
             <div className="h-14 animate-pulse rounded-lg border bg-muted/40" />
           </>
         ) : error && clusters.length === 0 ? (
-          // F41-P3:同 ClusterSwitcher——聚焦重取瞬时失败但有缓存时不整卡换红框
+          // 同 ClusterSwitcher——聚焦重取瞬时失败但有缓存时不整卡换红框
           <div className="text-xs text-destructive">{tf('settings:clusterLoadError', { err: error })}</div>
         ) : clusters.length === 0 ? (
           <p className="py-2 text-xs text-muted-foreground">{t('settings:clusterEmpty')}</p>

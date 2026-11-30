@@ -106,7 +106,7 @@ export function useMetricsHistory(c: string, summary: Summary | undefined, metri
       ])
     }
     pushRef.current = push
-    // F6-P3:清空必须排在 push() 之前——同批更新里 `[]` 值更新会后盖 push 的函数式
+    // 清空必须排在 push() 之前——同批更新里 `[]` 值更新会后盖 push 的函数式
     // 更新,热缓存进入时首采样被自己抹掉,趋势图空白最长 15s(正是注释承诺的「打开即有」)
     setSamples([])
     push()

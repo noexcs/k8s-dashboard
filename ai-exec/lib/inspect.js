@@ -17,7 +17,7 @@ import { parseQty } from './tools-helpers.js'
 const REPORT_FILE = join(config.dataDir, 'reports.jsonl')
 const REPORT_CAP = 20
 
-/** 配额 Quantity 解析（F25-P3:第四份同族自写解析器退役——旧语法缺科学计数/
+/** 配额 Quantity 解析（第四份同族自写解析器退役——旧语法缺科学计数/
  * n/u/k/P/E/Pi/Ei，`memory:1e9`、`2Ei` 等合法记法静默归 0，配额高压不进巡检，
  * 与 capacity/node_view（e25be84 已统一）同屏打架。改喂 tools-helpers.parseQty
  * 单一口径；解析失败仍按 0 处理不误报压力 */
@@ -60,7 +60,7 @@ export async function buildClusterReport(cluster, signal) {
     for (let i = 0; i < PAGE_CAP; i++) {
       const res = await list(cluster, path, { limit: PAGE, ...(extra ?? {}), ...(cont ? { continue: cont } : {}) }, signal)
       const page = items(res)
-      // F30-P3:mapItem 在 push 前逐页瘦身——secrets 全量表（dockerconfig/bundle/对象 blob
+      // mapItem 在 push 前逐页瘦身——secrets 全量表（dockerconfig/bundle/对象 blob
       // 的 base64 data）整份驻留只为筛 5% 的 tls 证书，大集群内存峰值×N 维交叠
       out.push(...(mapItem ? page.map(mapItem) : page))
       cont = /** @type {{ metadata?: { continue?: string } }} */ (/** @type {unknown} */ (res))?.metadata?.continue || undefined
@@ -97,11 +97,11 @@ export async function buildClusterReport(cluster, signal) {
   ])
   /** @type {string[]} */
   const notes = []
-  // F18-P2:失败维度 → 受影响 section 的显式映射——单维 429/500 的残缺报告仍会
+  // 失败维度 → 受影响 section 的显式映射——单维 429/500 的残缺报告仍会
   // 落盘（只有全维失败才整份拒收）,若不点名降级段,段内存量异常会被 diff 说成
   // 「已恢复」、下轮恢复再计「新增」触发 webhook 假叫修。degradedSections 与
   // truncatedSections 同型随报告落盘,diff 两侧据此排除。
-  // F20-P1:键=attemptAll 的 label 实值(deployments/statefulsets/…非变量名)——
+  // 键=attemptAll 的 label 实值(deployments/statefulsets/…非变量名)——
   // 曾用变量名 deps/sts/ds/cron/quotas/secrets 作键,`?? []` 把 6/10 维度的降级
   // 静默吞掉,unready-workloads(最大段/唯一 CRIT)三个来源维全部零保护、
   // 假恢复/假叫修实测复现。失配由 drift.test.js 静态闸拦(label==键、值==段 id),
@@ -233,14 +233,14 @@ export async function buildClusterReport(cluster, signal) {
   const warnings = warningsAll.slice(0, 12)
 
   // CronJob 派生的 Job 键归一到 owner CronJob 名：实例名每小时全新，逐实例 ack 永远追不上排程（「认领」沦为摆设）
-  // （F4-P2：曾只加前缀键仍含实例名，归一承诺没落地——每轮新键重新计 added 重新叫人）
+  // （曾只加前缀键仍含实例名，归一承诺没落地——每轮新键重新计 added 重新叫人）
   /** @param {any} j */
   const jobMeta = (/** @type {any} */ j) => {
     const owner = (j.metadata?.ownerReferences ?? []).find((/** @type {any} */ o) => o.kind === 'CronJob')
     const m0 = meta(j)
     return owner ? { ...m0, name: owner.name, instance: m0.name, kind: 'Job' } : m0
   }
-  // F42-P2:「一次都没成功」漏掉并行 Job 永久失败分片(succeeded=1 且 Failed=True)
+  // 「一次都没成功」漏掉并行 Job 永久失败分片(succeeded=1 且 Failed=True)
   // 与 failed=0 的 Failed=True——首页判红/diagnose 判 bad 而巡检两段无键:CRIT 不叫修、
   // 不能 ack、模型报告里不存在。Failed condition 是 k8s 权威判据，并集入列
   const jobFailed = (/** @type {any} */ j) =>
@@ -260,14 +260,14 @@ export async function buildClusterReport(cluster, signal) {
       const desired = j.spec?.completions ?? 1
       const done = j.status?.succeeded ?? 0
       const complete = (j.status?.conditions ?? []).some((/** @type {any} */ c) => c.type === 'Complete' && c.status === 'True')
-      // F42-P2:Failed=True 的 Job 归 failed-jobs 段（jobFailed 并集口径），running 不得
+      // Failed=True 的 Job 归 failed-jobs 段（jobFailed 并集口径），running 不得
       // 双计——旧判据只看 failed 计数，Failed=True&&failed=0 的档从两段同时蒸发
       const failed = jobFailed(j)
       return !complete && !failed && done < desired && (j.status?.active ?? 0) > 0
     })
     .sort(byName)
-  // F7-P3:同函数其余 6 段全带 truncNote,唯独这段触顶静默——第 16 条起永不进
-  // diff 键空间（永不 added）,前端却按全量渲染（:70 自述不变量）
+  // 同函数其余 6 段全带 truncNote,唯独这段触顶静默——第 16 条起永不进
+  // diff 键空间（永不 added）,前端却按全量渲染（70 自述不变量）
   truncNote('running-jobs', runningJobsAll.length, 15)
   const runningJobs = runningJobsAll
     .slice(0, 15)
@@ -314,7 +314,7 @@ export async function buildClusterReport(cluster, signal) {
       if (hot.length > 0) quotaPressure.push({ ...meta(q), kind: 'ResourceQuota', ready: hot.join(', ') })
     }
   }
-  // 截断前必须稳定排序（F4-P3，:189 自立的不变量）：API 返回序漂移会让 diff 把
+  // 截断前必须稳定排序（189 自立的不变量）：API 返回序漂移会让 diff 把
   // 窗口抖动读成 added/resolved，首页「+N」与处置键跟着抖
   quotaPressure.sort((a, b) => `${a.ns}/${a.name}`.localeCompare(`${b.ns}/${b.name}`))
   unready.sort((a, b) => `${a.ns}/${a.kind}/${a.name}`.localeCompare(`${b.ns}/${b.kind}/${b.name}`))
@@ -354,14 +354,14 @@ export function findingKey(/** @type {{id:string}} */ f, /** @type {{ns?:string,
  */
 export const CRIT_SECTIONS = ['node-issues', 'unready-workloads', 'abnormal-pods', 'failed-jobs']
 
-/** 降级维度 → 受影响段（键=attemptAll label 实值；见 buildClusterReport F20-P1 注释与 drift.test.js） */
+/** 降级维度 → 受影响段（键=attemptAll label 实值；见 buildClusterReport 注释与 drift.test.js） */
 export const DIM_SECTIONS = /** @type {{ [dim: string]: string[] }} */ ({
   deployments: ['unready-workloads'],
   statefulsets: ['unready-workloads'],
   daemonsets: ['unready-workloads'],
   jobs: ['failed-jobs', 'running-jobs'],
   cronjobs: ['suspended-crons'],
-  pods: ['abnormal-pods'], // F19-P2：running-jobs 纯由 jobs 数据计算（inspect.js runningJobsAll），不吃 pods——曾挂 pods 使数据完好的段被双向假报
+  pods: ['abnormal-pods'], // running-jobs 纯由 jobs 数据计算（inspect.js runningJobsAll），不吃 pods——曾挂 pods 使数据完好的段被双向假报
   nodes: ['node-issues'],
   events: ['warning-events'],
   resourcequotas: ['quota-pressure'],
@@ -369,14 +369,14 @@ export const DIM_SECTIONS = /** @type {{ [dim: string]: string[] }} */ ({
 })
 
 /** 读上一份报告（最后一条），算新增/恢复 */
-// F35-P3:落盘连续失败(只读挂载)时磁盘 prev 恒旧——diff.added 每轮重复同一组,
+// 落盘连续失败(只读挂载)时磁盘 prev 恒旧——diff.added 每轮重复同一组,
 // 值班被同一异常反复叫修,且 /reports(读盘)与面板(内存返回)口径分叉而无人报
 // (disposition.js 落盘布尔同型基线)。内存记每集群最后一份:磁盘比它旧就以它为基线,
 // 失败事实同时经 persistError+console.error 显式化
 const lastMemoryReport = new Map()
 
 function diffWithLast(/** @type {any} */ report) {
-  // F16-P3:文件缺失=空文件同路径（lines=[]→hasPrev:false、added=全部）——旧早退
+  // 文件缺失=空文件同路径（lines=[]→hasPrev:false、added=全部）——旧早退
   // 返回 added:[] 与「文件存在但无本集群条目」的 fall-through（added=全部）口径
   // 相反,同一「首巡」状态两答案:recordDaily 首日并集一空一满、AI 拿到的 diff 自相矛盾
   let lines = existsSync(REPORT_FILE) ? readFileSync(REPORT_FILE, 'utf8').split('\n').filter(Boolean) : []
@@ -399,8 +399,8 @@ function diffWithLast(/** @type {any} */ report) {
   let hasPrev = false
   /** @type {string|null} */
   let prevGeneratedAt = null
-  // F20-P2:提到循环外供 added 侧共用——上一份的降级段基线残缺(entries 必空),
-  // 其键不得参与「新增」判定的对象是残缺基线本身;F21-P2:抑制只该有一轮——
+  // 提到循环外供 added 侧共用——上一份的降级段基线残缺(entries 必空),
+  // 其键不得参与「新增」判定的对象是残缺基线本身;抑制只该有一轮——
   // 深基线回看最近一份该段未降级的报告,窗口期真新增延迟一轮照常叫人,
   // 否则 diff.added(叫修唯一判据)对窗口期新异常永久静默。
   /** @type {Set<string>} */
@@ -414,13 +414,13 @@ function diffWithLast(/** @type {any} */ report) {
       hasPrev = true
       prevIdx = i
       prevGeneratedAt = prev.generatedAt ?? null
-      // F18-P2:上一份的降级段不参与 resolved（读不到≠恢复了）
+      // 上一份的降级段不参与 resolved（读不到≠恢复了）
       prevDeg = new Set(prev.degradedSections ?? [])
       prevKeys = new Set((prev.findings ?? []).filter((/** @type {any} */ f) => !prevDeg.has(f.id)).flatMap((/** @type {any} */ f) => f.entries.map((/** @type {any} */ e) => findingKey(f, e))))
       break
     } catch { /* 半行跳过 */ }
   }
-  // F21-P2:prevDeg 各段回看深基线（最近一份该段未降级的旧报告键集）。
+  // prevDeg 各段回看深基线（最近一份该段未降级的旧报告键集）。
   // 按段不按维:unready-workloads 由 3 维共享,单维 429 也整段标降级,健康维
   // 真新增照样被段级排除——深基线让它在恢复轮补叫。
   /** @type {Map<string, Set<string>>} */
@@ -441,7 +441,7 @@ function diffWithLast(/** @type {any} */ report) {
   }
   const nowDeg = new Set(report.degradedSections ?? [])
   const nowKeys = new Set(report.findings.filter((/** @type {any} */ f) => !nowDeg.has(f.id)).flatMap((/** @type {any} */ f) => f.entries.map((/** @type {any} */ e) => findingKey(f, e))))
-  // F19-P2:真降级段 entries 必空,nowKeys 侧过滤对它是 no-op——「本轮读不到的段」
+  // 真降级段 entries 必空,nowKeys 侧过滤对它是 no-op——「本轮读不到的段」
   // 必须直接挡在 resolved 外:上轮存量不许因本轮 429 判「恢复」,否则恢复轮再计
   // added 触发 webhook,同键每轮假叫人（假恢复→假叫修链路）
   const inNowDeg = (/** @type {string} */ k) => [...nowDeg].some((/** @type {string} */ d) => k.startsWith(`${d}/`))
@@ -471,7 +471,7 @@ function diffWithLast(/** @type {any} */ report) {
  */
 export async function inspectCluster(cluster, signal) {
   const report = await buildClusterReport(cluster, signal)
-  // 残缺报告不许落盘/diff（F2-P2）：attempt() 把 AbortError 也只记进 notes——90s 超时或
+  // 残缺报告不许落盘/diff：attempt() 把 AbortError 也只记进 notes——90s 超时或
   // 发起方 abort 后各维度退化全空，空报告以「最新一份」落盘会把存量异常说成「已恢复」，
   // 下轮成功扫描再把全部存量计为 added 向值班 webhook 假告警。全维失败同理（集群不可达
   // ≠ 集群干净）。抛错让 /inspect 走 502，存量报告保持上一份。
@@ -500,13 +500,13 @@ export async function inspectCluster(cluster, signal) {
       } catch { /* 半行丢弃 */ }
     }
     const kept = [...perCluster.values()].map((v) => v.slice(-REPORT_CAP)).flat()
-    // F41-3:整档重写必须原子——裸 'w' 截断窗口撞上崩溃/ENOSPC 会毁掉全部集群
+    // 整档重写必须原子——裸 'w' 截断窗口撞上崩溃/ENOSPC 会毁掉全部集群
     // 全部报告历史，重启后 diff 无基线把存量异常全计 added 触发 webhook 假叫修
     writeAtomic(REPORT_FILE, kept.join('\n') + '\n')
     lastMemoryReport.set(report.cluster, report)
     delete persisted.persistError
   } catch (e) {
-    // F35-P3:只读挂载不再静默——persistError 随报告透传(面板/AI 可见)、内存基线
+    // 只读挂载不再静默——persistError 随报告透传(面板/AI 可见)、内存基线
     // 顶上防 added 每轮重放叫修、console.error 给容器日志留证
     persisted.persistError = e instanceof Error ? e.message : String(e)
     lastMemoryReport.set(report.cluster, report)

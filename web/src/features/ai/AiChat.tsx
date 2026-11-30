@@ -81,7 +81,7 @@ import { ApprovalRow, AttachedFileCard, CopyAnswer, StepRow, splitAttachmentBloc
  * （sequential 执行，run parked 在门上）→ 内置条件永不成立 → 审批 POST 永不发出 →
  * 服务端闸门永久挂起（实测死锁）。
  * 放宽为：任一 assistant 消息存在已裁决（approval-responded）的工具 part 即重发。
- * 扫全部消息而非仅最后一条（R2 P2-1）：用户在批准卡后先补发一条新消息时，只看
+ * 扫全部消息而非仅最后一条（P2-1）：用户在批准卡后先补发一条新消息时，只看
  * last 会让旧审批卡的续流永不发出 → 服务端闸门挂到 TTL。responded part 在续流
  * 成功后必转 output-* 终态（条件转假，无循环）；续流失败的消息进 SDK 的
  * interruptedMessageIds，shouldSendAutomatically 直接拒绝。
@@ -233,7 +233,7 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
   // replaceState + localStorage（都不动路由栈）
   const [sessionId, setSessionId] = useState<string | null>(
     () => {
-      // F27-P3:空串 ?session=(AiChatFab 链接 `sessionId ?? ''`、截断分享链都是生产者)
+      // 空串 ?session=(AiChatFab 链接 `sessionId ?? ''`、截断分享链都是生产者)
       // 曾按有效 id 进恢复态——restore effect 的 `if (!urlSession) return` 在唯一落闸点
       // 之前 return,restoring 永挂:输入/发送/历史/新建全禁用+骨架常驻且无补救。
       // 空值一律视同无参数,回落本机存储
@@ -243,7 +243,7 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
   )
   /** 挂载恢复闸门（低#3，restore effect 见下）：带会话 id 挂载即进恢复态 */
   const [restoring, setRestoring] = useState(() => sessionId != null)
-  // Q1#6：恢复/切换失败此前全静默——「没加载出来」被表演成「会话是空的」，且无任何补救入口提示
+  // 恢复/切换失败此前全静默——「没加载出来」被表演成「会话是空的」，且无任何补救入口提示
   const [restoreErr, setRestoreErr] = useState('')
   /** r6 M2 世代闸：reset/切会话每次 ++，作废在途的挂载恢复/切换异步。两处异步的
    *  落地步（setMessages/setAutoAllowed/setSessionId）前必须比对捕获世代，晚到的旧
@@ -370,7 +370,7 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
     }
   }, [messages, cluster, pendingQc])
 
-  // F5-P1：续流以 error 收尾（批准卡放置超 TTL 自动拒、停止后再点批准）时 SDK 不回滚
+  // 续流以 error 收尾（批准卡放置超 TTL 自动拒、停止后再点批准）时 SDK 不回滚
   // approval-responded part——isWaitingForUser 恒真，此后每条消息只进队列永不发送。
   // SDK 只在 interrupted 结局自愈（记 interruptedMessageIds），error 无人管，本地收口：
   // 把最后一条 assistant 上已裁决未续流的 part 落为 output-error（如实：续流失败）。
@@ -425,8 +425,8 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
         setRestoreErr('')
       } catch (e) {
         // 服务暂不可达 / 网络抖动：保留 sessionId（下次发送在服务端续上），历史留空——但失败必须上墙
-        // F5-P3：成功路径与 finally 都比对世代，catch 同闸——否则 reset/切会话后
-        // 晚到的失败把旧错误横幅贴到新空白会话（Q2F1 意图被绕穿）
+        // 成功路径与 finally 都比对世代，catch 同闸——否则 reset/切会话后
+        // 晚到的失败把旧错误横幅贴到新空白会话
         if (cancelled || gen !== restoreGen.current) return
         setRestoreErr(e instanceof Error ? e.message : String(e))
       } finally {
@@ -436,7 +436,7 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
     })()
     return () => {
       cancelled = true
-      restoreGen.current += 1 // 卸载同样作废在途的切换/恢复异步（Q1#13，与后继切换同门）
+      restoreGen.current += 1 // 卸载同样作废在途的切换/恢复异步
     }
   }, []) // 仅挂载时（切集群由父层 key 重挂载，天然重置）
 
@@ -454,7 +454,7 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
     onBusyChange?.(busy)
   }, [busy, onBusyChange])
 
-  // F31-P6:清草稿只跟 cluster 走。「服务就绪」以前挂在同一 effect 的 deps 上——
+  // 清草稿只跟 cluster 走。「服务就绪」以前挂在同一 effect 的 deps 上——
   // 模型列表落地瞬间把刚预填的「问 AI」问题(askBus 注入,无就绪门)连同附件抹掉,
   // 且输入框当时 disabled,用户根本看不到"填过又被清"
   const lastClearedCluster = useRef<string | null>(null)
@@ -502,8 +502,8 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
     clearQueue() // r7 L-1：见 clearQueue 注释
     setMessages([])
     clearError()
-    setRestoreErr('') // Q2F1：新空白会话没加载过任何东西，旧失败横幅不得跟着「新建」存活
-    dispWriteSeen.current = 0 // F5-P3：计数按「含 disposition_set 输出的消息条数」，
+    setRestoreErr('') // 新空白会话没加载过任何东西，旧失败横幅不得跟着「新建」存活
+    dispWriteSeen.current = 0 // 计数按「含 disposition_set 输出的消息条数」，
     // 不随会话清零则切会话后 n > seen 恒假，AI 登记的处置态永远不再触发刷新（双账本）
     setInput('')
     setSessionId(null) // → effect 移除 URL 的 ?session=
@@ -531,7 +531,7 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
         const sess = await getAiSessionMessages(id)
         if (gen !== restoreGen.current) return
         setMessages(sess.messages)
-        dispWriteSeen.current = 0 // F5-P3：见 reset 同注释——计数与会话同生命周期
+        dispWriteSeen.current = 0 // 见 reset 同注释——计数与会话同生命周期
         autoAllowSeed.current = sess.autoAllowed
         clearError()
         setInput('')
@@ -539,8 +539,8 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
         setSessionKey(k => k + 1)
         setRestoreErr('')
       } catch (e) {
-        // 服务暂不可达：保留当前会话——但「点击像没生效」必须给出可见原因（Q1#6）
-        // F29-P3:catch 也要过世代闸(F5-P3 注释「catch 同闸」此处曾失约)——
+        // 服务暂不可达：保留当前会话——但「点击像没生效」必须给出可见原因
+        // catch 也要过世代闸(注释「catch 同闸」此处曾失约)——
         // 快切 B→C 且 B 迟滞 reject,旧错误横幅会贴进正在显示的 C 会话
         if (gen !== restoreGen.current) return
         setRestoreErr(e instanceof Error ? e.message : String(e))
@@ -582,7 +582,7 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
               <Tooltip>
               <Popover open={historyOpen} onOpenChange={setHistoryOpen}>
                 <PopoverTrigger asChild>
-                  {/* F5-P3：TooltipTrigger 直接子曾是 Radix Popover（headless Root，
+                  {/* TooltipTrigger 直接子曾是 Radix Popover（headless Root，
                       不渲染 DOM/转发 ref）→ 真按钮拿不到 hover，Tooltip 永不弹。
                       正解是两 Trigger 叠槽共同落在 Button 上（Radix 文档同款组合） */}
                   <TooltipTrigger asChild>
@@ -686,9 +686,9 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
                 <EmptyMedia variant="icon">
                   <MessageCircleDashed />
                 </EmptyMedia>
-                {/* F39-F6:modelsQuery retry:false 且 dock 永不卸载——一次 502 曾与
+                {/* -modelsQuery retry:false 且 dock 永不卸载——一次 502 曾与
                     「真没配模型」同貌且全仓无 ['ai-models'] 失效点,面板恒「未就绪」
-                    而旁侧待批角标照常跳数;失败态给病因+出口(F36-P3 同口径) */}
+                    而旁侧待批角标照常跳数;失败态给病因+出口(同口径) */}
                 {modelsQuery.isError ? (
                   <>
                     <EmptyTitle>{t('ai:modelsLoadFailed')}</EmptyTitle>
@@ -933,7 +933,7 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
                                             body: JSON.stringify({ sessionId, toolName, cluster }),
                                           })
                                             .then(r => (r.ok ? (r.json() as Promise<{ autoAllowed?: string[] }>) : Promise.reject(new Error(String(r.status)))))
-                                            // F5-P3：晚到响应只许落在发起请求的会话上——期间切了会话就丢弃，
+                                            // 晚到响应只许落在发起请求的会话上——期间切了会话就丢弃，
                                             // 否则新会话免询 chips 显示上一段的名单（UI 谎报授权范围）
                                             .then(d => {
                                               if (sessionIdRef.current === sessionId) setAutoAllowed(d.autoAllowed ?? [])
@@ -1081,7 +1081,7 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
           {/* 会话免询白名单可见化 + 授权失败可见 */}
           {(autoAllowed.length > 0 || allowErr) && (
             <div className="mb-2 flex min-h-7 flex-wrap items-center gap-1.5 text-xs" title={t('ai:autoAllowedHint')}>
-              {/* r6 L4：失败行必须可关——此前挂着直到切会话才清（无定时器纪律：清除=显式动作） */}
+              {/* 失败行必须可关——此前挂着直到切会话才清（无定时器纪律：清除=显式动作） */}
               {allowErr && (
                 <span className="flex items-center gap-1 text-caution">
                   {t('ai:autoAllowFail')}

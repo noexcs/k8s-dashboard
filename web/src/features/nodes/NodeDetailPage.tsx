@@ -172,7 +172,7 @@ export function NodeDetailPage() {
         try {
           await deleteObject(clusterName, `${podsPath(p.metadata.namespace ?? 'default')}/${p.metadata.name}`, `驱逐回退直删（排水节点 ${nodeName}，eviction 端点缺失）`)
         } catch (err2) {
-          // F42-P3:回退 DELETE 撞 404 = Pod 本就已移除（kubectl NotFound=成功口径）——
+          // 回退 DELETE 撞 404 = Pod 本就已移除（kubectl NotFound=成功口径）——
           // 旧写法让「Pod 恰好消失」中断整批排水且不可重试
           if (err2 instanceof ApiError && err2.status === 404) return
           throw err2
@@ -224,7 +224,7 @@ export function NodeDetailPage() {
     setDrainBusy(true)
     setDrainDone(0)
     let failed = 0
-    // r6 L1：失败口径按 cordon 是否已生效分岔——「节点被停调」是既成事实，瞒不得
+    // 失败口径按 cordon 是否已生效分岔——「节点被停调」是既成事实，瞒不得
     let cordoned = false
     try {
       // 1. cordon（drain 前置：先阻止新调度，失败即中止）
@@ -252,7 +252,7 @@ export function NodeDetailPage() {
     } catch (err) {
       setDrainOpen(false)
       const msg = err instanceof Error ? err.message : String(err)
-      // r6 L1：cordon 落地后中断（如驱逐前重取 targets 失败）→ 明告节点保持停调并指解除
+      // ：cordon 落地后中断（如驱逐前重取 targets 失败）→ 明告节点保持停调并指解除
       // 路径；页头「解除封锁」钮随 watch 帧即刻可点（保持可操作）。cordon 本身失败则节点
       // 未动，报原错即可，不吓唬人
       toast.error(cordoned ? tf('sys:drainCordonedFail', { msg }) : msg)
@@ -483,7 +483,7 @@ export function NodeDetailPage() {
 
         {/* shell 不套 overflow-auto：终端要占满剩余高度（与 PodDetailPage 终端 tab 一致） */}
         <TabsContent value="shell" className="mt-3 min-h-0 flex-1">
-          {/* F9-P3:同节点名跨集群复用实例时 picked 的旧随机 helper 名压过 B 的
+          {/* 同节点名跨集群复用实例时 picked 的旧随机 helper 名压过 B 的
               findQuery,B 真 helper 被遮蔽——key 绑死集群|节点 */}
           <NodeShell key={`${clusterName}/${nodeName}`} cluster={clusterName} nodeName={nodeName} allowed={canCreateShell} reason={deniedReason(checks[3])} />
         </TabsContent>
@@ -646,12 +646,12 @@ function NodeMonitor({ cluster, nodeName }: { cluster: string; nodeName: string 
       </Empty>
     )
   }
-  // F42-P3:探测在途不得喊「不可达」——checking 分支先行(PromSettingsCard:174 同口径),
+  // 探测在途不得喊「不可达」——checking 分支先行(PromSettingsCard:174 同口径),
   // 首访/缓存过期秒级窗口内整 tab 谎报病因
   if (checking) return <div className="px-2 py-6 text-center text-[13px] text-muted-foreground">{t('sys:promChecking')}</div>
   if (!reachable) return <div className="px-2 py-6 text-center text-[13px] text-muted-foreground">{t('sys:promUnreachable')}</div>
   const netFmt = (v: number) => `${(v / 1048576).toFixed(1)} MB/s`
-  // r6 L3：单侧查询失败点名哪侧（旧判据 rx&&tx 让坏一侧静默——图上少条线没人说）；
+  // 单侧查询失败点名哪侧（旧判据 rx&&tx 让坏一侧静默——图上少条线没人说）；
   // 双侧全坏交给 PromTrend 整卡错误态，此处不重复喊
   const netSideFailed = rx.isError !== tx.isError ? (rx.isError ? t('sys:promRx') : t('sys:promTx')) : null
   return (
@@ -671,7 +671,7 @@ function NodeMonitor({ cluster, nodeName }: { cluster: string; nodeName: string 
       <Card>
         <CardContent className="pt-3">
           <SectionTitle>{t('sys:promNet')}</SectionTitle>
-          {/* r6 L3：坏的一侧不进图例 + 卡上点明缺哪侧；好的那一侧照常画，
+          {/* 坏的一侧不进图例 + 卡上点明缺哪侧；好的那一侧照常画，
               两侧全坏才整卡错误态（error=&&），单侧失败不再静默 */}
           {netSideFailed && (
             <div className="mb-1 text-xs text-caution">{tf('sys:promSideFailed', { side: netSideFailed })}</div>

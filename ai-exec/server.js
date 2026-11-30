@@ -98,7 +98,7 @@ async function readJsonBody(req) {
 /** 面向 UI 的错误文案（SSE error part 用） */
 /** @param {unknown} e @returns {string} */
 function friendlyError(e) {
-  // F16-P2:route 级 HttpError 最先透传原文——交接 409/参数 400/404 是 LLM 无关
+  // route 级 HttpError 最先透传原文——交接 409/参数 400/404 是 LLM 无关
   // 功能,旧判序在网关未配窗口把「该班已由 bob 接下」改写为「AI 未配置」,
   // 首配期恰是排障高峰,谎报病因误导方向
   if (e instanceof HttpError) return e.message
@@ -152,7 +152,7 @@ async function handleChat(req, res) {
         .map((a) => ({ toolCallId: a.toolCallId, approved: a.approved, ...(typeof a.note === 'string' ? { note: a.note } : {}) }))
     : []
   const messageId = typeof body.messageId === 'string' && body.messageId ? body.messageId : null
-  // F34-P2:本条 assistant 消息的真实 id=start 帧 messageId(ai@7.0.181 实测客户端
+  // 本条 assistant 消息的真实 id=start 帧 messageId(ai@7.0.181 实测客户端
   // 消息 id 随 start 帧)。新 prompt 请求不带 messageId,此前 begin 现铸 randomUUID、
   // 归属账本记 null 早退——首张审批卡永不进账本,跨消息闸对最常见卡类 fail-open。
   // 预铸一次,begin/发卡记账/续流目标三处共用同一值
@@ -180,14 +180,14 @@ async function handleChat(req, res) {
   let rec
   // 审批续流不是新 prompt：不得改写会话绑定集群/模型——acquire 会无条件改绑
   // clusterRef 并 writeMeta（sessions.js），R1 版把检查放在 acquire 之后读到的是
-  // 本次请求携带的 cluster，403 恒不可达（R2 P0-2）。必须在 acquire 前读 bound，
+  // 本次请求携带的 cluster，403 恒不可达（P0-2）。必须在 acquire 前读 bound，
   // 并用 bound 覆盖续流的 acquire 入参（合法用户挂起期间切 UI 集群再批准，同样
   // 静默写错集群——不止攻击者）。
   const isApprovalContinuation = approvals.length > 0
-  // F41-2:盘 bound=undefined 先回落 registry 内存权威绑定（瞬时读故障≠元数据损坏，
+  // 盘 bound=undefined 先回落 registry 内存权威绑定（瞬时读故障≠元数据损坏，
   // 常驻会话不再被谎报损坏 403 且永无自愈机会）；内存也没有才 fail-closed
   const bound = sessionId ? boundCluster(sessionId, registry) : null
-  // F40-P2:undefined=meta 存在但读不到/坏档（半截 JSON 等）。旧判据 `bound && bound !== cluster`
+  // undefined=meta 存在但读不到/坏档（半截 JSON 等）。旧判据 `bound && bound !== cluster`
   // 把坏档当「无绑定」整条短路——带 sessionId 换集群静默改绑，挂起审批卡批的是旧集群
   // 语境、写打新集群、审计记新集群，原卡还从此 403 无法裁决。闸 fail-closed：
   // 确认不了绑定就不许复用会话（新会话无 meta=null 不受影响）
@@ -199,7 +199,7 @@ async function handleChat(req, res) {
   }
   // 普通流同款对称门（低#4，与上方审批流判据一致）：会话已绑集群 ≠ 请求集群直接 403。
   // 否则直连请求（非 UI）拿既有 sessionId 换 cluster 就能经 acquire 静默改绑会话集群，
-  // 后续工具全部打到新集群。同样必须在 acquire 前判——acquire 改绑后检查恒不可达（R2 P0-2）。
+  // 后续工具全部打到新集群。同样必须在 acquire 前判——acquire 改绑后检查恒不可达（P0-2）。
   if (!isApprovalContinuation && bound && cluster && bound !== cluster) {
     throw new HttpError(403, '请求集群与会话创建集群不一致，已拒绝')
   }
@@ -219,7 +219,7 @@ async function handleChat(req, res) {
   // 会话级同类自动放行一并作废（批准卡第三键的文案承诺）
   if (permission && !isApprovalContinuation) {
     if (rec.permRef.mode !== permission) clearAutoAllowForSession(rec.id)
-    // 放松档位不得在 run 进行/挂卡期间生效（F3-P2）：permRef 是会话级共享对象，
+    // 放松档位不得在 run 进行/挂卡期间生效：permRef 是会话级共享对象，
     // 批准卡挂着时从输入框发新消息带 full → 当前 run 解冻后所有后续写工具读到 full
     // 直接放行，逐条批准被跳。收紧（readonly）随时生效；放松推迟到本 run 结束后下一条请求。
     const cur = rec.permRef.mode
@@ -229,10 +229,10 @@ async function handleChat(req, res) {
     }
   }
 
-  // 冷加载（_build 最慢数百 ms）期间客户端已走（F2-P3）：'close' 不重放，writeHead 之后
+  // 冷加载（_build 最慢数百 ms）期间客户端已走：'close' 不重放，writeHead 之后
   // 才注册的监听器对早到的断连永不触发——不起 run，否则无消费者跑完整轮、写工具照执行
   if (res.destroyed) {
-    // F7-P3:acquire 已经完成才发现在途期客户已走——零消息会话顺手回收,
+    // acquire 已经完成才发现在途期客户已走——零消息会话顺手回收,
     // 否则盘上幽灵行（records+metaDir）永不消失;有消息（续流/恢复）不动
     try {
       if ((rec.session.messages?.length ?? 0) === 0) registry.drop(rec.id)
@@ -249,7 +249,7 @@ async function handleChat(req, res) {
   res.write(': connected\n\n')
 
   const write = /** @param {Record<string, unknown>} chunk */ (chunk) => {
-    // F30-P2:发卡即记归属（toolCallId→本请求的 assistant messageId）——审批续流
+    // 发卡即记归属（toolCallId→本请求的 assistant messageId）——审批续流
     // 回写 tool-output-denied 前据此判陈卡是否属于目标消息，别消息的卡不回写
     //（SDK getToolInvocation 对陌生 id 直接 throw，会把同批活卡一起掐死）
     if (chunk.type === 'tool-approval-request') noteApprovalOwner(String(chunk.approvalId ?? chunk.toolCallId ?? ''), turnMessageId)
@@ -291,7 +291,7 @@ async function handleChat(req, res) {
     // 导致排队请求的 adapter 永远收不到激活事件。
     queueMicrotask(unsubscribe)
     // 排队方从未激活而流被 agent_settled 收尾（归属方 abort 连累）：消息既没落盘
-    // 也留在 pi 队列，会在未来任意 run 末尾复活执行（F4-P2，F3-P2 断连路径的补集）
+    // 也留在 pi 队列，会在未来任意 run 末尾复活执行（断连路径的补集）
     if (myPromptQueued && rec.session.pendingMessageCount === 1) {
       try { rec.session.clearQueue() } catch { /* 队列状态竞态 */ }
     }
@@ -304,7 +304,7 @@ async function handleChat(req, res) {
     finishResponse()
   }
 
-  adapter.begin(turnMessageId) // F34-P2:与归属账本同一 id(旧 randomUUID 令首卡记账与真实消息 id 永不相交)
+  adapter.begin(turnMessageId) // 与归属账本同一 id(旧 randomUUID 令首卡记账与真实消息 id 永不相交)
   // 注意：订阅要活到 adapter 收尾（onFinished）——排队请求（queued）的 prompt() 在入队后立即返回，
   // 本条消息的投递（user message_end）与后续 run 事件都在那之后才到，提前退订会永远收不到。
   const unsubscribe = rec.session.subscribe((ev) => adapter.onEvent(ev))
@@ -313,7 +313,7 @@ async function handleChat(req, res) {
   res.on('close', () => {
     if (ended) return
     unsubscribe()
-    // 排队未激活的请求断连＝撤回（F3-P2）：pi 的 abort 不清队列（其交互模式自己调
+    // 排队未激活的请求断连＝撤回：pi 的 abort 不清队列（其交互模式自己调
     // clearQueue），断连者排着的消息会在之后的 run 末尾被投递执行——来路不明的写操作
     // +webhook 告警，且投递瞬间按「被排队消息接管」掐掉当时在播的流。
     // pendingMessageCount===1 时队列里唯一一条必是本人这条（多条时不清，别删别人的）。
@@ -334,7 +334,7 @@ async function handleChat(req, res) {
 
   let phase = null
   let promptError = null
-  // 本请求的 prompt 是否还排在 pi 队列里未激活（断连撤回判据用，F3-P2）
+  // 本请求的 prompt 是否还排在 pi 队列里未激活（断连撤回判据用，）
   let myPromptQueued = false
   // run 归属交接（两条激活路径共用）：'started' 经 activate()、排队 run 经 observer 门自激活。
   // 本请求成为 run 归属方：工具执行中的权限通知（写确认帧）走本流；
@@ -348,12 +348,12 @@ async function handleChat(req, res) {
   // 故「owner 非 null 且非自己」才拒；陈旧 owner 的唯一源（owner 断连）由 close 同步清补齐。
   adapter.onActivate = () => {
     // 激活即本条消息已投递（observer 门只认自己的 user message_end）——撤回窗口结束。
-    // 必须早于归属拒绝 return（F7-P3）:同文本双请求中被拒的一度消息照常被前一 run
+    // 必须早于归属拒绝 return:同文本双请求中被拒的一度消息照常被前一 run
     // 消化,标志停 true 会在其断连时冒充 pendingMessageCount===1 误 clearQueue 删别人
     myPromptQueued = false
-    // F26-P3(latent):死流守卫——res 已 end 还绑 sseRef.write，此后审批帧全部
+    // (latent):死流守卫——res 已 end 还绑 sseRef.write，此后审批帧全部
     // 写向死流（write 抛 ERR_STREAM_WRITE_AFTER_END）且永不清理。
-    // F35-P2:断连实测形态是 destroyed=true 而 writableEnded=false(Node 语义),
+    // 断连实测形态是 destroyed=true 而 writableEnded=false(Node 语义),
     // 且向 destroyed res 写返回 false 不抛——只判 writableEnded 则守卫整类不命中:
     // _prepareRun(含 compaction 摘要,秒级)窗口内断连→close 撤回判据双假→
     // onActivate 绑死流→本轮卡任何标签页都不出现,10 分钟后账面「无人裁决」
@@ -382,7 +382,7 @@ async function handleChat(req, res) {
     // queued：流继续，adapter 在本条消息投递后转发、agent_settled 收尾（onFinished 关流）。
     // null：agent_settled 广播窗口内被 pi 延迟执行（_deferredSettledActions），
     //       run 稍后照常开始，observer 门会在 user 消息投递时激活。
-    // F7-P3:null 同 queued 皆可撤回——断连时 close 若判 owner!==reqId 且标志 false,
+    // null 同 queued 皆可撤回——断连时 close 若判 owner!==reqId 且标志 false,
     // 延迟 run 会对着死流跑完整轮;置 true 后断连走 clearQueue 撤回（count===1 护栏不变）
     if (phase === null) myPromptQueued = true
     return
@@ -407,10 +407,10 @@ async function handleChat(req, res) {
  * 并发语义 = observer：本请求退订/断开不中止 run（结果已落 session JSONL 可恢复）。
  */
 /**
- * F30-P2:陈卡归属判定——只给归属本请求目标消息的卡回写终态帧。
+ * 陈卡归属判定——只给归属本请求目标消息的卡回写终态帧。
  * 归属未知（账本溢出/服务重启）或目标消息未知（messageId 缺省）按同消息放行：
- * 主路径「点自己消息里的卡」必须保通（F28/F29 修复语义）。
- * F33-P2:账本值为集合——发卡流 id 与刷新还原行 id(uimsg-N)都是合法归属,任一命中即同消息。
+ * 主路径「点自己消息里的卡」必须保通（修复语义）。
+ * 账本值为集合——发卡流 id 与刷新还原行 id(uimsg-N)都是合法归属,任一命中即同消息。
  * @param {string} toolCallId @param {string | null} messageId
  */
 function sameTurnApproval(toolCallId, messageId) {
@@ -426,7 +426,7 @@ function sameTurnApproval(toolCallId, messageId) {
  * @param {import('./lib/sessions.js').SessionRecord} rec
  * @param {Array<{ toolCallId: string; approved: boolean; note?: string }>} approvals
  * @param {string | null} messageId 请求原值的 assistant 消息 id——**归属判定专用**：
- *   null=「目标消息未知→放行」契约(F30/F33 设计)。F35-P2:83fb842 曾把预铸 id 传进来,
+ *   null=「目标消息未知→放行」契约( 设计)。83fb842 曾把预铸 id 传进来,
  *   「缺省」被静默翻成「判跨消息」——settleQueue 冲队列的续流不带 messageId(ai@7.0.181
  *   实测),门永不开还谎报「此前已裁决」,卡冻结直到 TTL(HEAD↔83fb842^ 对照实跑)
  * @param {string} turnMessageId 本流 start 帧 id——合并目标/记账用(与客户端消息 id 同值)
@@ -435,13 +435,13 @@ function sameTurnApproval(toolCallId, messageId) {
 async function handleApprovalContinuation(res, write, finishResponse, rec, approvals, messageId, turnMessageId) {
   const existing = /** @type {Record<string, { toolName: string }>} */ ({})
   const suppressed = new Set()
-  // F34-P3:跨消息卡单独记账——归属闸此前只拦帧回写不拦裁决,伪造/错位批次
+  // 跨消息卡单独记账——归属闸此前只拦帧回写不拦裁决,伪造/错位批次
   // (E2E 实证 message id 不在该卡归属集合的续流)能把**别条消息**挂起的写门
   // 就地放行:后端 PATCH 真实发生、tool-approval-response 漏进错误消息、
   // 真结果帧又被 suppress 吞光。suppressed 不可复用(它还含同消息拒绝卡)
   const crossTurn = new Set()
   for (const a of approvals) {
-    // F32-P2:跨消息陈卡一律不登记——登记(_toolParts)会让 _closeOpenTools 收尾给它
+    // 跨消息陈卡一律不登记——登记(_toolParts)会让 _closeOpenTools 收尾给它
     // 补 tool-output-error,原样绕过下方 sameTurnApproval 闸,SDK getToolInvocation
     // 照样 throw、整条续流挂(实跑帧序 start→tool-output-error→error→finish)。
     // 登记为 suppress:既不发 output,收尾也不补 error
@@ -461,13 +461,13 @@ async function handleApprovalContinuation(res, write, finishResponse, rec, appro
     existingTools: existing,
     suppressOutputs: suppressed,
   })
-  adapter.begin(turnMessageId) // F35-P2:合并目标=start 帧 id;归属判定用 messageId(请求原值)
+  adapter.begin(turnMessageId) // 合并目标=start 帧 id;归属判定用 messageId(请求原值)
 
   // 订阅必须先于放行门：门 resolve 后工具立即执行，tool_execution_end 不能丢
   const unsubscribe = rec.session.subscribe((ev) => adapter.onEvent(ev))
   // 本续流成为"活跃流"：同一 run 里下一个写工具门（sequential，至多再挂一个）
   // 的 approval-request 帧写本流，onPause 提前收尾本流等下一次审批。
-  // 只在通道空闲时接管（F1-P2，与 handleChat 的 onActivate 守卫同判据）：多标签页各还原
+  // 只在通道空闲时接管（与 handleChat 的 onActivate 守卫同判据）：多标签页各还原
   // 同一张批准卡时，在已裁决页重按旧卡会开一条续流——无条件抢占会把审批通道从真正盯流
   // 的页面劫走（后续 approval 帧写进旧卡页并 onPause 收尾，真流等不到卡 10 分钟自动拒）。
   // 通道被占则本续流只转发既有 run 事件，不夺审批位。
@@ -487,16 +487,16 @@ async function handleApprovalContinuation(res, write, finishResponse, rec, appro
 
   if (!rec.session.isStreaming) {
     // run 已不存在（超时回收/已中止）：没有可续流的事件源
-    // F29-P2:兄弟分支同害——超时自动拒后点击/「停止」后点旧卡/双点后到者全落
+    // 兄弟分支同害——超时自动拒后点击/「停止」后点旧卡/双点后到者全落
     // 此处(卡面自书 10min 自动拒=产品自设动线),只 fail 不回帧则 part 永冻
     // approval-responded、transport 从全部消息重组 approvals,此后新消息按陈旧
     // 续流路由、用户文本整体丢弃,刷新前不可用(真 server+桩网关实跑帧序
     // start→error→finish 无终态帧)。c9835c9 只修了 parked 分支,早退前先补帧
-    // F30-P2:跨消息的陈卡跳过——它的 part 不在本请求目标消息里，回帧必 throw
+    // 跨消息的陈卡跳过——它的 part 不在本请求目标消息里，回帧必 throw
     for (const a of approvals) {
       if (!sameTurnApproval(a.toolCallId, messageId)) continue
       write({ type: 'tool-output-denied', toolCallId: a.toolCallId })
-      adapter.markToolSettled(a.toolCallId) // F33-P2:收尾不覆写刻意终态
+      adapter.markToolSettled(a.toolCallId) // 收尾不覆写刻意终态
     }
     adapter.fail('会话已停止，无法继续执行')
     return
@@ -504,27 +504,27 @@ async function handleApprovalContinuation(res, write, finishResponse, rec, appro
 
   let anyDecided = false
   for (const a of approvals) {
-    // F34-P3:跨消息卡连门都不开——它归属别条消息,本续流无权替那边裁决
+    // 跨消息卡连门都不开——它归属别条消息,本续流无权替那边裁决
     // (放行=真实写执行+状态帧全线错位);留给归属页或 GET 重置
     if (crossTurn.has(a.toolCallId)) continue
     // 先放行门（false = 门已裁决/已超时/归属不符：忽略，run 已自行推进）——
-    // 审计与回帧都必须以放行结果为准（F2-P3）：旧卡重复点「拒绝」或自动拒后再按，
+    // 审计与回帧都必须以放行结果为准：旧卡重复点「拒绝」或自动拒后再按，
     // decideApproval 已返回 false 却先写了 deny 账，账面出现没发生过的「人拒绝了」
-    // toolName 反查必须在裁决前（F4-P2）：decideApproval 内 settle 已 pending.delete，
+    // toolName 反查必须在裁决前：decideApproval 内 settle 已 pending.delete，
     // 裁决后再 find 恒 undefined，deny 账的「对象」列永远退化成 toolCallId 前 8 位
     const metaItem = pendingItems().find((it) => it.toolCallId === a.toolCallId)
     const decided = decideApproval(a.toolCallId, a.approved, rec.id, typeof a.note === 'string' ? a.note.slice(0, 200) : undefined)
     if (!decided) {
-      // F29-P3:不可裁决的陈旧卡在循环内逐条补终态帧——终态帧只挂 !anyDecided 时,
+      // 不可裁决的陈旧卡在循环内逐条补终态帧——终态帧只挂 !anyDecided 时,
       // 混合批 [陈旧卡,新卡] 里新卡裁决成 anyDecided=true,冻结卡永远无帧、
       // 每条新请求继续混批,瘫痪固化(实跑: bogus 卡全程无 denied)。
-      // 代价同 F28-P2:他页已批准执行的卡本页显示「已拒绝」,比冻结瘫痪诚实。
-      // F30-P2:仅限归属本请求目标消息的卡——别条消息的陈卡回写 tool-output-denied
+      // 代价同 他页已批准执行的卡本页显示「已拒绝」,比冻结瘫痪诚实。
+      // 仅限归属本请求目标消息的卡——别条消息的陈卡回写 tool-output-denied
       // 会让 SDK getToolInvocation throw,连同一批里真该裁决的活卡一起掐死;
       // 跨消息陈卡留给 GET /sessions/:id 重置(本页冻结到刷新,小于全聊天死亡)
       if (sameTurnApproval(a.toolCallId, messageId)) {
         write({ type: 'tool-output-denied', toolCallId: a.toolCallId })
-        adapter.markToolSettled(a.toolCallId) // F33-P2:收尾不覆写刻意终态
+        adapter.markToolSettled(a.toolCallId) // 收尾不覆写刻意终态
       }
       continue
     }
@@ -544,14 +544,14 @@ async function handleApprovalContinuation(res, write, finishResponse, rec, appro
     write({ type: 'tool-approval-response', approvalId: a.toolCallId, approved: a.approved })
     if (!a.approved) {
       write({ type: 'tool-output-denied', toolCallId: a.toolCallId })
-      adapter.markToolSettled(a.toolCallId) // F33-P2:收尾不覆写刻意终态
+      adapter.markToolSettled(a.toolCallId) // 收尾不覆写刻意终态
     }
   }
-  // 一条都没放行＝整张卡是陈旧的（重复提交/超时后点击）：如实收尾（F3-P2）。
+  // 一条都没放行＝整张卡是陈旧的（重复提交/超时后点击）：如实收尾。
   // 继续挂着会以 observer 身份转发当前任意在飞 run——前端把另一轮的回答并进旧气泡，
   // 空闲时会话还平白多一个占审批位的死订阅。
   if (!anyDecided) {
-    // F28-P2 的终态帧补写已下沉到裁决循环与 !isStreaming 早退（F29-P2/P3:
+    //  的终态帧补写已下沉到裁决循环与 !isStreaming 早退（/P3:
     // 兄弟分支与混合批两处覆盖缺口）,此处只管如实收尾
     adapter.fail('审批已失效或此前已裁决，本续流没有可接管的事件')
     return
@@ -627,7 +627,7 @@ async function handleSessionMessages(sessionId, res) {
   // 免询白名单随历史同路回灌（header 不改消息数组的响应形状）：刷新/深链进裁决现场后
   // 「AI 正拿着免死金牌静默写」必须还能在 UI 上看见
   res.setHeader('x-auto-allow', encodeURIComponent((rec ? autoAllowedTools(sessionId) : []).join(',')))
-  // F33-P2:刷新后客户端以重编行 id(uimsg-N)续流,而账本记的是发卡流 id——
+  // 刷新后客户端以重编行 id(uimsg-N)续流,而账本记的是发卡流 id——
   // 挂起卡还原给谁看,谁就有权裁决:把本次还原行的挂起卡归属**追加**进账本
   // (旧标签页的流 id 同时保留,多页并存不误 suppress;真跨消息陈卡不受影响)
   const rows = toUIMessages(messages, rec ? pendingToolCallIds(sessionId) : new Set(), staleUnresolved)
@@ -660,7 +660,7 @@ async function handleAutoAllow(req, res) {
   // 「批准且本会话免询」= 一次性授予后续同类写的权限，必须进账：
   // 否则白名单工具的写以 confirm 档面貌混在逐条批准的条目里，事后无从区分人批过 vs AI 自动写到底
   try {
-    // F23-P3:UI 上报字段同 handleAudit 纪律截 500——原样入账让 1MB body
+    // UI 上报字段同 handleAudit 纪律截 500——原样入账让 1MB body
     // 直接进 audit.jsonl,两条即把更早的写操作账挤出 2MB 轮换窗口
     const cluster = typeof body.cluster === 'string' ? body.cluster.slice(0, 500) : ''
     auditRecord({ source: 'ui', actor: sessionId, cluster, verb: 'auto_allow', target: toolName, summary: '本会话免询授权（此后同名工具直接执行）' })
@@ -669,7 +669,7 @@ async function handleAutoAllow(req, res) {
 }
 
 /**
- * 服务端自产审计 verb（F18-P2）：这些凭证行只能由本进程写入，
+ * 服务端自产审计 verb：这些凭证行只能由本进程写入，
  * POST /audit 一律拒收。新增服务端自产 verb 时必须同步登记。
  * handover/handover_ack=交接凭证，config=设置变更，auto_allow=免询授权，
  * deny/expired=审批裁决，acked/ignored/unack=异常处置。
@@ -689,7 +689,7 @@ async function handleAudit(req, res) {
     if (typeof body[k] === 'string') entry[k] = body[k].slice(0, 500)
   }
   if (!entry.verb) throw new HttpError(400, 'verb 必填')
-  // F18-P2:UI 上报通道拉黑服务端自产 verb——handover_ack 是接班凭证的回填来源
+  // UI 上报通道拉黑服务端自产 verb——handover_ack 是接班凭证的回填来源
   // (本文件启动回填按 verb+target 查账),任何客户端 POST 同名 verb 即可伪造
   // 「已被 X 接班」:UI 层确认按钮消失,重启回填后真接班 409 永久锁死、无自愈。
   // UI 真实 verb 集=put/create/delete/patch/scale/evict/helm-*/autoAllow 展示名,
@@ -707,8 +707,8 @@ const inspectInflight = new Map()
 const recentClusters = new Map()
 /** @param {string} cluster */
 function touchRecentCluster(cluster) {
-  // F7-P3:?cluster= 是任意查询串,乱码名进 LRU 会把真集群挤出后台扫描。
-  // F8-P3:白名单曾按 DNS label 收,严过 kubecontext 实际字符集（AKS 默认 context
+  // ?cluster= 是任意查询串,乱码名进 LRU 会把真集群挤出后台扫描。
+  // 白名单曾按 DNS label 收,严过 kubecontext 实际字符集（AKS 默认 context
   // 名是含 / 的整条 RESOURCE ID、自建常见 user@prod）——改为「线上安全字符」下限:
   // 非空、≤256、无控制字符/空白/%（拼 URL 与 LRU 键均安全）
   if (typeof cluster !== 'string' || cluster.length === 0 || cluster.length > 256 || /[\x00-\x20\x7f%]/.test(cluster)) return
@@ -720,7 +720,7 @@ function touchRecentCluster(cluster) {
 }
 // 重启/换 key 重建后 recentClusters 不再清零：盘上报告出现过的集群回填扫描名单（LRU 8 封顶，最近报告优先）
 try {
-  // F18-P3:不信任盘上行序——REPORT_CAP 轮换按集群分组重写(inspect.js perCluster),
+  // 不信任盘上行序——REPORT_CAP 轮换按集群分组重写(inspect.js perCluster),
   // 文件并非全局时间序,旧「[...listReports()].reverse()」会让"首次报告最晚"的
   // 集群占住 LRU 头部,报告最活跃的集群反而第一个被挤掉(重启后停摆扫描不再叫人)。
   // 直按 generatedAt 升序 touch:最旧先 touch=最先淘汰,最新报告集群活到最后。
@@ -750,7 +750,7 @@ try {
   const scanAll = () => {
       for (const c of recentClusters.keys()) {
       if (inspectInflight.has(c)) continue
-      // 通知副作用必须另挂一条链（F4-P2）：曾把 .then(取 diff 通知).catch(()=>{}) 直接存进
+      // 通知副作用必须另挂一条链：曾把 .then(取 diff 通知).catch(()=>{}) 直接存进
       // inspectInflight——链尾值被吞成 undefined，用户手动巡检撞上在途后台扫描时
       // sendJson(res,200,undefined) 抛 ERR_INVALID_ARG_TYPE，必 502 且真实失败原因一起被抹平
       const base = inspectCluster(c, AbortSignal.timeout(90_000))
@@ -760,7 +760,7 @@ try {
           // 叫人判据按段枚举（段名唯一真源=lib/inspect.js CRIT_SECTIONS，drift.test.js 闸失配）
           const crit = (diff?.added ?? []).filter(k => CRIT_SECTIONS.some(p => String(k).startsWith(`${p}/`)))
           if (crit.length > 0) {
-            // F35-P3:落盘失败随告警点名——只读盘时 /reports 与面板分叉,值班按链接
+            // 落盘失败随告警点名——只读盘时 /reports 与面板分叉,值班按链接
             // 核对旧轮会得出「现场没这些异常」的错误结论
             const pe = /** @type {{ persistError?: string }} */ (report)?.persistError
             const peNote = pe ? `（注意：报告落盘失败，链接页可能仍是旧轮——${String(pe).slice(0, 80)}）` : ''
@@ -772,7 +772,7 @@ try {
       )
       const run = base.finally(() => inspectInflight.delete(c))
       // finally 派生链是独立 Promise：base 拒绝时 run 同样拒绝，容器 node:22 默认
-      // unhandled-rejections=throw，后台轮失败会整进程崩溃（F5-P1，F4 拆链引入的回归）。
+      // unhandled-rejections=throw，后台轮失败会整进程崩溃（拆链引入的回归）。
       // 挂空 catch 只为封顶拒绝；await 方仍从 base 语义拿到拒绝（run 值不变）。
       run.catch(() => {})
       inspectInflight.set(c, run)
@@ -808,7 +808,7 @@ try {
 async function handleInspect(req, url, res) {
   const cluster = url.searchParams.get('cluster') ?? 'default'
   touchRecentCluster(cluster)
-  // 共享 run 的超时用独立信号（F2-P3）：曾挂在发起方请求级 ac 上——注释说不让 reload
+  // 共享 run 的超时用独立信号：曾挂在发起方请求级 ac 上——注释说不让 reload
   // 连坐，却堵不住同一个 ac 的 90s 定时器：扫描已跑 80s 时他人加入，10s 后全体 502
   try {
     if (!inspectInflight.has(cluster)) {
@@ -830,7 +830,7 @@ async function handleAbort(sessionId, res) {
   const rec = registry.peek(sessionId)
   if (rec && rec.session.isStreaming) {
     await rec.session.abort()
-    // 点「停止」＝撤回排队中的下一条（F3-P2）：abort 不清队列，停止后排着的旧消息
+    // 点「停止」＝撤回排队中的下一条：abort 不清队列，停止后排着的旧消息
     // 会在下个 run 末尾复活执行
     if (rec.session.pendingMessageCount > 0) {
       try { rec.session.clearQueue() } catch { /* 同上 */ }
@@ -1077,7 +1077,7 @@ async function route(req, res) {
           // webhook URL 含 token：账上只记 host，不留全文
           try { return v ? new URL(String(v)).host : '(空)' } catch { return '(非法)' }
         }
-        // F24-P3:自由串一律截 500（auto_allow/handover 同纪律）——llmGatewayBase
+        // 自由串一律截 500（auto_allow/handover 同纪律）——llmGatewayBase
         // 等无上限键 2 条 PUT 即清空 2MB 轮换窗口内全部写账
         return String(v).slice(0, 500)
       }
@@ -1096,7 +1096,7 @@ async function route(req, res) {
         })
       }
       if (['llmGatewayBase', 'llmApiKey', 'llmModel', 'llmProviders', 'llmActiveProvider'].some(k => k in patch)) {
-        // 热重建模型目录+运行时；F41-4:失败不再吞 200——配置已落盘没错，但运行时
+        // 热重建模型目录+运行时；失败不再吞 200——配置已落盘没错，但运行时
         // 没换成功必须让设置页看见（旧 .catch(()=>{}) 是全仓唯一感知点，被吞后
         // PUT 回 200 而 AI 面继续用旧/坏运行时，用户无从知道要再存一次）
         try {
@@ -1114,7 +1114,7 @@ async function route(req, res) {
   if (req.method === 'GET' && p === '/pending') {
     const cluster = url.searchParams.get('cluster')
     const items = pendingItems().filter((it) => !cluster || it.cluster === cluster)
-    // F8-P2:字段全量下发——F7 判「前端无消费方」只查了 Fab,漏了 AiChat 乐观摘除
+    // 字段全量下发—— 判「前端无消费方」只查了 Fab,漏了 AiChat 乐观摘除
     // （toolCallId 谓词）与 InspectPage 交班 MD（sessionId 深链）;两字段本就随
     // /ai/sessions* 可见,非新增暴露面
     return sendJson(res, 200, { items })
@@ -1129,7 +1129,7 @@ async function route(req, res) {
     if (typeof body.key !== 'string' || !body.key) throw new HttpError(400, 'key 必填')
     const cluster = typeof body.cluster === 'string' ? body.cluster : 'default'
     const note = typeof body.note === 'string' ? body.note.slice(0, 200) : undefined
-    // F30-P3:落盘失败如实 500——恒 200 时 UI 弹「已忽略」但重启后处置复活，
+    // 落盘失败如实 500——恒 200 时 UI 弹「已忽略」但重启后处置复活，
     // 且下面的审计行会替一次没发生的处置背书
     if (!dispRecord({ cluster, key: body.key.slice(0, 300), state, note })) {
       throw new HttpError(500, '处置记录落盘失败（dataDir 只读/磁盘满），处置未生效')

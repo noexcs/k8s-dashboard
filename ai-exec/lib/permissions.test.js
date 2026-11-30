@@ -144,15 +144,15 @@ test('isAutoAllowedGenericRead 拦 secrets 读取、明文解码与非 GET', () 
   // 形状异常一律保守走门
   assert.equal(isAutoAllowedGenericRead('k8s_get', undefined), false)
   assert.equal(isAutoAllowedGenericRead('k8s_get', {}), false)
-  // F7-P1:WHATWG URL 发送端静默删除控制字符——`secre<LF>ts` 落地就是 secrets 段,
+  // WHATWG URL 发送端静默删除控制字符——`secre<LF>ts` 落地就是 secrets 段,
   // 判定必须先剥控制字符（与 assertClusterPath 同归一口径）,否则 confirm 档免批直通
   assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/namespaces/prod/secre\nts' }), false)
   assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/namespaces/prod/sec\trets' }), false)
   assert.equal(isAutoAllowedGenericRead('k8s_request', { method: 'GET', apiPath: '/api/v1/sec%09rets' }), false)
-  // F8-P1:# 片段发送端整体丢弃——`secrets#x` 上线就是 secrets,判定先做片段归一
+  // # 片段发送端整体丢弃——`secrets#x` 上线就是 secrets,判定先做片段归一
   assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/namespaces/prod/secrets#x' }), false)
   assert.equal(isAutoAllowedGenericRead('k8s_request', { method: 'GET', apiPath: '/api/v1/secrets#?limit=500' }), false)
-  // F9-P1:name/ns 在 execute 才拼进路径——判定必须复刻拼装,门才看得见最终路径
+  // name/ns 在 execute 才拼进路径——判定必须复刻拼装,门才看得见最终路径
   assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/namespaces/default', name: 'secrets' }), false)
   assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1', name: 'secrets' }), false)
   // name 经 encodeURIComponent 无法拼段（%2F 是字面名不是分隔符）;ns 拼装则真实
@@ -160,7 +160,7 @@ test('isAutoAllowedGenericRead 拦 secrets 读取、明文解码与非 GET', () 
   assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/pods', ns: 'secrets', name: 'web' }), false)
   // 拼装修复不误伤常规单资源读
   assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/namespaces/default/configmaps', name: 'web' }), true)
-  // F13-P2:/helm 整段免批旁路封死——GET /helm/releases?name= 回 release 全量 values/config 明文
+  // /helm 整段免批旁路封死——GET /helm/releases?name= 回 release 全量 values/config 明文
   assert.equal(isAutoAllowedGenericRead('k8s_request', { method: 'GET', apiPath: '/helm/releases?name=web&namespace=prod' }), false)
   assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/helm/releases' }), false)
   assert.equal(isAutoAllowedGenericRead('k8s_get', { apiPath: '/api/v1/pods', ns: 'default' }), true)
@@ -275,8 +275,8 @@ test('autoAllow：授权后同名工具免批，他名仍走门；档位清空',
     notify: () => {}, onPause: undefined,
   })
   assert.equal(pass.ok, true) // 同名直接放行，不发审批帧
-  // F10/F11:autoAllow 名单命中后,Secret 目标仍走门——判据按工具真实参数形态
-  // （patch_resource 是 kind+ns+name,无 apiPath;F10 首版用 apiPath 用例属假阳）
+  // /autoAllow 名单命中后,Secret 目标仍走门——判据按工具真实参数形态
+  // （patch_resource 是 kind+ns+name,无 apiPath; 首版用 apiPath 用例属假阳）
   allowToolForSession('saa', 'patch_resource')
   const drySec = gateWriteTool('patch_resource', {
     mode: 'confirm', sessionId: 'saa', toolCallId: 'g-sec', input: { apiVersion: 'v1', kind: 'Secret', ns: 'prod', name: 's1', patch: { data: {} }, dryRun: true }, signal: undefined,
@@ -290,12 +290,12 @@ test('autoAllow：授权后同名工具免批，他名仍走门；档位清空',
     notify: () => {}, onPause: undefined,
   })
   assert.equal(dryCm.ok, true)
-  // F11-P1 直测判据：kind 型与 yaml 型 Secret 目标不得命中只读子动作免批
+  //  直测判据：kind 型与 yaml 型 Secret 目标不得命中只读子动作免批
   assert.equal(readOnlySubAction('patch_resource', { kind: 'Secret', ns: 'prod', name: 's1', dryRun: true }), null)
   assert.equal(readOnlySubAction('delete_resource', { kind: 'Secret', ns: 'prod', name: 's1', dryRun: true }), null)
   assert.equal(readOnlySubAction('apply_yaml', { yaml: 'apiVersion: v1\nkind: Secret\nmetadata:\n  name: s1', dryRun: true }), null)
   assert.equal(readOnlySubAction('apply_yaml', { yaml: 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: c1', dryRun: true }), 'dryRun')
-  // F13-P2:YAML 全书写形态等价类(冒号前空格/JSON 流式/引号键)
+  // YAML 全书写形态等价类(冒号前空格/JSON 流式/引号键)
   assert.equal(readOnlySubAction('apply_yaml', { yaml: '{"kind": "Secret", "metadata": {"name": "s1"}}', dryRun: true }), null)
   assert.equal(readOnlySubAction('apply_yaml', { yaml: '{"kind":"Secret"}', dryRun: true }), null)
   assert.equal(readOnlySubAction('apply_yaml', { yaml: 'kind : Secret', dryRun: true }), null)
@@ -305,7 +305,7 @@ test('autoAllow：授权后同名工具免批，他名仍走门；档位清空',
   assert.equal(readOnlySubAction('patch_resource', { kind: 'Deployment', ns: 'prod', name: 'web', dryRun: true }), 'dryRun')
   assert.equal(decideApproval('g1', false, 'saa'), true) // 他名仍进待批准队列
   assert.equal((await pg).ok, false)
-  // F14-P2:免询名单入路同样不得放行 /helm——smart 门（isAutoAllowedGenericRead）
+  // 免询名单入路同样不得放行 /helm——smart 门（isAutoAllowedGenericRead）
   // 拦下后落 gate，autoAllow 逐次复查曾不含 /helm，PoC 实跑把 release values/config
   // 明文免批复活（「敏感面永不进名单」契约违背）。独立会话 id：不污染 saa 名单断言
   allowToolForSession('helm-gate', 'k8s_get')

@@ -28,12 +28,12 @@ jobs:
 
       - name: Design tokens
         working-directory: web
-        # F42-P3:parity/adapter 取值闸此前只在文档承诺、任何 CI 都不跑——改值可无闸合并
+        # parity/adapter 取值闸此前只在文档承诺、任何 CI 都不跑——改值可无闸合并
         run: npm run tokens:test
 
       - name: Lint
         working-directory: web
-        # F42-P3:与 ai-exec.yml 口径对齐（error 级已清零；warning 不挡）
+        # 与 ai-exec.yml 口径对齐（error 级已清零；warning 不挡）
         run: npm run lint
 
       - name: Test
@@ -41,7 +41,7 @@ jobs:
         run: npm test
 
   image:
-    # F42-P3:镜像构建链冒烟——Dockerfile.local 复制面/前端产物/ai-exec 排除面此前零覆盖
+    # 镜像构建链冒烟——Dockerfile.local 复制面/前端产物/ai-exec 排除面此前零覆盖
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -50,12 +50,12 @@ jobs:
         run: docker build -f Dockerfile.local -t k8s-dash:ci .
 
       - name: Build release image (digest-pinned bases)
-        # F42Infra 复核 P3:发布 Dockerfile 的钉版 base(alpine:3.24.4/golang:1.27.3/
+        # 发布 Dockerfile 的钉版 base(alpine:3.24.4/golang:1.27.3/
         # node:22)tag+digest 此前无任何验证方,CI 有网即成事实闸
         run: docker build -f Dockerfile -t k8s-dash:rel .
 
       - name: Assert image contents
-        # F42Infra 三轮残余 P3 当场补:断言对两 tag 循环——rel 不止「建得成」,
+        # 断言对两 tag 循环——rel 不止「建得成」,
         # 运行面 node ≥ ai-exec engines(22.19)也成事实闸(Dockerfile:69 注释的
         # apk nodejs 版本断言由 CI 验证);awk 单独成段避 shell 引号嵌套
         run: |

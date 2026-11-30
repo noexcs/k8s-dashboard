@@ -107,8 +107,8 @@ function homeDispKeys(o: WorkloadRow): string[] {
   const ns = o.metadata.namespace ?? ''
   if (o.kind === 'Job') {
     const keys = [`running-jobs/${ns}/Job/${o.metadata.name}`, `failed-jobs/${ns}/Job/${o.metadata.name}`]
-    // CronJob 派生 Job:服务端键已归一为 owner 名(F4),前端不同步则巡检认领过的键首页永不命中。
-    // F5-P2:曾推的 `<owner>/<instance>` 前缀键生产端已不存在(死键),改推 owner 名同构键
+    // CronJob 派生 Job:服务端键已归一为 owner 名,前端不同步则巡检认领过的键首页永不命中。
+    // 曾推的 `<owner>/<instance>` 前缀键生产端已不存在(死键),改推 owner 名同构键
     const owner = (o.metadata.ownerReferences ?? []).find(r => r.kind === 'CronJob')
     if (owner) keys.push(`running-jobs/${ns}/Job/${owner.name}`, `failed-jobs/${ns}/Job/${owner.name}`)
     return keys
@@ -328,7 +328,7 @@ export function DashboardPage() {
 
   const metrics = useQuery({
     queryKey: ['dashboard', c, 'metrics'],
-    // F20-P3:改用 client.listMetrics(仅 404 才回退 v1beta1)——本地无条件 catch
+    // 改用 client.listMetrics(仅 404 才回退 v1beta1)——本地无条件 catch
     // 回退让 metrics-server 失联集群双份请求,且真实死因(v1 的 401/503)被
     // v1beta1 的错误覆盖;与 NodeDetailPage 等其余消费方同闸(质量审计同口径)
     queryFn: () => listMetrics<MetricNode>(c, 'nodes'),
@@ -396,7 +396,7 @@ export function DashboardPage() {
             desiredN = desired
             readyN = rdy
             ready = `${rdy}/${desired}`
-            // F14-P3:0/0 不判绿——与列表页 registry readyRatio 的 total>0 守卫同口径
+            // 0/0 不判绿——与列表页 registry readyRatio 的 total>0 守卫同口径
             // (两页同色纪律):无匹配节点的 DaemonSet 首页绿/列表页琥珀曾是口径分裂
             readyOk = desired > 0 && rdy >= desired
           } else {
@@ -823,7 +823,7 @@ export function DashboardPage() {
           <ClusterTrendChart
             samples={hist}
             loading={histLoading}
-            // F20-P3:summary 永久失败(403 等)时旧式 error 恒 undefined——趋势卡
+            // summary 永久失败(403 等)时旧式 error 恒 undefined——趋势卡
             // 无限「采样中」,与同页「读不到=–」口径相悖;summary 死因如实上传
             error={metrics.isError ? t('sys:metricsFailed') : summary.isError ? tf('sys:loadFailed', { msg: errMsg(summary.error) }) : undefined}
           />
@@ -930,7 +930,7 @@ function RecentChangesCard({ cluster }: { cluster: string }) {
           <div className="px-3 py-3 text-sm text-muted-foreground">{t('dash:changesEmpty')}</div>
         )}
         {rows.map(rw => {
-          // F26-P3:F25 的 verb 归一只落在审计页,首页「最近改动」卡仍对历史
+          //  的 verb 归一只落在审计页,首页「最近改动」卡仍对历史
           // helm-连字符账显残串+漏破坏性上色——两卡共用同一字典就必须共用归一
           const e = rw.verb ? { ...rw, verb: normVerbOf(rw.verb) } : rw
           const verb = Object.hasOwn(VERB_LABELS, e.verb ?? '') ? t(VERB_LABELS[e.verb ?? '']) : e.verb
