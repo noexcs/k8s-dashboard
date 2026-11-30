@@ -50,7 +50,7 @@ require (
 	gopkg.in/yaml.v2 v2.4.0
 	k8s.io/klog/v2 v2.140.0
 	k8s.io/streaming v0.37.3
-	sigs.k8s.io/cluster-inventory-api v0.2.0
+	sigs.k8s.io/cluster-inventory-api v0.1.3
 )
 
 require (
