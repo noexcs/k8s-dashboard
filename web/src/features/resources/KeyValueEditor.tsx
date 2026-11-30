@@ -190,7 +190,10 @@ function buildBody(
   if (kind === 'ConfigMap') {
     // data 由表单完全表达：有行或原本就有 data（表达「清空」意图）才写；stringData 从不写
     // F23-P3:只读的 CR 值原样合回(键不覆盖用户编辑行),否则编辑保存即丢行
-    for (const r of roData) if (!(r.key in data)) data[r.key] = r.raw
+    // F24-P2:裸 in 命中 Object.prototype——键名恰为 constructor/toString 等的
+    // CR 值行合回被跳过,PUT 整体替换=该键静默删除(比原缺陷更重);hasOwn 同
+    // ca9cf7f format.ts 堵 '1constructor' 的纪律
+    for (const r of roData) if (!Object.hasOwn(data, r.key)) data[r.key] = r.raw
     if (editable.length > 0 || base.data !== undefined || roData.length > 0) body.data = data
     else delete body.data
     delete body.stringData
