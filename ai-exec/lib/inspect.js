@@ -94,17 +94,21 @@ export async function buildClusterReport(cluster, signal) {
   // 「已恢复」、下轮恢复再计「新增」触发 webhook 假叫修。degradedSections 与
   // truncatedSections 同型随报告落盘,diff 两侧据此排除。
   /** @type {{ [dim: string]: string[] }} */
+  // F20-P1:键=attemptAll 的 label 实值(deployments/statefulsets/…非变量名)——
+  // 曾用变量名 deps/sts/ds/cron/quotas/secrets 作键,`?? []` 把 6/10 维度的降级
+  // 静默吞掉,unready-workloads(最大段/唯一 CRIT)三个来源维全部零保护、
+  // 假恢复/假叫修实测复现。label 改动必须同步此表(单一真源)。
   const DIM_SECTIONS = {
-    deps: ['unready-workloads'],
-    sts: ['unready-workloads'],
-    ds: ['unready-workloads'],
+    deployments: ['unready-workloads'],
+    statefulsets: ['unready-workloads'],
+    daemonsets: ['unready-workloads'],
     jobs: ['failed-jobs', 'running-jobs'],
-    cron: ['suspended-crons'],
+    cronjobs: ['suspended-crons'],
     pods: ['abnormal-pods'], // F19-P2:running-jobs 纯由 jobs 数据计算(inspect.js runningJobsAll),不吃 pods——曾挂 pods 使数据完好的段被双向假报
     nodes: ['node-issues'],
     events: ['warning-events'],
-    quotas: ['quota-pressure'],
-    secrets: ['tls-certs-expiring'],
+    resourcequotas: ['quota-pressure'],
+    'tls-secrets': ['tls-certs-expiring'],
   }
   /** @type {Set<string>} */
   const degraded = new Set()
@@ -350,6 +354,12 @@ function diffWithLast(/** @type {any} */ report) {
   let hasPrev = false
   /** @type {string|null} */
   let prevGeneratedAt = null
+  // F20-P2:提到循环外供 added 侧共用——上一份的降级段基线残缺(entries 必空),
+  // 其键不得参与「新增」判定,否则恢复轮把从未消失的存量报成新增:
+  // webhook 第二次假叫修 + 前端「复发」角标作废处置(recurKeys=added∩已处置)。
+  // 代价与 resolved 侧同型:降级窗口内该段真新增保守一轮不叫人(宁保守不漏报)。
+  /** @type {Set<string>} */
+  let prevDeg = new Set()
   for (let i = lines.length - 1; i >= 0; i--) {
     try {
       const prev = JSON.parse(lines[i] ?? '')
@@ -358,7 +368,7 @@ function diffWithLast(/** @type {any} */ report) {
       hasPrev = true
       prevGeneratedAt = prev.generatedAt ?? null
       // F18-P2:上一份的降级段不参与 resolved（读不到≠恢复了）
-      const prevDeg = new Set(prev.degradedSections ?? [])
+      prevDeg = new Set(prev.degradedSections ?? [])
       prevKeys = new Set((prev.findings ?? []).filter((/** @type {any} */ f) => !prevDeg.has(f.id)).flatMap((/** @type {any} */ f) => f.entries.map((/** @type {any} */ e) => findingKey(f, e))))
       break
     } catch { /* 半行跳过 */ }
@@ -369,11 +379,12 @@ function diffWithLast(/** @type {any} */ report) {
   // 必须直接挡在 resolved 外:上轮存量不许因本轮 429 判「恢复」,否则恢复轮再计
   // added 触发 webhook,同键每轮假叫人（假恢复→假叫修链路）
   const inNowDeg = (/** @type {string} */ k) => [...nowDeg].some((/** @type {string} */ d) => k.startsWith(`${d}/`))
+  const inPrevDeg = (/** @type {string} */ k) => [...prevDeg].some((/** @type {string} */ d) => k.startsWith(`${d}/`))
   // prevGeneratedAt：「疑似关联变更」归因下界——只有两次巡检之间的写才可能是恢复原因
   return {
     hasPrev,
     prevGeneratedAt,
-    added: [...nowKeys].filter((k) => !prevKeys.has(k)),
+    added: [...nowKeys].filter((k) => !prevKeys.has(k) && !inPrevDeg(k)),
     resolved: [...prevKeys].filter((k) => !nowKeys.has(k) && !inNowDeg(k)),
   }
 }
