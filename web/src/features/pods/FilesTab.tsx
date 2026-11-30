@@ -217,7 +217,10 @@ export function FilesTab({
       const payload = b64.slice(b64.indexOf(',') + 1) // 去 data:...;base64, 前缀
       const handle = await execPod(cluster, ns, pod, container, {
         tty: false,
-        command: ['sh', '-c', `head -c ${payload.length} | base64 -d > ${q(tmp)} && mv ${q(tmp)} ${q(target)}`],
+        // F13-P2:发送途中关页 → WS 关 → 容器 stdin 提前 EOF,`head -c N` 截断
+        // 退码仍 0、mv 照做——截断文件以真名落盘且前端 exit 0 谎报「上传成功」。
+        // mv 前置字节数校验:截断/0 字节 tmp 永不得顶替目标
+        command: ['sh', '-c', `head -c ${payload.length} | base64 -d > ${q(tmp)} && [ "$(wc -c < ${q(tmp)})" -eq ${payload.length} ] && mv ${q(tmp)} ${q(target)}`],
       })
       // execPod 在途时切了页：cleanup 已跑完，这里再存的 handle 没人 close、后续
       // setState 全部落空（F3-P3）——立即关闭并放弃本次上传

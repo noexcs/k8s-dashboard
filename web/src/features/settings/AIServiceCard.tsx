@@ -225,6 +225,9 @@ export function AIServiceCard() {
   const clearNewProbe = () => {
     // F9-P3:清槽同时推进代际号——慢探测在途时取消/保存,晚到结果不得盖回重开的空表单
     probeGenRef.current.new = (probeGenRef.current.new ?? 0) + 1
+    // F13-P3:sig 同步作废——只清结果不清 sig,重开表单填同址网关会被去重闸永久静默
+    // (闭包事件期调用,probeSigRef 彼时已初始化,无 TDZ)
+    probeSigRef.current = ''
     setPTests(m => {
       if (!m.new) return m
       const { new: _omit, ...rest } = m

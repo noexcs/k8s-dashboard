@@ -43,6 +43,7 @@ export function LogsView(props: {
   const [ended, setEnded] = useState(false)
   const [stick, setStick] = useState(true)
   const containerRef = useRef<HTMLDivElement>(null)
+  const bufRef = useRef('')
   const filterInputRef = useRef<HTMLInputElement>(null)
 
   const toggleFollow = () => {
@@ -60,14 +61,16 @@ export function LogsView(props: {
     setError(null)
     setLines([])
     const ac = new AbortController()
-    let buf = ''
+    // F13-P3:残段入 ref——曾为 effect 闭包 let,「清空」按钮只清 setLines,闭包 buf
+    // 存活,下一 chunk 到达即把清空前的旧行尾巴补全成清空后的首行
+    bufRef.current = ''
 
     const append = (text: string) => {
-      buf += text
-      const nl = buf.lastIndexOf('\n')
+      bufRef.current += text
+      const nl = bufRef.current.lastIndexOf('\n')
       if (nl < 0) return
-      const chunk = buf.slice(0, nl + 1)
-      buf = buf.slice(nl + 1)
+      const chunk = bufRef.current.slice(0, nl + 1)
+      bufRef.current = bufRef.current.slice(nl + 1)
       // 只丢 chunk 尾部残段（下一条 delta 会补全），不 filter(Boolean)——日志里的
       // 真实空行必须保留（kubectl logs/Headlamp 口径，堆栈与 YAML 的排版依赖空行）
       const parts = chunk.split('\n')
@@ -94,7 +97,7 @@ export function LogsView(props: {
         // ——不处理则 following 仍 true,UI 谎报跟随中,值班读成「容器没有新日志」。
         // 如实收尾:末行残段落账(W6)、跟随转关(一次点击即可续流)、给出结束说明
         if (!ac.signal.aborted && following && !previous) {
-          if (buf) append(buf + '\n')
+          if (bufRef.current) append(bufRef.current + '\n')
           setFollowing(false)
           setEnded(true)
         }
@@ -222,6 +225,7 @@ export function LogsView(props: {
           onClick={() => {
             setLines([])
             setError(null)
+            bufRef.current = ''
           }}
         >
           <Trash2 className="size-3.5" />

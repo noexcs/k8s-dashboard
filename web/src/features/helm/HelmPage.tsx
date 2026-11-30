@@ -418,6 +418,9 @@ function HelmDetailPage({ cluster, ns, name }: { cluster: string; ns: string; na
         toast.error(tf('sys:uninstallFailed', { msg: s.message ?? t('sys:unknownError') }))
       }
     } catch (e) {
+      // F9-P3 补 deps 后切集群 cleanup 会 abort 在途轮询——同实例复用时 catch 续体
+      // 跑在新页面(mounted 已回 true),内部 AbortError 不得以红 toast 贴新页面
+      if (e instanceof DOMException && e.name === 'AbortError') return
       if (!mounted.current) return
       toast.error(e instanceof Error ? e.message : String(e))
     } finally {
@@ -443,6 +446,7 @@ function HelmDetailPage({ cluster, ns, name }: { cluster: string; ns: string; na
         toast.error(tf('sys:rollbackFailed', { msg: s.message ?? t('sys:unknownError') }))
       }
     } catch (e) {
+      if (e instanceof DOMException && e.name === 'AbortError') return
       if (!mounted.current) return
       toast.error(e instanceof Error ? e.message : String(e))
     } finally {
