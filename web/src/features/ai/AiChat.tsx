@@ -121,10 +121,6 @@ export interface AiChatProps {
 /** 权限选择持久化 key（跨刷新记忆；默认 confirm） */
 const PERMISSION_STORAGE_KEY = 'k8s-ai-permission'
 
-/** 简单模式持久化 key（M6 人话层；默认开：第 1 轮新手 persona 被术语墙挡住是主要缺陷，
- *  关掉后行为与旧版完全一致） */
-const SIMPLE_STORAGE_KEY = 'k8s-ai-simple'
-
 /** 同集群全局单活动会话（round-4 M2）：AiChat 有两个挂载点（/ai 整页 + Fab dock），
  *  Fab 在 /ai 页被卸载、URL ?session= 又随任意菜单导航丢 query——去一趟别的页面回来
  *  面板变新会话，多轮上下文只能从历史里捞（persona M2 实录）。把「本集群最后活跃的
@@ -159,7 +155,7 @@ function splitInjected(text: string, tFn: (key: string) => string) {
   return { header: lines.slice(0, i), body: lines.slice(i, j).join('\n'), tail: lines.slice(j) }
 }
 
-/** 用户消息气泡：正文 + 注入行折叠附注（时间锚/资源上下文/简单模式后缀，默认收起）。
+/** 用户消息气泡：正文 + 注入行折叠附注（时间锚/资源上下文/回答要求后缀，默认收起）。
  *  附件块（send() 拼进正文的 50KB 文本）拆成附件卡，防气泡被文件内容撑爆。 */
 function UserBubbleText({ text, dimmed = false }: { text: string; dimmed?: boolean }) {
   const t = useT()
@@ -230,13 +226,6 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
   useEffect(() => {
     writeLs(PERMISSION_STORAGE_KEY, permission)
   }, [permission])
-
-  // M6 简单模式：开启时发送前给用户消息追加「回答要求」指令后缀（人话层），
-  // 后缀随消息上行、在气泡折叠附注里可见；关闭 = 与旧版行为完全一致
-  const [simple, setSimple] = useState(() => readLs(SIMPLE_STORAGE_KEY) !== '0')
-  useEffect(() => {
-    writeLs(SIMPLE_STORAGE_KEY, simple ? '1' : '0')
-  }, [simple])
 
   // 会话：state + URL query ?session= 双向同步（跨设备续聊链接）；另落 per-cluster
   // localStorage（M2 全局单活动会话，见 activeSessionKey 注释）
@@ -436,7 +425,8 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
   // 上下文注入（诚实可见，非隐藏 system 注入；气泡折叠附注回显，上下文条 ✕ 忽略后不再拼接）：
   // - 自动上下文头 = [当前时间] 行（M7：每次发送现取 new Date()，修时间锚缺失的「昨天」幻觉）
   //   + 资源引用行（详情路由激活时）
-  // - 简单模式开启时尾行追加「回答要求」指令后缀（M6，气泡正文不显示、折叠附注可见）
+  // - 每条消息尾行固定追加「回答要求」指令后缀（面向运维人员的作答纪律，见 ai:answerSuffix；
+  //   气泡正文不显示、折叠附注可见——诚实可见原则不变）
   const send = (raw: string, files: PromptInputFile[]) => {
     const text = raw.trim()
     if (!text || busy || restoring || !aiReady) return
@@ -452,7 +442,7 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
           ? tf('ai:attachmentContent', { name: f.name, content: f.content })
           : tf('ai:attachmentBinary', { name: f.name })
     }
-    if (simple) full += '\n' + tf('ai:simpleSuffix')
+    full += '\n' + tf('ai:answerSuffix')
     void sendMessage({ text: full })
   }
 
@@ -536,21 +526,6 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
               {/* 本地 Provider：应用无全局 TooltipProvider（同 GatedButton 约定），缺失即崩 */}
               <TooltipProvider delayDuration={300}>
               {headerExtra}
-              {/* M6 简单模式开关：按下态=开启（影响之后发送的消息），tooltip 说明它到底改什么 */}
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant={simple ? 'secondary' : 'ghost'}
-                    size="xs"
-                    className="h-8 px-2 text-xs"
-                    aria-pressed={simple}
-                    onClick={() => setSimple(v => !v)}
-                  >
-                    {t('ai:simpleMode')}
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent className="max-w-64">{t('ai:simpleModeHint')}</TooltipContent>
-              </Tooltip>
               {/* 历史会话：打开即查列表，点选恢复；Tooltip 补齐裸图标发现性 */}
               <Tooltip>
                 <TooltipTrigger asChild>

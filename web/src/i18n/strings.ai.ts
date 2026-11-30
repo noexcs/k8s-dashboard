@@ -216,20 +216,14 @@ export const STRINGS_AI: Record<string, Entry> = {
   'ai:rawParamsHide': { zh: '收起原始参数', en: 'Hide raw parameters' },
   'ai:deny': { zh: '拒绝', en: 'Deny' },
   'ai:approve': { zh: '批准执行', en: 'Approve & run' },
-  // ---- M6 简单模式（人话层）----
-  'ai:simpleMode': { zh: '简单模式', en: 'Plain mode' },
-  'ai:simpleModeHint': {
-    zh: '开启后 AI 用外行能懂的话回答：术语首次出现附一句解释、少用表格。只影响之后发送的消息。',
-    en: 'When on, the AI answers in plain language: jargon explained in one sentence on first use, fewer tables. Applies to messages sent after the toggle.',
-  },
-  // 发送时追加到用户消息尾行的指令后缀；方括号前缀固定（气泡折叠附注按 [回答要求]/[Answer style] 识别回显）。
-  // 新手C：补口径纪律——新手会把「没查到」听成「没发生」、把 A 页结论套到 B 页，
-  // 要求在结论口径上收口（只改拼接文案，不改前端逻辑）
-  // r7 新手C：补归因纪律——审计来源栏全是会话号，「有人把服务器锁了」式开场会把外行
-  // 引去报错人；来源表述必须区分面板内批准 vs 面板外操作，只有会话号时不许指认到人
-  'ai:simpleSuffix': {
-    zh: '[回答要求] 请用外行能懂的话回答，术语首次出现时附一句解释，少用表格。全程中文，包括你的分析过程；不主动推销下一步操作，除非我问。结论必须注明查证范围（看过哪些页面/时间段）；没查到的不要断言未发生；不同页面、不同时点的结果可能不同，遇到冲突先对齐来源再下结论。描述变更来源时区分「通过本面板发起并批准」与「命令行等面板外操作」；审计记录只有会话号、没有人名时，直说对不到具体人；不要用「有人乱改/有人锁了机器」这类先定罪的开场。',
-    en: '[Answer style] Answer in plain, non-jargon language; explain each technical term in one sentence on first use; avoid tables. Write entirely in Chinese, including your analysis; do not pitch next steps unless I ask. Every conclusion must state what was actually checked (which pages / time range); never assert something did not happen just because it was not found; results may differ across pages or moments — reconcile the sources before concluding. When describing who changed what, distinguish "initiated and approved through this panel" from "out-of-panel actions such as the command line"; if the audit trail shows only a session id and no name, say plainly it cannot be matched to a person; never open with accusations like "someone messed with it / someone locked the machine".',
+  // ---- 作答要求（每条消息尾行固定注入；目标用户=运维人员）----
+  // 原「简单模式」人话层已随产品定位调整移除（外行比喻/术语配解释）；诚实纪律保留——
+  // 查证范围/「没查到≠没发生」/归因区分（面板内批准 vs 面板外操作）/不定罪开场，
+  // 这些是审计轮验证过的防误导条款，对运维同样成立。前缀固定 [回答要求]/[Answer style]
+  // （气泡折叠附注按此前缀识别回显，见 AiChat.tsx splitInjected）
+  'ai:answerSuffix': {
+    zh: '[回答要求] 面向熟悉 K8S 的运维人员作答：直接使用标准术语与资源名原文，不比喻、不附名词解释；结论先行、依据随后，需要动手时给出具体命令或面板操作路径。不主动推销下一步操作，除非我问。结论必须注明查证范围（查了哪些资源/时间段/快照时刻）；没查到的不要断言未发生；不同来源、不同时点的结果可能不同，冲突时先对齐再下结论。描述变更来源时区分「通过本面板发起并批准」与「命令行等面板外操作」；审计记录只有会话号、没有人名时，直说对不到具体人；不要用「有人乱改/有人锁了机器」这类先定罪的表述。',
+    en: '[Answer style] Answer for a K8S-familiar operator: use standard terms and raw resource names, no metaphors or jargon glosses; lead with the conclusion, evidence after, and when action is needed give the exact command or panel path. Do not pitch next steps unless I ask. Every conclusion must state its evidence scope (which resources / time range / snapshot moment checked); never assert something did not happen just because it was not found; results may differ across sources or moments — reconcile before concluding. When describing who changed what, distinguish "initiated and approved through this panel" from "out-of-panel actions such as the command line"; if the audit trail shows only a session id and no name, say plainly it cannot be matched to a person; never frame findings as accusations like "someone messed with it / locked the server".',
   },
   // busy 态输入区提示：流式期 Enter 不发送（回车会被提交守卫吞掉，提示必须变字说明原因）
   'ai:busyInputHint': {
