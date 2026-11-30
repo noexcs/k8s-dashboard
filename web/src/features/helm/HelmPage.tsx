@@ -261,9 +261,9 @@ function HelmListPage({ cluster }: { cluster: string }) {
             key={`${r.namespace}/${r.name}`}
             role="button"
             tabIndex={0}
-            onClick={() => navigate(`/c/${cluster}/helm/${r.namespace}/${r.name}`)}
+            onClick={() => navigate(`/c/${encodeURIComponent(cluster ?? '')}/helm/${encodeURIComponent(r.namespace)}/${encodeURIComponent(r.name)}`)}
             onKeyDown={e => {
-              if (e.key === 'Enter') navigate(`/c/${cluster}/helm/${r.namespace}/${r.name}`)
+              if (e.key === 'Enter') navigate(`/c/${encodeURIComponent(cluster ?? '')}/helm/${encodeURIComponent(r.namespace)}/${encodeURIComponent(r.name)}`)
             }}
             className={cn('grid cursor-pointer', REL_COLS, LIST_GRID_ROW, 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40')}
           >
@@ -393,7 +393,7 @@ function HelmDetailPage({ cluster, ns, name }: { cluster: string; ns: string; na
           <Button variant="outline" onClick={() => void refetch()}>
             {t('sys:retry')}
           </Button>
-          <Button onClick={() => navigate(`/c/${cluster}/helm`)}>
+          <Button onClick={() => navigate(`/c/${encodeURIComponent(cluster ?? '')}/helm`)}>
             {t('sys:backToList')}
           </Button>
         </div>
@@ -413,7 +413,7 @@ function HelmDetailPage({ cluster, ns, name }: { cluster: string; ns: string; na
       if (s.status === 'success') {
         toast.success(tf('sys:uninstalled', { name }))
         refreshAll()
-        navigate(`/c/${cluster}/helm`)
+        navigate(`/c/${encodeURIComponent(cluster ?? '')}/helm`)
       } else {
         toast.error(tf('sys:uninstallFailed', { msg: s.message ?? t('sys:unknownError') }))
       }
@@ -465,7 +465,7 @@ function HelmDetailPage({ cluster, ns, name }: { cluster: string; ns: string; na
           variant="ghost"
           size="icon"
           className="shrink-0"
-          onClick={() => navigate(`/c/${cluster}/helm`)}
+          onClick={() => navigate(`/c/${encodeURIComponent(cluster ?? '')}/helm`)}
           title={t('sys:backToList')}
         >
           <ChevronLeft className="size-4" />

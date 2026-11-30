@@ -110,9 +110,9 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
           ? [{ key: 'crd', label: 'ui:customResources', items: crds.map(def => ({ to: listRoute(def, c), Icon: kindIconFor(def), label: def.label, hidden: nav.hidden.has(def.kind) })) }]
           : []
       const items: NavRow[] = sectionItems(section).map(def => ({
-        to: def.dedicated ? `/c/${c}/${def.dedicated}` : listRoute(def, c),
+        to: def.dedicated ? `/c/${encodeURIComponent(c)}/${def.dedicated}` : listRoute(def, c),
         // dedicated 资源的 ns 内列表/详情（/c/:c/ns/:ns/pods[:pod]）也高亮
-        re: def.dedicated ? new RegExp(`^/c/${c}/ns/[^/]+/${def.dedicated}(/[^/]+)?$`) : undefined,
+        re: def.dedicated ? new RegExp(`^/c/${encodeURIComponent(c)}/ns/[^/]+/${def.dedicated}(/[^/]+)?$`) : undefined,
         Icon: kindIconFor(def),
         label: def.label,
         hidden: nav.hidden.has(def.kind),
@@ -130,7 +130,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
               asChild
               className="data-[slot=sidebar-menu-button]:p-1.5!"
             >
-              <Link to={`/c/${c}`}>
+              <Link to={`/c/${encodeURIComponent(c)}`}>
                 <Boxes className="size-5!" />
                 <span className="text-base font-semibold">K8S Dashboard</span>
               </Link>
@@ -149,7 +149,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         <div className="flex flex-col gap-2 px-1">
           <ClusterSwitcher />
           <NavLink
-            to={`/c/${c}/settings`}
+            to={`/c/${encodeURIComponent(c)}/settings`}
             aria-label={t('ui:settings')}
             className="flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-sidebar-border px-2 text-sm text-sidebar-foreground/80 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
           >

@@ -267,7 +267,7 @@ export function InspectPage() {
   const [saving, setSaving] = useState(false)
   const buildMd = async (): Promise<{ md: string; winLabel: string } | null> => {
     if (!report) return null
-    const base = `${location.origin}/c/${cluster}`
+    const base = `${location.origin}/c/${encodeURIComponent(cluster ?? '')}`
     // 窗口独立取数，不蹭 diff 归因查询（那只有 ~30 分钟，对 8 小时班次谎报完整）
     const winSince =
       exportWin === 'scan'
@@ -1028,7 +1028,7 @@ function DiffList({ keys, cluster, audit, generatedAt, prevGeneratedAt, dispKeys
               </span>
               {rel && (
                 <NavLink
-                  to={`/c/${encodeURIComponent(cluster)}/audit`}
+                  to={`/c/${encodeURIComponent(cluster ?? '')}/audit`}
                   className="block truncate text-[11px] text-muted-foreground hover:underline"
                   title={rel.ts ? `${rel.verb ?? ''} @ ${shortTime(rel.ts)}` : rel.verb ?? ''}
                 >

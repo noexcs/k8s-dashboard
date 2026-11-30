@@ -100,7 +100,7 @@ export function PodsListPage() {
   // ns 单一来源=路由参数（通用列表页同式）：选择器只 navigate 到带 ns 的 Pods 列表路由
   //（watch 随之按该 ns 收敛），页面不再存第二份页内 ns；带 ns 时选择器即换 ns/回全部出口
   const pickNs = (next: string | null) =>
-    navigate(next ? `/c/${cluster}/ns/${next}/pods` : `/c/${cluster}/pods`)
+    navigate(next ? `/c/${encodeURIComponent(cluster ?? '')}/ns/${encodeURIComponent(next ?? '')}/pods` : `/c/${encodeURIComponent(cluster ?? '')}/pods`)
   // 失效深链落地提示（App.tsx 通配符重定向时拼 ?lost=1）：本页就是通配符的落地页，
   // 不接这个参数用户只会看到地址被悄悄换掉。关闭即去参
   const lost = searchParams.get('lost') === '1'
@@ -110,7 +110,7 @@ export function PodsListPage() {
     setSearchParams(next, { replace: true })
   }
   // Pod 详情路由：名称格链接（键盘/Cmd-点）与行点击共用
-  const podHref = (p: Pod) => `/c/${cluster!}/ns/${p.metadata.namespace}/pods/${p.metadata.name}`
+  const podHref = (p: Pod) => `/c/${encodeURIComponent(cluster! ?? '')}/ns/${encodeURIComponent(p.metadata.namespace ?? '')}/pods/${encodeURIComponent(p.metadata.name)}`
 
   // 行级删除：与详情页/通用详情同一套原语（deleteObject + 确认框 + toast），全页一个对话框实例
   const checks = useMemo<PermissionCheck[]>(

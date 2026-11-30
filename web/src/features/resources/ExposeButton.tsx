@@ -78,7 +78,7 @@ export function ExposeButton({
           name={name}
           onCreated={() => {
             setExposeOpen(false)
-            navigate(`/c/${cluster}/r/Service/${ns}/${name}`)
+            navigate(`/c/${cluster}/r/Service/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`)
           }}
         />
       )}

@@ -113,6 +113,9 @@ export function useWatch<T extends K8sObject>(opts: Opts<T>): WatchState<T> {
     rafRef.current = requestAnimationFrame(() => {
       rafRef.current = null
       setTick(t => t + 1)
+      // F16-1:帧到达即算同步（契约 :10「list 完成或 watch 帧到达」）——只在
+      // rAF 合批处刷 state,逐帧 setLastSync 会绕过合批放大渲染
+      setLastSync(lastSyncRef.current)
     })
   }
 
@@ -166,6 +169,8 @@ export function useWatch<T extends K8sObject>(opts: Opts<T>): WatchState<T> {
       if (ev.type === 'DELETED') map.delete(uid)
       else map.set(uid, obj)
       if (obj.metadata?.resourceVersion) rvRef.current = obj.metadata.resourceVersion
+      // F16-1:帧时间戳先落 ref（cacheNow 的种子与 rAF 里的 state 都取它）
+      lastSyncRef.current = Date.now()
       onEventRef.current?.(ev)
       markRecovered()
       cacheNow()

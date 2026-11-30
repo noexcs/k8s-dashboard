@@ -136,7 +136,7 @@ export function NodeDetailPage() {
       // 低#6：删 Node 是全 UI 最危险的单动作，审计 note 不能省——账上无名等于没做过
       await deleteObject(clusterName, `${NODES_PATH}/${nodeName}`, `UI 删除 Node「${nodeName}」`)
       toast.success(tf('sys:nodeDeleted', { name: nodeName }))
-      navigate(`/c/${clusterName}/r/Node`)
+      navigate(`/c/${encodeURIComponent(clusterName)}/r/Node`)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err))
       setConfirmDelete(false)
@@ -264,7 +264,7 @@ export function NodeDetailPage() {
   if (!node) {
     if (watch.lastSync) {
       return (
-        <NotFoundState title={t('sys:nodeNotFound')} desc={tf('sys:nodeNotFoundDesc', { name: nodeName })} to={`/c/${clusterName}/r/Node`} />
+        <NotFoundState title={t('sys:nodeNotFound')} desc={tf('sys:nodeNotFoundDesc', { name: nodeName })} to={`/c/${encodeURIComponent(clusterName)}/r/Node`} />
       )
     }
     // #15 与通用详情页同构骨架（页头+状态卡+规格卡占位），不再是单行文案
@@ -632,7 +632,7 @@ function NodeMonitor({ cluster, nodeName }: { cluster: string; nodeName: string 
           <EmptyDescription>{t('sys:promConfigHint')}</EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
-          <Link to={`/c/${cluster}/settings`} className="text-[13px] text-primary underline">
+          <Link to={`/c/${encodeURIComponent(cluster ?? '')}/settings`} className="text-[13px] text-primary underline">
             {t('sys:promGoSettings')}
           </Link>
         </EmptyContent>
@@ -763,7 +763,7 @@ function NodePodsView({ cluster, nodeName, onRetry }: { cluster: string; nodeNam
         return (
           <button
             key={p.metadata.uid}
-            onClick={() => navigate(`/c/${cluster}/ns/${p.metadata.namespace ?? 'default'}/pods/${p.metadata.name}`)}
+            onClick={() => navigate(`/c/${encodeURIComponent(cluster ?? '')}/ns/${encodeURIComponent(p.metadata.namespace ?? 'default')}/pods/${encodeURIComponent(p.metadata.name)}`)}
             className="grid h-8 w-full items-center gap-2 border-b border-border/50 px-3 text-left text-[13px] transition-colors hover:bg-accent/40 last:border-b-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
             style={{ gridTemplateColumns: 'minmax(0,2fr) 100px 90px 70px' }}
           >

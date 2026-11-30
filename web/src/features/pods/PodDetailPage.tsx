@@ -94,7 +94,7 @@ export function PodDetailPage() {
     try {
       await deleteObject(cluster!, `${podsPath(ns!)}/${pod}`, 'UI 删除 Pod')
       toast.success(tf('res:deleted', { kind: 'Pod', name: pod }))
-      navigate(`/c/${cluster}/ns/${ns}/pods`)
+      navigate(`/c/${encodeURIComponent(cluster ?? '')}/ns/${encodeURIComponent(ns ?? '')}/pods`)
     } catch (e) {
       toast.error(tf('res:deleteFailed', { msg: e instanceof Error ? e.message : String(e) }))
     } finally {
@@ -116,7 +116,7 @@ export function PodDetailPage() {
         <NotFound
           title={t('pods:podNotFound')}
           desc={tf('pods:podMaybeDeleted', { pod: `${ns}/${pod}` })}
-          to={`/c/${cluster}/ns/${ns}/pods`}
+          to={`/c/${encodeURIComponent(cluster ?? '')}/ns/${encodeURIComponent(ns ?? '')}/pods`}
         />
       )
     }
@@ -605,7 +605,7 @@ function PodMonitor({ cluster, ns, pod }: { cluster: string; ns: string; pod: st
           <EmptyDescription>{t('sys:promConfigHint')}</EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
-          <Link to={`/c/${cluster}/settings`} className="text-[13px] text-primary underline">
+          <Link to={`/c/${encodeURIComponent(cluster ?? '')}/settings`} className="text-[13px] text-primary underline">
             {t('sys:promGoSettings')}
           </Link>
         </EmptyContent>

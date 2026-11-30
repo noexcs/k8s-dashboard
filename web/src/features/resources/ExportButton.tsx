@@ -18,10 +18,14 @@ function stamp(): string {
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`
 }
 
-/** CSV 单元格：对象/数组 JSON 化（避免 [object Object]），含分隔符/引号/换行的加引号且引号双写（RFC 4180） */
+/** CSV 单元格：对象/数组 JSON 化（避免 [object Object]），含分隔符/引号/换行的加引号且引号双写（RFC 4180）。
+ * F16-3:以 =+-@/Tab/CR 开头先缀 '——CRD printer columns 等列的值是 CR status
+ * 任意字符串,能写 CR 的主体可植入 =HYPERLINK/=cmd|... 公式,值班用 Excel 打开
+ * 导出件即执行/DDE 外带（OWASP CSV injection）;' 使 Excel 按文本读 */
 function csvCell(v: unknown): string {
   if (v == null) return ''
-  const s = typeof v === 'object' ? JSON.stringify(v) : String(v)
+  let s = typeof v === 'object' ? JSON.stringify(v) : String(v)
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
 }
 
