@@ -413,6 +413,14 @@ async function handleApprovalContinuation(res, write, finishResponse, rec, appro
   const existing = /** @type {Record<string, { toolName: string }>} */ ({})
   const suppressed = new Set()
   for (const a of approvals) {
+    // F32-P2:跨消息陈卡一律不登记——登记(_toolParts)会让 _closeOpenTools 收尾给它
+    // 补 tool-output-error,原样绕过下方 sameTurnApproval 闸,SDK getToolInvocation
+    // 照样 throw、连本条续流一起挂(实跑帧序 start→tool-output-error→error→finish)。
+    // 登记为 suppress:既不发 output,收尾也不补 error
+    if (!sameTurnApproval(a.toolCallId, messageId)) {
+      suppressed.add(a.toolCallId)
+      continue
+    }
     // 客户端 part 在前一条流里已流过 input 序列：续流只补 output，不重发 input
     existing[a.toolCallId] = { toolName: '' }
     if (!a.approved) suppressed.add(a.toolCallId) // 被拒绝：part 停 output-denied，isError 结果只给模型

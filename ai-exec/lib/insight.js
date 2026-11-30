@@ -398,7 +398,11 @@ function walkDiff(patch, base, path, diffs, warnings) {
       typeof v === 'string' || typeof v === 'number' ? /^([0-9]+(?:\.[0-9]+)?)(?:e[+-]?[0-9]+)?([A-Za-z]*)$/i.exec(String(v).trim()) : null
     const bm = qm(bv)
     const pm = qm(pv)
-    if (bm && pm && ((bm[2]?.length ?? 0) > 0 || (pm[2]?.length ?? 0) > 0)) {
+    // F32-P3:指数记法(1e9/2e3)无字母后缀但确是 Quantity——apiserver 会规范化成十进制
+    // 整数,清单侧 1e9 vs 现值 1000000000 是等价类(F24-P3 同口径),后缀判据须认它
+    const hasUnit = (bm?.[2]?.length ?? 0) > 0 || (pm?.[2]?.length ?? 0) > 0
+    const hasExp = /e[+-]?[0-9]+$/i.test(String(bv)) || /e[+-]?[0-9]+$/i.test(String(pv))
+    if (bm && pm && (hasUnit || hasExp)) {
       const bq = parseQty(String(bv))
       const pq = parseQty(String(pv))
       if (bq !== null && pq !== null && bq === pq) continue
