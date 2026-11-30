@@ -293,8 +293,11 @@ export function gateWriteTool(toolName, ctx) {
     // F9-P1:k8s_get 用最终拼装路径判敏感——名单按工具名匹配,判定看不见 name 拼装
     // 时「普通读取进名单 → 后续 name:'secrets' 直读」整类失效
     const ap = toolName === 'k8s_get' ? k8sGetFinalPath(p) : typeof p.apiPath === 'string' ? p.apiPath : ''
-    const genericReadTool = toolName === 'k8s_get' || toolName === 'k8s_request'
-    const sensitive = (genericReadTool && hitsSecretsSegment(ap)) || p.decodeSecret === true
+    // F10:secrets 段判据与工具类型解耦——写工具 autoAllow 后 dryRun=All 的响应体
+    // 回显现存对象,`patch_resource {apiPath:'…/secrets/x', dryRun:true}` 同样免卡
+    // 外带 Secret 明文。F3-P2「敏感面永不免批」本意覆盖所有上线路径含 secrets 的
+    // 工具,旧实现只约束泛型读
+    const sensitive = hitsSecretsSegment(ap) || p.decodeSecret === true
       || (toolName === 'k8s_request' && String(p.method ?? 'GET').toUpperCase() !== 'GET')
     if (!sensitive) return Promise.resolve({ ok: true })
   }

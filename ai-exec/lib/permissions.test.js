@@ -271,6 +271,21 @@ test('autoAllow：授权后同名工具免批，他名仍走门；档位清空',
     notify: () => {}, onPause: undefined,
   })
   assert.equal(pass.ok, true) // 同名直接放行，不发审批帧
+  // F10:autoAllow 名单命中后,secrets 目标仍走门——patch_resource 获「本会话免询」后
+  // dryRun 回显体不得成为免卡 Secret 外带通道（F3-P2「敏感面永不免批」全工具适用）
+  allowToolForSession('saa', 'patch_resource')
+  const drySec = gateWriteTool('patch_resource', {
+    mode: 'confirm', sessionId: 'saa', toolCallId: 'g-sec', input: { apiPath: '/api/v1/namespaces/prod/secrets/s1', dryRun: true }, signal: undefined,
+    notify: () => {}, onPause: undefined,
+  })
+  assert.equal(decideApproval('g-sec', false, 'saa'), true) // 进了待批准队列=没免批
+  assert.equal((await drySec).ok, false)
+  // 同工具非敏感目标照常免批（解耦不误伤）
+  const dryCm = await gateWriteTool('patch_resource', {
+    mode: 'confirm', sessionId: 'saa', toolCallId: 'g-cm', input: { apiPath: '/api/v1/namespaces/prod/configmaps/c1', dryRun: true }, signal: undefined,
+    notify: () => {}, onPause: undefined,
+  })
+  assert.equal(dryCm.ok, true)
   assert.equal(decideApproval('g1', false, 'saa'), true) // 他名仍进待批准队列
   assert.equal((await pg).ok, false)
   // readonly 档不受 autoAllow 影响
@@ -279,7 +294,8 @@ test('autoAllow：授权后同名工具免批，他名仍走门；档位清空',
     notify: () => {}, onPause: undefined,
   })
   assert.equal(ro.ok, false)
-  assert.deepEqual(autoAllowedTools('saa'), ['scale'])
+  // patch_resource 的 secrets 请求走门不改名单——免询授权仍有效，只是敏感目标逐次弹卡
+  assert.deepEqual(autoAllowedTools('saa'), ['scale', 'patch_resource'])
   clearAutoAllowForSession('saa')
   assert.deepEqual(autoAllowedTools('saa'), [])
 })
