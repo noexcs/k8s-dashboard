@@ -37,7 +37,7 @@ export function save(h) {
 
 /**
  * @param {string} id
- * @returns {{ id: string; ts: string; cluster: string; md: string; window?: string; actor?: string; ackedBy?: string; ackedTs?: string } | null}
+ * @returns {{ id: string; ts: string; cluster: string; md: string; window?: string; actor?: string; ackedBy?: string; ackedTs?: string | null } | null} null=已落盘未接班(save 区分器,F42Web-R1)
  */
 export function get(id) {
   if (!existsSync(FILE)) return null

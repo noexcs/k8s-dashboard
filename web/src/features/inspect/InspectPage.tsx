@@ -274,7 +274,7 @@ export function InspectPage() {
     queryKey: ['handover-list', cluster],
     queryFn: () => fetch(`/ai/handover?cluster=${encodeURIComponent(cluster ?? '')}`).then((r) => {
     if (!r.ok) throw new Error(String(r.status))
-    return r.json() as Promise<{ items: { id: string; ts: string; window?: string; actor?: string; ackedBy?: string; ackedTs?: string; ackUnknown?: boolean }[] }>
+    return r.json() as Promise<{ items: { id: string; ts: string; window?: string; actor?: string; ackedBy?: string; ackedTs?: string | null; ackUnknown?: boolean }[] }>
   }),
     retry: 0,
     staleTime: 30_000,

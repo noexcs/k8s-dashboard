@@ -17,7 +17,7 @@ interface HandoverDoc {
   window?: string
   actor?: string
   ackedBy?: string
-  ackedTs?: string
+  ackedTs?: string | null // save() 落 null 区分器(F42Web-R1),接班后为真时间戳
 }
 
 /**
