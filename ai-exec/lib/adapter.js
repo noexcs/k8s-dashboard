@@ -562,6 +562,16 @@ export class UIMessageStreamAdapter {
     this._toolParts.clear()
   }
 
+  /**
+   * F33-P2:服务端已为该卡显式落终态帧(denied)——从挂起表销账,
+   * 收尾 _closeOpenTools 不再给它补 tool-output-error(SDK 按序覆写会把
+   * 刻意的「已拒绝/已失效」改成「中止未确认」)。
+   * @param {string} toolCallId
+   */
+  markToolSettled(toolCallId) {
+    this._toolParts.delete(toolCallId)
+  }
+
   /** @param {FinishReason} finishReason @param {boolean} [keepOpenTools] */
   _finish(finishReason, keepOpenTools = false) {
     if (this.finished) return

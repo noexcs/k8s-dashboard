@@ -396,21 +396,25 @@ export function gateWriteTool(toolName, ctx) {
 }
 
 /**
- * F30-P2:审批卡归属账本——toolCallId → 发卡的 assistant messageId（有界 FIFO）。
+ * F30-P2:审批卡归属账本——toolCallId → 发卡的 assistant messageId 集合（有界 FIFO）。
  * SDK 续流只认请求目标消息里的 toolCall:对**别条消息**的陈卡回写 tool-output-denied
  * 会让 state.getToolInvocation 直接 throw,整条续流掐死(连本次真该裁决的活卡一起挂)。
  * 续流据此判「这张卡是否属于本次合并目标消息」;未知(服务重启/账本溢出)按同消息放行,
  * 维持 F28 修复的主路径(点自己的超时候补卡必须能解冻)。
+ * F33-P2:值改集合——刷新后 GET /sessions 把卡重编进 uimsg-N 行、旧标签页仍持发卡流
+ * id,同一张卡合法归属不止一个 id;单值覆写会让另一页的活卡被误 suppress
+ * (写已真实执行、UI 谎报失败——实跑帧序无 tool-output-\* 即证)。归属只增不替。
  */
 const approvalOwner = new Map()
 const OWNER_CAP = 500
 /** @param {string} toolCallId @param {string | null} messageId */
 export function noteApprovalOwner(toolCallId, messageId) {
   if (!toolCallId || !messageId) return
-  if (!approvalOwner.has(toolCallId) && approvalOwner.size >= OWNER_CAP) {
-    approvalOwner.delete(approvalOwner.keys().next().value)
+  if (!approvalOwner.has(toolCallId)) {
+    if (approvalOwner.size >= OWNER_CAP) approvalOwner.delete(approvalOwner.keys().next().value)
+    approvalOwner.set(toolCallId, new Set())
   }
-  approvalOwner.set(toolCallId, messageId)
+  approvalOwner.get(toolCallId).add(messageId)
 }
 /** 归属未知返回 undefined;同消息判定见 server.js sameTurnApproval @param {string} toolCallId */
 export function approvalOwnerOf(toolCallId) {

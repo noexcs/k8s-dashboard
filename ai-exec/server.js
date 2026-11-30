@@ -392,12 +392,13 @@ async function handleChat(req, res) {
  * F30-P2:陈卡归属判定——只给归属本请求目标消息的卡回写终态帧。
  * 归属未知（账本溢出/服务重启）或目标消息未知（messageId 缺省）按同消息放行：
  * 主路径「点自己消息里的卡」必须保通（F28/F29 修复语义）。
+ * F33-P2:账本值为集合——发卡流 id 与刷新还原行 id(uimsg-N)都是合法归属,任一命中即同消息。
  * @param {string} toolCallId @param {string | null} messageId
  */
 function sameTurnApproval(toolCallId, messageId) {
   if (messageId == null) return true
-  const owner = approvalOwnerOf(toolCallId)
-  return owner === undefined || owner === messageId
+  const owners = approvalOwnerOf(toolCallId)
+  return owners === undefined || owners.has(messageId)
 }
 
 /**
@@ -464,7 +465,11 @@ async function handleApprovalContinuation(res, write, finishResponse, rec, appro
     // 续流路由、用户文本整体丢弃,刷新前不可用(真 server+桩网关实跑帧序
     // start→error→finish 无终态帧)。c9835c9 只修了 parked 分支,早退前先补帧
     // F30-P2:跨消息的陈卡跳过——它的 part 不在本请求目标消息里，回帧必 throw
-    for (const a of approvals) if (sameTurnApproval(a.toolCallId, messageId)) write({ type: 'tool-output-denied', toolCallId: a.toolCallId })
+    for (const a of approvals) {
+      if (!sameTurnApproval(a.toolCallId, messageId)) continue
+      write({ type: 'tool-output-denied', toolCallId: a.toolCallId })
+      adapter.markToolSettled(a.toolCallId) // F33-P2:收尾不覆写刻意终态
+    }
     adapter.fail('会话已停止，无法继续执行')
     return
   }
@@ -486,7 +491,10 @@ async function handleApprovalContinuation(res, write, finishResponse, rec, appro
       // F30-P2:仅限归属本请求目标消息的卡——别条消息的陈卡回写 tool-output-denied
       // 会让 SDK getToolInvocation throw,连同一批里真该裁决的活卡一起掐死;
       // 跨消息陈卡留给 GET /sessions/:id 重置(本页冻结到刷新,小于全聊天死亡)
-      if (sameTurnApproval(a.toolCallId, messageId)) write({ type: 'tool-output-denied', toolCallId: a.toolCallId })
+      if (sameTurnApproval(a.toolCallId, messageId)) {
+        write({ type: 'tool-output-denied', toolCallId: a.toolCallId })
+        adapter.markToolSettled(a.toolCallId) // F33-P2:收尾不覆写刻意终态
+      }
       continue
     }
     anyDecided = true
@@ -505,6 +513,7 @@ async function handleApprovalContinuation(res, write, finishResponse, rec, appro
     write({ type: 'tool-approval-response', approvalId: a.toolCallId, approved: a.approved })
     if (!a.approved) {
       write({ type: 'tool-output-denied', toolCallId: a.toolCallId })
+      adapter.markToolSettled(a.toolCallId) // F33-P2:收尾不覆写刻意终态
     }
   }
   // 一条都没放行＝整张卡是陈旧的（重复提交/超时后点击）：如实收尾（F3-P2）。
@@ -587,7 +596,20 @@ async function handleSessionMessages(sessionId, res) {
   // 免询白名单随历史同路回灌（header 不改消息数组的响应形状）：刷新/深链进裁决现场后
   // 「AI 正拿着免死金牌静默写」必须还能在 UI 上看见
   res.setHeader('x-auto-allow', encodeURIComponent((rec ? autoAllowedTools(sessionId) : []).join(',')))
-  sendJson(res, 200, toUIMessages(messages, rec ? pendingToolCallIds(sessionId) : new Set(), staleUnresolved))
+  // F33-P2:刷新后客户端以重编行 id(uimsg-N)续流,而账本记的是发卡流 id——
+  // 挂起卡还原给谁看,谁就有权裁决:把本次还原行的挂起卡归属**追加**进账本
+  // (旧标签页的流 id 同时保留,多页并存不误 suppress;真跨消息陈卡不受影响)
+  const rows = toUIMessages(messages, rec ? pendingToolCallIds(sessionId) : new Set(), staleUnresolved)
+  if (rec) {
+    const pend = pendingToolCallIds(sessionId)
+    for (const row of rows) {
+      if (row.role !== 'assistant') continue
+      for (const p of row.parts ?? []) {
+        if (p.toolCallId && pend.has(p.toolCallId)) noteApprovalOwner(p.toolCallId, row.id)
+      }
+    }
+  }
+  sendJson(res, 200, rows)
 }
 
 /**

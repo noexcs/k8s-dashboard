@@ -229,7 +229,9 @@ export function buildNodeTools(clusterRef) {
             const committed = committedFromPods(/** @type {any} */ (podsRes.items))
             // DS pod 数：ownerReferences kind=DaemonSet（从上面已拉的 pods 里筛，不再发一次全量 list）
             /** @type {Record<string, number>} */
-            const dsByNode = {}
+            // F33-P3:null 原型——节点名=constructor 读命中 Object ctor、=__proto__ 写静默
+            // 丢计数,与 F31-P5 committedFromPods 完全同构的毒表,同纪律补齐
+            const dsByNode = Object.create(null)
             const pods = /** @type {K8sPod[]} */ (/** @type {unknown} */ (podsRes.items))
             for (const p of pods) {
               const node = p.spec?.nodeName
