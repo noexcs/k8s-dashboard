@@ -24,6 +24,10 @@ interface Form {
 
 const EMPTY: Form = { url: '', ns: '', svc: '', port: '' }
 
+// cfg 未 trim、盘值已 trim,比较口径与 dirty 一致
+const sameForm = (a: Form, b: Form) =>
+  a.url.trim() === b.url && a.ns.trim() === b.ns && a.svc.trim() === b.svc && a.port.trim() === b.port
+
 const toForm = (c: PromConfig | null): Form => ({
   url: c?.url ?? '',
   ns: c?.ns ?? '',
@@ -46,6 +50,11 @@ export function PromSettingsCard({ id }: { id?: string }) {
   const queryClient = useQueryClient()
   const [cfg, setCfg] = useState<Form>(() => toForm(readPromConfig(cluster)))
   const [saved, setSaved] = useState(() => !!readPromConfig(cluster))
+  // R-3:「有本地在途编辑时他 tab 覆写了盘」的显式态——不静默跟写也不允许盲存
+  const [remoteChanged, setRemoteChanged] = useState(false)
+  const baselineRef = useRef<Form>(toForm(readPromConfig(cluster))) // cfg 上次与盘对齐的值
+  const cfgRef = useRef(cfg)
+  cfgRef.current = cfg
   const [formCluster, setFormCluster] = useState(cluster)
   const [confirmClear, setConfirmClear] = useState(false)
   const clearTimer = useRef<number | undefined>(undefined)
@@ -61,20 +70,30 @@ export function PromSettingsCard({ id }: { id?: string }) {
   if (formCluster !== cluster) {
     setFormCluster(cluster)
     setCfg(toForm(readPromConfig(cluster)))
+    baselineRef.current = toForm(readPromConfig(cluster))
+    setRemoteChanged(false)
     setSaved(!!readPromConfig(cluster))
     clearTimeout(clearTimer.current)
     setConfirmClear(false)
     setNoStore(false)
   }
   useEffect(() => () => clearTimeout(clearTimer.current), [])
-  // F41-P3:LS 整键覆写 + 无监听——他 tab 保存后本卡 saved/dirty 不刷新(「清除」钮
-  // 不出现、保存成盲覆写却演「已保存」),useFavorites/useNavPrefs F38-P3 同型收口:
-  // storage 事件(仅其他 tab 触发)只回读 saved 基线;表单在途编辑不覆盖,
-  // stored 渲染现读 → dirty 随之诚实
+  // R-3 收口(上轮只回读 saved,覆写路径原样保留):他 tab 覆写盘后,
+  // 本 tab 无在途编辑 → 直接跟进盘上最新;有在途编辑 → 禁保存+显式「载入最新」出口,
+  // 一键盲存静默抹掉对方配置的路径彻底封死
   useEffect(() => {
+    if (!cluster) return
     const onStorage = (e: StorageEvent) => {
       if (e.key !== null && !e.key.startsWith(PROM_LS_PREFIX)) return
+      const remote = toForm(readPromConfig(cluster))
       setSaved(!!readPromConfig(cluster))
+      if (sameForm(cfgRef.current, baselineRef.current)) {
+        setCfg(remote)
+        baselineRef.current = remote
+        setRemoteChanged(false)
+      } else {
+        setRemoteChanged(true)
+      }
     }
     window.addEventListener('storage', onStorage)
     return () => window.removeEventListener('storage', onStorage)
@@ -103,6 +122,8 @@ export function PromSettingsCard({ id }: { id?: string }) {
     const ok = writePromConfig(cluster, { url: url || undefined, ns: ns || undefined, svc: svc || undefined, port: port || undefined })
     setNoStore(!ok)
     setSaved(!!readPromConfig(cluster))
+    baselineRef.current = toForm(readPromConfig(cluster))
+    setRemoteChanged(false)
     // 立即重探：绕过 60s probe 缓存，保存后 badge 秒级反馈
     void queryClient.invalidateQueries({ queryKey: ['prom-probe', cluster] })
   }
@@ -112,11 +133,22 @@ export function PromSettingsCard({ id }: { id?: string }) {
     setNoStore(!ok)
     if (ok) {
       setCfg(EMPTY)
+      baselineRef.current = EMPTY
+      setRemoteChanged(false)
       setSaved(false)
     } else {
       // r10 低-3：清除失败不演「未配置」——回填盘内真实配置，失败由 noStore 告警单独交代
       setCfg(toForm(readPromConfig(cluster)))
+      baselineRef.current = toForm(readPromConfig(cluster))
+      setRemoteChanged(false)
     }
+  }
+
+  const adoptRemote = () => {
+    const remote = toForm(readPromConfig(cluster))
+    setCfg(remote)
+    baselineRef.current = remote
+    setRemoteChanged(false)
   }
 
   // 一键清空是破坏性操作：二段内联确认（3s 回退），不弹全局对话框。
@@ -247,7 +279,7 @@ export function PromSettingsCard({ id }: { id?: string }) {
         </div>
         <Button
           size="sm"
-          disabled={!dirty || invalid || badPort}
+          disabled={!dirty || invalid || badPort || remoteChanged}
           onClick={e => {
             // 全空表单时保存键=清除语义，必须同样走二段确认
             if (saveActsAsClear) onClearClick(e)
@@ -257,6 +289,14 @@ export function PromSettingsCard({ id }: { id?: string }) {
           {saveActsAsClear ? t('settings:promClear') : t('settings:promSave')}
         </Button>
       </div>
+      {remoteChanged && (
+        <div className="mt-2 flex items-center justify-between gap-2 rounded-md border border-caution/40 bg-caution/10 px-2 py-1.5 text-xs text-caution">
+          <span>{t('settings:promRemoteEdited')}</span>
+          <Button size="sm" variant="outline" onClick={adoptRemote}>
+            {t('settings:promAdoptRemote')}
+          </Button>
+        </div>
+      )}
       {saved && (
         <p className="mt-2 truncate text-xs text-muted-foreground">{tf('settings:promSavedTo', { cluster })}</p>
       )}

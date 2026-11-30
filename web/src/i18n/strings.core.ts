@@ -227,6 +227,8 @@ export const STRINGS_CORE: Record<string, Entry> = {
   },
   'settings:promSave': { zh: '保存', en: 'Save' },
   'settings:promClear': { zh: '清除', en: 'Clear' },
+  'settings:promRemoteEdited': { zh: '其他标签页已修改本集群配置,先载入最新再保存(否则将覆盖对方)', en: 'Another tab changed this cluster’s config; load the latest before saving (otherwise it will be overwritten)' },
+  'settings:promAdoptRemote': { zh: '载入最新', en: 'Load latest' },
   'settings:promSavedTo': { zh: '按集群保存在本浏览器（{cluster}）', en: 'Saved per-cluster in this browser ({cluster})' },
   'settings:promChecking': { zh: '探测中', en: 'probing' },
   'settings:promUp': { zh: '已连接', en: 'connected' },

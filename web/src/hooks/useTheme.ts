@@ -225,10 +225,15 @@ function setThemeId(id: ThemeId): void {
 }
 
 // 滑杆/取色器拖动逐 tick 落 store：localStorage 写防抖 150ms，apply（即时预览）不推迟
+// R-2:回调先回收句柄再落盘--句柄不复位会让 storage 监听的「防抖未落盘让位」
+// 守卫自首次拖动后恒真,本 tab 永久拒收他 tab 写入(守卫名存实亡)
 let customPersistT: number | undefined
 function persistCustomSoon(): void {
   clearTimeout(customPersistT)
-  customPersistT = window.setTimeout(() => persist(KEY_CUSTOM, JSON.stringify(state.custom)), 150)
+  customPersistT = window.setTimeout(() => {
+    customPersistT = undefined
+    persist(KEY_CUSTOM, JSON.stringify(state.custom))
+  }, 150)
 }
 
 // opts.transition=预设点/「跟随主题」这类一步到位的整页改色：与 setTheme/setThemeId
@@ -246,6 +251,7 @@ function setCustom(patch: Partial<CustomAppearance>, opts?: { transition?: boole
 function resetCustom(): void {
   state = { ...state, custom: {} }
   clearTimeout(customPersistT)
+  customPersistT = undefined // R-2:同上,取消在途落盘也要回收句柄
   try {
     localStorage.removeItem(KEY_CUSTOM)
   } catch {
