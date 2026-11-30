@@ -65,10 +65,10 @@ globalThis.fetch = async (/** @type {RequestInfo | URL} */ url) => {
   let body
   if (full in routes) body = routes[/** @type {keyof typeof routes} */ (full)]
   else if (/\/namespaces\/(ns1|ns2)$/.test(p)) body = { apiVersion: 'v1', kind: 'Namespace', metadata: { name: p.split('/').pop() } }
-  else if (/\/namespaces\/ns1\/deployments$/.test(p)) body = { items: [wl('Deployment')] }
-  else if (/\/namespaces\/ns1\/statefulsets$/.test(p)) body = { items: [wl('StatefulSet')] }
-  else if (/\/namespaces\/ns2\/deployments$/.test(p)) body = { items: [wl('Deployment')] }
-  else if (/\/namespaces\/ns2\/statefulsets$/.test(p)) body = { items: [wl('StatefulSet')] }
+  else if (p.endsWith('/namespaces/ns1/deployments')) body = { items: [wl('Deployment')] }
+  else if (p.endsWith('/namespaces/ns1/statefulsets')) body = { items: [wl('StatefulSet')] }
+  else if (p.endsWith('/namespaces/ns2/deployments')) body = { items: [wl('Deployment')] }
+  else if (p.endsWith('/namespaces/ns2/statefulsets')) body = { items: [wl('StatefulSet')] }
   else if (/\/(deployments|statefulsets|pods|services|ingresses|endpoints|persistentvolumeclaims|horizontalpodautoscalers|jobs|cronjobs|events|namespaces)$/.test(p)) body = EMPTY
   else return new Response(JSON.stringify({ kind: 'Status', message: `mock 404 ${p}`, code: 404 }), { status: 404 })
   return new Response(JSON.stringify(body), { status: 200 })

@@ -597,14 +597,14 @@ export function buildDeployTools(clusterRef) {
               // GET 现对象→只换 spec.template→带 rv PUT，volumeClaimTemplates 等原样保留
               const curObj = /** @type {Record<string, unknown>} */ (await get(cluster(), base, signal))
               const { status: _st, ...restTop } = curObj
-              const curMeta = /** @type {Record<string, unknown>} */ ({ ...(curObj.metadata ?? {}) })
+              const curMeta = { ...(/** @type {Record<string, unknown>} */ (curObj.metadata)) }
               delete curMeta.managedFields
               const { status, body } = await request(cluster(), 'PUT', base, {
                 body: {
                   ...restTop,
                   metadata: curMeta,
                   spec: {
-                    ...(/** @type {Record<string, unknown>} */ (curObj.spec ?? {})),
+                    ...(/** @type {Record<string, unknown>} */ (curObj.spec)),
                     template: cleanCrTemplate(crTarget.template),
                   },
                 },
@@ -672,7 +672,7 @@ export function buildDeployTools(clusterRef) {
             // 同 CR 分支：整份替换避免嵌合体（功能实测19#1）
             const curObj = /** @type {Record<string, unknown>} */ (await get(cluster(), base, signal))
             const { status: _st2, ...restTop } = curObj
-            const curMeta = /** @type {Record<string, unknown>} */ ({ ...(curObj.metadata ?? {}) })
+            const curMeta = { ...(/** @type {Record<string, unknown>} */ (curObj.metadata)) }
             delete curMeta.managedFields
             // 删 revision 注解：controller 按最大 RS 修订 +1，回滚产生新修订而非复用旧号
             if (curMeta.annotations && typeof curMeta.annotations === 'object') {
@@ -685,7 +685,7 @@ export function buildDeployTools(clusterRef) {
                 ...restTop,
                 metadata: curMeta,
                 spec: {
-                  ...(/** @type {Record<string, unknown>} */ (curObj.spec ?? {})),
+                  ...(/** @type {Record<string, unknown>} */ (curObj.spec)),
                   template: rollbackTemplate(target.template),
                 },
               },

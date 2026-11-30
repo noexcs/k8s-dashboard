@@ -8,9 +8,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -36,13 +41,18 @@ jobs:
         # 与 ai-exec.yml 口径对齐（error 级已清零；warning 不挡）
         run: npm run lint
 
-      - name: Test
+      - name: Test (含覆盖率防退化闸)
         working-directory: web
-        run: npm test
+        run: npm run test:cov
+
+      - name: Audit (生产依赖高危)
+        working-directory: web
+        run: npm audit --omit=dev --audit-level=high
 
   image:
     # 镜像构建链冒烟——Dockerfile.local 复制面/前端产物/ai-exec 排除面此前零覆盖
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 

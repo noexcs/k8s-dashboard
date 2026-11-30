@@ -10,9 +10,10 @@
 改动后的最小检查（跑所触领域对应项）：
 
 ```bash
-cd web && npm run tokens:build && npx tsc --noEmit && npx vitest run   # 前端；tokens:build 生成 gitignored 的 @tokens 产物，干净克隆必需
+make check                                       # 全量 CI 闸同口径（make help 看分项目标）
+cd web && npm run tokens:build && npx tsc --noEmit && npx vitest run   # 前端单项快查；tokens:build 生成 gitignored 的 @tokens 产物，干净克隆必需
 cd web && npm run build                            # 发布前
-cd ai-exec && node --test lib/*.test.js            # AI 层
+cd ai-exec && node --test lib/*.test.js            # AI 层单项快查
 cd backend && go build ./cmd                       # 后端
 ```
 

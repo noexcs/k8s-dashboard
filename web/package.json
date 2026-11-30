@@ -1,6 +1,9 @@
 {
   "name": "k8s-dashboard-web",
   "private": true,
+  "engines": {
+    "node": ">=22.19.0"
+  },
   "version": "0.1.0",
   "type": "module",
   "scripts": {
@@ -10,6 +13,7 @@
     "lint": "oxlint src",
     "pretest": "npm run tokens:build",
     "test": "vitest run",
+    "test:cov": "vitest run --coverage",
     "tokens:build": "node design-tokens/scripts/build.mjs",
     "tokens:validate": "node design-tokens/scripts/validate.mjs",
     "tokens:clean": "node design-tokens/scripts/clean.mjs",
@@ -52,6 +56,7 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
+    "@vitest/coverage-v8": "^5.1.2",
     "oxlint": "^1.95.0",
     "style-dictionary": "^5.8.0",
     "tailwindcss": "^4.3.5",

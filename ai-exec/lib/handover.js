@@ -83,7 +83,7 @@ export function listAll() {
     .map(l => { try { return JSON.parse(l) } catch { return null } })
     .filter(Boolean)
     .map((o) => {
-      const { md, ...rest } = o
+      const { md: _md, ...rest } = o
       if (rest.ackedTs === undefined) rest.ackUnknown = true
       return rest
     })
@@ -100,7 +100,7 @@ export function listRecent(cluster) {
     .filter((o) => o && o.cluster === cluster)
     .slice(-10)
     .map((o) => {
-      const { md, ...rest } = o
+      const { md: _md, ...rest } = o
       // ackUnknown：ackedTs 回写上线前的旧档缺字段=无证据可判，别拿「待接班」_todo 色冤枉已接班的班
       if (rest.ackedTs === undefined) rest.ackUnknown = true
       return rest

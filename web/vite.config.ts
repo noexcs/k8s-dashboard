@@ -36,5 +36,14 @@ export default defineConfig({
     // vendored design-tokens 的测试是 node:test（npm run tokens:test 跑），
     // 被 vitest 收集只会报 "No test suite found"，必须排除
     exclude: ['**/node_modules/**', '**/dist/**', 'design-tokens/**'],
+    coverage: {
+      provider: 'v8',
+      // 全量口径（include 即含零测试文件；vitest5 起 all 已默认 true），
+      // 基线 lines 3.44%（2026-11-30 实测）——只闸 lines 单指标防退化，
+      // 覆盖率提升后同步上调下限
+      include: ['src/**'],
+      reporter: ['text'],
+      thresholds: { lines: 3.2 },
+    },
   },
 })

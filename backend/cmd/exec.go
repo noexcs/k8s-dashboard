@@ -38,8 +38,8 @@ import (
 	"time"
 
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
-	k8sexec "k8s.io/client-go/util/exec"
 	"k8s.io/client-go/tools/remotecommand"
+	k8sexec "k8s.io/client-go/util/exec"
 )
 
 const (

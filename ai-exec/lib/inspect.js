@@ -58,7 +58,7 @@ export async function buildClusterReport(cluster, signal) {
     /** @type {string|undefined} */
     let cont
     for (let i = 0; i < PAGE_CAP; i++) {
-      const res = await list(cluster, path, { limit: PAGE, ...(extra ?? {}), ...(cont ? { continue: cont } : {}) }, signal)
+      const res = await list(cluster, path, { limit: PAGE, ...extra, ...(cont ? { continue: cont } : {}) }, signal)
       const page = items(res)
       // mapItem 在 push 前逐页瘦身——secrets 全量表（dockerconfig/bundle/对象 blob
       // 的 base64 data）整份驻留只为筛 5% 的 tls 证书，大集群内存峰值×N 维交叠
