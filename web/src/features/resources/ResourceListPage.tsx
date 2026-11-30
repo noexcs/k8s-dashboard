@@ -98,7 +98,7 @@ export function ResourceListPage() {
   }
   // 专用列表 kind（Pod/Event）：/r/Kind(/Ns) 深链一律跳专用列表路由（此前带 ns 时 watch 被禁用，永久 Skeleton）
   if (def.dedicated) {
-    return <Navigate to={ns ? `/c/${cluster}/ns/${encodeURIComponent(ns)}/${def.dedicated}` : `/c/${cluster}/${def.dedicated}`} replace />
+    return <Navigate to={ns ? `/c/${encodeURIComponent(cluster ?? '')}/ns/${encodeURIComponent(ns)}/${def.dedicated}` : `/c/${encodeURIComponent(cluster ?? '')}/${def.dedicated}`} replace />
   }
 
   return <ListBody def={def} cluster={cluster!} ns={ns} filter={filter} setFilter={setFilter} />

@@ -230,22 +230,9 @@
 .cn-menu-target {}
 .cn-menu-translucent {}
 
-/* ---- [A] cn-calendar-*：calendar（react-day-picker）引用 ---- */
-.cn-calendar-dropdown-root {
-  @apply has-focus:border-ring border-input has-focus:ring-ring border has-focus:ring-3;
-}
-
-.cn-calendar-caption-label {
-  @apply h-6 pr-1 pl-1.5;
-}
-
-/* cn-calendar-caption：上游 style-nova.css 未定义（captionLayout="label" 的标记类），保留 no-op */
-.cn-calendar-caption {}
-
-/* ---- [A] cn-input-otp：input-otp 根间距 ---- */
-.cn-input-otp {
-  @apply gap-2;
-}
+/* F18-P3 删除:cn-calendar-*/cn-input-otp 四条孤儿规则——package.json 无
+   react-day-picker/input-otp 依赖、src 零引用、bundle 无 DayPicker 标记,
+   注释「calendar 引用」系失实立论(对照 .cn-menu-target 占位类的如实注释) */
 
 /* ---- cn-rtl-flip：RTL 翻转标记（面包屑/日历/轮播/分页箭头图标）。
    官方 transform-rtl 逻辑：config.rtl=true 时替换为 rtl:rotate-180；本项目 rtl=false。
