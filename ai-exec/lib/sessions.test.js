@@ -76,3 +76,30 @@ test('插入侧逐出选最旧的旧 idle，而不是新插入的更“旧”缺
   assert.equal(fresh.session.disposed, false, '新插入的永不被逐出')
   assert.equal(reg.records.size, max)
 })
+
+// F40-P2 回归闸：侧车 meta 三态 + 原子写。未修现场：writeMeta 裸 writeFileSync
+// 以 'w' 打开先截断，满盘/进程崩留 0 字节档；readMeta 把坏档 catch 成 null=「没绑集群」，
+// server.js 两道换集群 403 闸（判据 bound && bound !== cluster）整体短路——
+// 带 sessionId 的换集群请求静默改绑，挂起审批卡「批旧集群、写新集群、审计记新集群」，
+// 原卡还从此 403 无法裁决。判据：缺档 null 与坏档 undefined 必须可分（闸 fail-closed
+// 靠这层区分）；写侧 tmp+rename，目标档永不可见半截。
+test('meta 三态:缺档 null/坏档 undefined/好档 cluster;tmp+rename 不留截断窗口', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kcts-meta-f40-'))
+  const orig = config.metaDir
+  config.metaDir = dir
+  try {
+    assert.equal(readMeta('absent'), null, '缺档=null(新会话,闸放行)')
+    writeMeta('s1', 'c1')
+    assert.equal(readMeta('s1'), 'c1')
+    writeMeta('s1', 'c2')
+    assert.equal(readMeta('s1'), 'c2', '改绑走全量 rename')
+    assert.deepEqual(readdirSync(dir).filter(f => f.includes('.tmp-')), [], '不留 tmp 残档')
+    writeFileSync(join(dir, 's2.json'), '') // 崩溃留下的 0 字节半截档
+    assert.equal(readMeta('s2'), undefined, '坏档≠缺档:必须可分,否则集群闸静默解除')
+    writeFileSync(join(dir, 's3.json'), '{"clu') // 半截 JSON
+    assert.equal(readMeta('s3'), undefined)
+  } finally {
+    config.metaDir = orig
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

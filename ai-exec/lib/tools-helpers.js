@@ -477,7 +477,8 @@ export function sleep(ms, signal) {
 }
 
 /**
- * helm 写操作触发后的终态确认：轮询 /action/status 到 processing 结束（≤6 轮 × 1.5s）。
+ * helm 写操作触发后的终态确认：轮询 /action/status 到 processing 结束（≤6 轮 × 1.5s，
+ * 总时限 ≤12s——F40-P3 补的自持预算，见 loop 注释）。
  * 实测：只查一次会稳定拿到 processing（后端异步还没落库），模型因此连查 4 次
  * helm_releases 并去翻 helm secret 猜结果；而失败原因（如「repo bitnami not found」）
  * 就在同一响应的 message 里，之前被丢掉，模型只能自己猜。
@@ -489,12 +490,22 @@ export function sleep(ms, signal) {
 export async function helmActionStatus(cluster, name, action, namespace, signal) {
   /** @type {{ status: string; message?: string } | null} */
   let last = null
+  // F40-P3:轮次上界不是时限——request() 不自持超时,上游挂起时单拍挂到 undici
+  // headersTimeout,「≤6 轮 × 1.5s」名存实亡,写已落地而结果长时间不可见。
+  // 总预算 12s（6×1.5s 轮询 + 3s 单拍 IO 余量）,每拍按剩余额度夹逼
+  // （wait_rollout F35-P3 / drain F36-P3 同意图,本路是漏做的第三处,现拉齐）
+  const deadline = Date.now() + 12_000
   for (let i = 0; i < 6; i++) {
-    if (i > 0) await sleep(1500, signal)
+    if (i > 0) {
+      if (deadline - Date.now() <= 0) break
+      await sleep(1500, signal)
+    }
+    const remain = deadline - Date.now()
+    if (remain <= 0) break
     try {
       const { status, body } = await request(cluster, 'GET', '/helm/action/status', {
         params: { name, action, namespace },
-        signal,
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(remain)]) : AbortSignal.timeout(remain),
       })
       if ((status === 200 || status === 202) && body && typeof body === 'object') {
         const b = /** @type {{ status?: string; message?: string }} */ (body)
@@ -511,9 +522,9 @@ export async function helmActionStatus(cluster, name, action, namespace, signal)
   // abort 与「读不到」语义分开（F4-P3，与 drain 等待循环同口径）：首轮就被取消
   // 不许转述成「后端连续报错」
   if (signal?.aborted && !last) return { status: 'unknown', message: `已取消 ${action} 状态查询，动作结果未确认，请用 helm_releases 复查` }
-  // 6 轮一次都没读到状态 ≠ processing（F1-P3）：端点持续报错也报「进行中」是谎报，
+  // 6 轮/12s 预算内一次都没读到状态 ≠ processing（F1-P3）：端点持续报错也报「进行中」是谎报，
   // 模型会转述「还在跑」然后什么都不等。unknown + 原因让失败可见。
-  return last ?? { status: 'unknown', message: `连续 6 次读取 ${action} 状态失败（端点报错或一直 404），无法确认结果，请用 helm_releases 复查` }
+  return last ?? { status: 'unknown', message: `读取 ${action} 状态失败或超出 12s 轮询预算（端点报错/挂起/一直 404），无法确认结果，请用 helm_releases 复查` }
 }
 
 /**

@@ -6,7 +6,7 @@
  * 一个会话 = 一条 pi 会话（JSONL）+ 一个可变 clusterRef（工具执行时读取当前集群）。
  * 业务字段（cluster）pi 会话格式不承载 → 侧车 meta 文件（metaDir/<id>.json）。
  */
-import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createAgentSession, DefaultResourceLoader, SessionManager } from '@earendil-works/pi-coding-agent'
 import { config } from './config.js'
@@ -30,22 +30,31 @@ import { createPermState, clearPendingForSession } from './permissions.js'
  * @property {string | null} owner 当前 run 的归属请求 id（客户端断开时仅归属方触发 abort）
  */
 
-/** 读会话侧车元数据（cluster）；不存在返回 null */
-/** @param {string} sessionId @returns {string | null} */
+/** 读会话侧车元数据（cluster）。三态（F40-P2，供集群闸 fail-closed）：
+ *  string=绑定集群；null=侧车不存在（新会话）；undefined=存在但读不到/坏档
+ *  ——不得与「不存在」合并，否则半截/坏档 meta（满盘、进程崩）或读盘故障会静默解除集群绑定闸 */
+/** @param {string} sessionId @returns {string | null | undefined} */
 export function readMeta(sessionId) {
   try {
     const raw = readFileSync(join(config.metaDir, `${sessionId}.json`), 'utf8')
     const parsed = JSON.parse(raw)
     return typeof parsed.cluster === 'string' ? parsed.cluster : null
-  } catch {
-    return null
+  } catch (e) {
+    return e && typeof e === 'object' && 'code' in e && /** @type {{code?: string}} */ (e).code === 'ENOENT' ? null : undefined
   }
 }
 
 /** 写会话侧车元数据 */
 /** @param {string} sessionId @param {string} cluster */
 export function writeMeta(sessionId, cluster) {
-  writeFileSync(join(config.metaDir, `${sessionId}.json`), JSON.stringify({ cluster }, null, 0))
+  // F40-P2:tmp+rename 原子落盘（overrides.js F31-P3 同口径）——裸 writeFileSync
+  // 以 'w' 打开先截断，满盘/进程崩留 0 字节 meta，readMeta 从此恒 null=「没绑集群」，
+  // server.js 两道换集群 403 闸（判据 bound && …）整体短路，已挂起审批卡的会话
+  // 被静默改绑到别的集群
+  const file = join(config.metaDir, `${sessionId}.json`)
+  const tmp = `${file}.tmp-${process.pid}`
+  writeFileSync(tmp, JSON.stringify({ cluster }, null, 0))
+  renameSync(tmp, file)
 }
 
 export class SessionRegistry {

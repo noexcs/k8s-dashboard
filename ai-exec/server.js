@@ -185,6 +185,13 @@ async function handleChat(req, res) {
   // 静默写错集群——不止攻击者）。
   const isApprovalContinuation = approvals.length > 0
   const bound = sessionId ? readMeta(sessionId) : null
+  // F40-P2:undefined=meta 存在但读不到/坏档（半截 JSON 等）。旧判据 `bound && bound !== cluster`
+  // 把坏档当「无绑定」整条短路——带 sessionId 换集群静默改绑，挂起审批卡批的是旧集群
+  // 语境、写打新集群、审计记新集群，原卡还从此 403 无法裁决。闸 fail-closed：
+  // 确认不了绑定就不许复用会话（新会话无 meta=null 不受影响）
+  if (bound === undefined) {
+    throw new HttpError(403, '会话绑定状态不可读（侧车元数据损坏），已拒绝复用该会话，请新起对话')
+  }
   if (isApprovalContinuation && bound && cluster && bound !== cluster) {
     throw new HttpError(403, '审批续流的集群与会话创建集群不一致，已拒绝')
   }
@@ -562,7 +569,7 @@ async function handleSessions(url, res) {
   let rows = infos.map((info) => ({
     id: info.id,
     title: titleFromFirstMessage(info.firstMessage),
-    cluster: readMeta(info.id),
+    cluster: readMeta(info.id) ?? null,
     updatedAt: info.modified.toISOString(),
   }))
   if (clusterFilter) rows = rows.filter((r) => r.cluster === clusterFilter)
