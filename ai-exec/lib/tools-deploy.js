@@ -218,6 +218,10 @@ export function buildDeployTools(clusterRef) {
             const hpaPath = (/** @type {string} */ v) => `/apis/autoscaling/${v}/namespaces/${encodeURIComponent(params.ns)}/horizontalpodautoscalers`
             let r = await request(cluster(), 'GET', hpaPath('v2'), { signal })
             if (r.status === 404) r = await request(cluster(), 'GET', hpaPath('v1'), { signal })
+            // F6-P3:双 404=autoscaling 组未注册(k8s 语义:组不存在 404、RBAC 拒绝 403)
+            // ——HPA 不可能存在,视同「确认无 HPA」;曾当「读不到」永久 skip,
+            // 「确认后重试」的指引在该类集群永不兑现,模型只能空转
+            if (r.status === 404) r = { status: 200, body: { items: [] } }
             if (r.status >= 300) {
               // 「读不到≠没有」：探测失败就放行写入可能正好抹掉用户的 HPA 决策(fail-open 事故)
               return {

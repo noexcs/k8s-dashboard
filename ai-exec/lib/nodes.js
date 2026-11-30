@@ -330,9 +330,13 @@ export function buildNodeTools(clusterRef) {
             }
           }
           const readyCond = (node.status?.conditions ?? []).find((cd) => cd.type === 'Ready')
+          // F6-P3:曾两处各写一个 note 键——metrics 缺失分支后写覆盖前写,
+          // 「截断集冒充全量」最需要告警的组合(无 metrics-server + Pod 触分页上限)反而静默
+          const viewNotes = [...nodeNotes]
+          if (!metricBlock) viewNotes.push('metrics-server 不可用，已用承诺水位')
           return {
             name,
-            ...(nodeNotes.length ? { note: nodeNotes.join('；') } : {}),
+            ...(viewNotes.length ? { note: viewNotes.join('；') } : {}),
             ready: readyCond?.status === 'True',
             conditions: (node.status?.conditions ?? []).map((cd) => ({
               type: cd.type,
@@ -361,7 +365,6 @@ export function buildNodeTools(clusterRef) {
               limitsMemPercent: pct(c?.limitsMem ?? null, allocMem),
             },
             metrics: metricBlock,
-            ...(metricBlock ? {} : { note: 'metrics-server 不可用，已用承诺水位' }),
             pods: podRows,
             warningEvents: eventsRes.items
               .filter((e) => e.type === 'Warning')
