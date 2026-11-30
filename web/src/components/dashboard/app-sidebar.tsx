@@ -68,12 +68,15 @@ function NavItem({
 function NavGroup({
   label,
   items,
+  emptyNote,
 }: {
   label: string
   items: { to: string; Icon?: LucideIcon; label: string }[]
+  /** F22-P3:空组如实渲染说明而非整组蒸发(全组 CRD 读失败 ≠ 集群没有 CRD) */
+  emptyNote?: string
 }) {
   const t = useT()
-  if (items.length === 0) return null
+  if (items.length === 0 && !emptyNote) return null
   return (
     <SidebarGroup>
       <SidebarGroupLabel>{t(label)}</SidebarGroupLabel>
@@ -82,6 +85,9 @@ function NavGroup({
           {items.map(it => (
             <NavItem key={it.label} {...it} />
           ))}
+          {items.length === 0 && emptyNote && (
+            <p className="px-2 py-1 text-xs text-muted-foreground">{t(emptyNote)}</p>
+          )}
         </SidebarMenu>
       </SidebarGroupContent>
     </SidebarGroup>
@@ -103,13 +109,14 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
     label: string
     hidden: boolean
   }
-  const groups: { key: string; label: string; items: NavRow[] }[] = nav.orderedSections.flatMap(
-    (section): { key: string; label: string; items: NavRow[] }[] => {
+  const groups: { key: string; label: string; items: NavRow[]; emptyNote?: string }[] = nav.orderedSections.flatMap(
+    (section): { key: string; label: string; items: NavRow[]; emptyNote?: string }[] => {
       if (section === 'crd')
-        // F21-P3:首轮全组失败且无兜底时 defs 空——整组消失=「集群没有 CRD」观感,
-        // 与「部分读取失败」标签分支互斥留下谎报暗面;空组也要如实挂组
+        // F21-P3/F22-P3:全组失败 defs 空时整组消失=「集群没有 CRD」观感;
+        // 上一版只放开构造端,NavGroup 的 items.length===0 守卫让修复成了 no-op——
+        // 现空组带 emptyNote 走渲染端
         return crds.length > 0 || crdsPartial
-          ? [{ key: 'crd', label: crdsPartial ? 'ui:crdsPartial' : 'ui:customResources', items: crds.map(def => ({ to: listRoute(def, c), Icon: kindIconFor(def), label: def.label, hidden: nav.hidden.has(def.kind) })) }]
+          ? [{ key: 'crd', label: crdsPartial ? 'ui:crdsPartial' : 'ui:customResources', items: crds.map(def => ({ to: listRoute(def, c), Icon: kindIconFor(def), label: def.label, hidden: nav.hidden.has(def.kind) })), ...(crdsPartial && crds.length === 0 ? [{ emptyNote: 'ui:crdsPartialEmpty' }] : []) }]
           : []
       const items: NavRow[] = sectionItems(section).map(def => ({
         to: def.dedicated ? `/c/${encodeURIComponent(c)}/${def.dedicated}` : listRoute(def, c),
@@ -148,7 +155,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
       <SidebarContent>
         <NavMain />
         {groups.map(g => (
-          <NavGroup key={g.key} label={g.label} items={g.items.filter(it => !it.hidden)} />
+          <NavGroup key={g.key} label={g.label} items={g.items.filter(it => !it.hidden)} emptyNote={g.emptyNote} />
         ))}
       </SidebarContent>
       <SidebarFooter>

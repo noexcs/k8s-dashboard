@@ -81,11 +81,14 @@ export function LogsView(props: {
       // F20-P3:纯 \r(进度条/覆写类输出)永不结算——bufRef 无界增长且 lastIndexOf
       // 每次全串扫 O(n²);\r 也作行界结算,超 64KB 无行界则强制切断防无界
       if (bufRef.current.length > 65_536) {
-        const cut = bufRef.current.lastIndexOf('\r')
+        // F22-P3:\n 优先于 \r——CRLF 大块日志按 \r 切会让每段以 \n 开头,
+        // 视图双倍行距+下载插入源不存在的空行;缓冲内无 \n 才退 \r
+        const nl = bufRef.current.lastIndexOf('\n')
+        const cut = nl >= 0 ? nl : bufRef.current.lastIndexOf('\r')
         if (cut >= 0) {
           const chunk = bufRef.current.slice(0, cut + 1)
           bufRef.current = bufRef.current.slice(cut + 1)
-          emitLines(chunk.split('\r'))
+          emitLines(chunk.split(cut === nl ? '\n' : '\r'))
           return
         }
         const hard = bufRef.current.slice(0, 32_768)
@@ -127,9 +130,15 @@ export function LogsView(props: {
         // ——不处理则 following 仍 true,UI 谎报跟随中,值班读成「容器没有新日志」。
         // 如实收尾:末行残段落账(W6)、跟随转关(一次点击即可续流)、给出结束说明
         if (!ac.signal.aborted && following && !previous) {
-          // F21-P2:只补换行促结算——append 首行本就 += 进 bufRef,旧式再传一遍
-          // 尾段等于双写,末行以两遍文本进视图与下载(崩溃取证伪日志)
-          if (bufRef.current) append('\n')
+          // F21-P2/F22-P3:尾段直排结算,不经 append——append 的 >64KB 强制切断
+          // 分支切完即 return,留尾死在 bufRef(流已关永不落账,≥64KB 末行尾部
+          // 永久丢);直排与「阈值内 append('\n')」逐字等价:按 \n 拆全行、
+          // 补位喂 pop 契约、\r 留在行内(与阈值内正常路径一致)
+          if (bufRef.current) {
+            const tail = bufRef.current
+            bufRef.current = ''
+            emitLines([...tail.split('\n'), ''])
+          }
           justEndedRef.current = true
           setFollowing(false)
           setEnded(true)

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { tf, useT } from '@/i18n'
 import { useQueryClient } from '@tanstack/react-query'
 import { Plus, TriangleAlert } from 'lucide-react'
-import { addCluster } from '@/api/client'
+import { addCluster, findUnroutableClusterName } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 
@@ -28,6 +28,9 @@ export default function FirstRun({ loading, error, dynamicEnabled }: { loading: 
     setBusy(true)
     setErr(null)
     try {
+      // F22-P2:本屏是 addCluster 第二写入口(Day-1 主路径),与设置页同闸
+      const dotName = findUnroutableClusterName(kcText)
+      if (dotName) throw new Error(tf('settings:clusterDotRejected', { name: dotName }))
       await addCluster(kcText)
       setKcText('')
       await refresh()

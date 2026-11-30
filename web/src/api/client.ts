@@ -1,7 +1,7 @@
 // headlamp-server API 客户端：一律 /clusters/:name/... 代理路径，不直连 API server
 // 所有请求同源：生产由 headlamp-server 托管；开发由 vite proxy 转发到 :4467
 
-import { stringify as yamlStringify } from 'yaml'
+import { parse as yamlParse, stringify as yamlStringify } from 'yaml'
 import { RESOURCE_MAP } from '@/resources/registry'
 import { readLs } from '@/lib/storage'
 import { t, tf } from '@/i18n'
@@ -462,6 +462,19 @@ export async function canI(
 // 之后 /clusters/:name/* 代理与内置集群完全同路径，前端 API 层零特判。
 
 /** 粘贴的 kubeconfig 文本 → base64 → POST /cluster；后端导入其中全部 context，返回新 config */
+/** F22-P2:P2+P2 两条的公共闸——`.`/`..` 名在 WHATWG URL 层连 %2E 都按点段
+ * 移除,路由不可达(点击即整站 404)。addCluster 有两处写入口(设置页/首屏
+ * FirstRun),校验必须在 POST 之前于两处同卡;文案由调用方生成(错误消息
+ * 判据不得依赖语言前缀)。解析失败返回 null 放行,坏 kubeconfig 由后端报原文。 */
+export function findUnroutableClusterName(kubeconfigText: string): string | null {
+  try {
+    const kc = yamlParse(kubeconfigText) as { contexts?: { name?: string }[] } | null
+    return (kc?.contexts ?? []).find(x => x?.name === '.' || x?.name === '..')?.name ?? null
+  } catch {
+    return null
+  }
+}
+
 export async function addCluster(kubeconfigText: string): Promise<void> {
   const b64 = btoa(unescape(encodeURIComponent(kubeconfigText)))
   const res = await fetch('/cluster', {
