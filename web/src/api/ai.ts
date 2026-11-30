@@ -4,12 +4,12 @@
 import type { UIMessage } from 'ai'
 import { tf } from '@/i18n'
 
-export interface AiModel {
+interface AiModel {
   id: string
   name: string
 }
 
-export interface AiSessionSummary {
+interface AiSessionSummary {
   id: string
   title: string
   cluster: string
@@ -30,6 +30,18 @@ export type AiChatMessage = UIMessage<AiSessionMetadata, never>
 async function json<T>(res: Response): Promise<T> {
   if (!res.ok) throw new Error(tf('ai:apiError', { status: res.status }))
   return (await res.json()) as T
+}
+
+/**
+ * /ai GET 统一出口（Q1#12）：裸 `fetch().then(r.json())` 把 `{error}` JSON 错误体
+ * 当「成功且空」——历史下拉变「暂无报告」、处置图空 = 整页谎报。此处一次 ok 门，
+ * 调用方只留本地类型。
+ */
+export function aiGet<T>(path: string, params?: Record<string, string | undefined>): Promise<T> {
+  const p = new URLSearchParams()
+  for (const [k, v] of Object.entries(params ?? {})) if (v) p.set(k, v)
+  const qs = p.toString()
+  return fetch(`/ai${path}${qs ? `?${qs}` : ''}`, { headers: { Accept: 'application/json' } }).then(r => json<T>(r))
 }
 
 /** 模型列表（来自 ai-exec models.json 目录）；404/空 = 服务未就绪 */

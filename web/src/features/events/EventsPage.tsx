@@ -71,12 +71,9 @@ export function EventsPage() {
     }
   }, [items, showNormal, nsFilter, filter, allNs])
 
-  if (error && items.length === 0) {
-    return <Alert variant="destructive">{error}</Alert>
-  }
-
   // 与其他列表页同一表格（ResourceDataTable）：表头/行高/排序/筛选/分页/问 AI 全部共用，
   // 专用 grid 已退役——同类列表不该有两套密度和两种表头
+  // cols 声明必须先于下方 error 早退（Q1#2）：markRecovered→setError(null) 帧 hook 数 +1 = 崩页
   const cols = useMemo<Col<Event>[]>(
     () => [
       {
@@ -131,6 +128,10 @@ export function EventsPage() {
     ],
     [lang, sorted],
   )
+
+  if (error && items.length === 0) {
+    return <Alert variant="destructive">{error}</Alert>
+  }
 
   return (
     <div className="flex h-full flex-col">

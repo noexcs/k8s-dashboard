@@ -302,6 +302,8 @@ export function SettingsPage() {
     }
   }, [])
   const flashT = useRef(0)
+  // 卸载清理（Q1#13）：600ms 闪光定时器不随 jump 流程自带清理，组件销毁即撤
+  useEffect(() => () => clearTimeout(flashT.current), [])
   const jump = (sid: string) => {
     const el = document.getElementById(sid)
     if (!el) return

@@ -19,6 +19,8 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 import { dispStale } from '@/lib/disp'
+import { aiGet } from '@/api/ai'
+import { actorFields } from '@/lib/storage'
 import { shortTime } from '@/lib/format'
 import { RESOURCE_MAP, detailRoute } from '@/resources/registry'
 import { askAi } from '@/features/ai/askBus'
@@ -118,7 +120,7 @@ export function InspectPage() {
   const [recurOnly, setRecurOnly] = useState(false)
   const q = useQuery({
     queryKey: ['inspect', cluster, nonce],
-    queryFn: () => fetch(`/ai/inspect?cluster=${encodeURIComponent(cluster ?? '')}`).then((r) => r.json() as Promise<ReportResp>),
+    queryFn: () => aiGet<ReportResp>('/inspect', { cluster: cluster ?? '' }),
     enabled: started,
     retry: 0,
     // rerun 换 key 时保留旧报告占位：否则「巡检中」这段最长等待恰恰全白
@@ -127,7 +129,7 @@ export function InspectPage() {
   // 历史报告：reports.jsonl 已有数据才有意义，页面一开就拉（纯读、体量小）
   const history = useQuery({
     queryKey: ['inspect-reports', cluster],
-    queryFn: () => fetch(`/ai/reports?cluster=${encodeURIComponent(cluster ?? '')}`).then((r) => r.json() as Promise<{ items: Report[] }>),
+    queryFn: () => aiGet<{ items: Report[] }>('/reports', { cluster: cluster ?? '' }),
     retry: 0,
     // 后台定时扫描 30 分钟一档；读档中的页面要能发现「盘上有更新的报告」
     refetchInterval: 60_000,
@@ -135,21 +137,18 @@ export function InspectPage() {
   // 处置状态：page 开就拉（体量 ≤ 键数，纯读）
   const disp = useQuery({
     queryKey: ['dispositions', cluster],
-    queryFn: () =>
-      fetch(`/ai/disposition?cluster=${encodeURIComponent(cluster ?? '')}`).then(
-        (r) => r.json() as Promise<{ items: { key: string; state: DispState; note?: string; ts?: string }[] }>,
-      ),
+    queryFn: () => aiGet<{ items: { key: string; state: DispState; note?: string; ts?: string }[] }>('/disposition', { cluster: cluster ?? '' }),
     retry: 0,
   })
   // 「恢复」名单 join 审计：恢复多半是某次变更修好的，名单旁直显疑似关联变更
   const auditRel = useQuery({
     queryKey: ['audit-rel', cluster, viewOld?.diff?.prevGeneratedAt ?? q.data?.diff?.prevGeneratedAt ?? null],
-    queryFn: () => {
-      const p = new URLSearchParams({ limit: '300', cluster: cluster ?? '' })
-      const since = viewOld?.diff?.prevGeneratedAt ?? q.data?.diff?.prevGeneratedAt
-      if (since) p.set('since', since)
-      return fetch(`/ai/audit?${p}`).then((r) => r.json() as Promise<{ items: AuditLite[] }>)
-    },
+    queryFn: () =>
+      aiGet<{ items: AuditLite[] }>('/audit', {
+        limit: '300',
+        cluster: cluster ?? '',
+        since: (viewOld?.diff?.prevGeneratedAt ?? q.data?.diff?.prevGeneratedAt) ?? undefined,
+      }),
     retry: 0,
     staleTime: 30_000,
   })
@@ -216,7 +215,7 @@ export function InspectPage() {
         state,
         ...(note ? { note } : {}),
         // 「谁把这条异常判成忽略」也是责任账（与 UI 写/交接同一署名来源）
-        ...(localStorage.getItem('k8s-oncall') ? { actor: localStorage.getItem('k8s-oncall') } : {}),
+        ...actorFields(),
       }),
     })
       // 失败必须可见并回滚重拉：只读挂载下乐观态会一直假装「已处置」到下次刷新
@@ -248,7 +247,7 @@ export function InspectPage() {
   // 周回看最小账：日摘要 7 行（明细 20 份配额之外），异常水位一眼可读
   const dailyQ = useQuery({
     queryKey: ['inspect-daily', cluster],
-    queryFn: () => fetch(`/ai/inspect/daily?cluster=${encodeURIComponent(cluster ?? '')}`).then((r) => r.json() as Promise<{ items: { date: string; findings: number; added: string[]; resolved: string[]; worst?: string[]; water?: { pctCpu: number | null; pctMem: number | null } }[] }>),
+    queryFn: () => aiGet<{ items: { date: string; findings: number; added: string[]; resolved: string[]; worst?: string[]; water?: { pctCpu: number | null; pctMem: number | null } }[] }>('/inspect/daily', { cluster: cluster ?? '' }),
     retry: 0,
     staleTime: 60_000,
   })
@@ -269,11 +268,13 @@ export function InspectPage() {
     const winLabel =
       exportWin === 'scan' ? t('inspect:winScan') : exportWin === '8h' ? t('inspect:win8h') : t('inspect:winDay')
     let auditItems: AuditLite[] = []
+    let auditFailed = false
     try {
-      const p = new URLSearchParams({ limit: '300', cluster: cluster ?? '' })
-      if (winSince) p.set('since', winSince)
-      auditItems = ((await (await fetch(`/ai/audit?${p}`)).json()) as { items?: AuditLite[] }).items ?? []
-    } catch { /* 审计取数失败不拦导出 */ }
+      auditItems = (await aiGet<{ items?: AuditLite[] }>('/audit', { limit: '300', cluster: cluster ?? '', since: winSince })).items ?? []
+    } catch {
+      // 审计取数失败不拦导出，但必须标注（Q1#5）：整段静默缺失 = 文档头「窗口完整」谎报「本班零变更」
+      auditFailed = true
+    }
     // 窗口标注写进接收人手里的那份文件：无标注=接收方无从知道覆盖面。
     // 两段新鲜度也必须标注：异常清单=当前视图快照（可能几小时前），变更/待裁决=导出时刻
     const snapGap = Date.now() - new Date(report.generatedAt).getTime()
@@ -304,10 +305,13 @@ export function InspectPage() {
       // 截断必须显式（inspect.js truncNote 同纪律）：交班文档恰恰最不能漏账
       if (auditItems.length > 60) lines.push(`> ${tf('inspect:mdAuditTrunc', { shown: 60, total: auditItems.length })} ${base}/audit`)
       lines.push('')
+    } else if (auditFailed) {
+      lines.push(`## ${t('inspect:changesSection')}`, `> ${t('inspect:mdAuditFail')}`, '')
     }
     // 待裁决=下一班真待办：**全集群**（接手人轮值多集群时别漏他山的）+ 直达裁决深链
+    let pendingFailed = false
     try {
-      const pend = (await (await fetch('/ai/pending')).json() as { items: { toolName: string; sessionId: string; expiresAt: number; cluster?: string }[] }).items
+      const pend = (await aiGet<{ items: { toolName: string; sessionId: string; expiresAt: number; cluster?: string }[] }>('/pending')).items
       if (pend.length > 0) {
         lines.push(`## ${t('inspect:pendingSection')}`)
         for (const p of pend) {
@@ -317,7 +321,10 @@ export function InspectPage() {
         }
         lines.push('')
       }
-    } catch { /* 待裁决取数失败不阻断导出 */ }
+    } catch {
+      pendingFailed = true // 不阻断导出，但缺段必须标注——同 auditFailed（Q1#5）
+    }
+    if (pendingFailed) lines.push(`## ${t('inspect:pendingSection')}`, `> ${t('inspect:mdPendingFail')}`, '')
     return { md: lines.join('\n'), winLabel }
   }
 
@@ -346,7 +353,7 @@ export function InspectPage() {
       const r = await fetch('/ai/handover', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ cluster: cluster ?? 'default', md: built.md, window: built.winLabel, ...(localStorage.getItem('k8s-oncall') ? { actor: localStorage.getItem('k8s-oncall') } : {}) }),
+        body: JSON.stringify({ cluster: cluster ?? 'default', md: built.md, window: built.winLabel, ...actorFields() }),
       })
       // 透传服务端诊断：只读挂载的 500 与服务不可达是两个处方，别押宝
       if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error || `HTTP ${r.status}`)

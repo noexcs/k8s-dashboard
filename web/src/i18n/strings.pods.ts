@@ -79,7 +79,6 @@ export const STRINGS_PODS: Record<string, Entry> = {
   'pods:debugStarted': { zh: '调试容器 {name} 已注入', en: 'Debug container {name} injected' },
   'pods:debugAttachHint': { zh: '首次启动需拉取镜像，可能需数十秒；终端里如提示容器未就绪，稍候重连', en: 'First start pulls the image and may take tens of seconds; reconnect the terminal if the container is not ready yet' },
   'pods:createdAt': { zh: '创建时间', en: 'Created' },
-  'pods:containersHeader': { zh: '容器（{n}）', en: 'Containers ({n})' },
   'pods:containersWord': { zh: '容器状态', en: 'Containers' },
   'pods:readyContainers': { zh: '就绪容器', en: 'ready containers' },
   'pods:runningFor': { zh: '已运行', en: 'up' },
@@ -137,5 +136,4 @@ export const STRINGS_PODS: Record<string, Entry> = {
   'pods:wsConnectFailed': { zh: 'WS 连接失败', en: 'WS connection failed' },
   'pods:wsClosed': { zh: 'WS 连接关闭', en: 'WS connection closed' },
   'pods:connectionLost': { zh: '连接已断开', en: 'Connection lost' },
-  'pods:execError': { zh: 'exec 错误', en: 'exec error' },
 }

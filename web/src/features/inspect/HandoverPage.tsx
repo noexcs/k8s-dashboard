@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { ClipboardCheck, FileText } from 'lucide-react'
 import { tf, useT } from '@/i18n'
 import { shortTime } from '@/lib/format'
+import { actorFields } from '@/lib/storage'
 import { Markdown } from '@/components/markdown'
 import { Button } from '@/components/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
@@ -41,13 +42,31 @@ export function HandoverPage() {
     retry: 0,
   })
 
+  // hooks 必须全部先于下方 q.isError 早退（Q1#1）：error↔成功转换帧 hook 数变化
+  // 直接 "Rendered more hooks than during the previous render" 崩页。ackQ 有 enabled 门，提前声明无副作用。
+  const doc = q.data
+  // 「接」的账：刷新后 ack 不再是本地私事——查审计 join（同人对同单可无限重按 = 假握手）
+  const [ackedNow, setAckedNow] = useState<{ ts: string; actor?: string } | null>(null)
+  const ackQ = useQuery({
+    queryKey: ['handover-ack', id, doc?.cluster],
+    queryFn: async () => {
+      // 旧档（ackedTs 回写上线前）兜底：谓词下推到服务端，账厚后不受 300 条窗口摆布
+      const r = await fetch(`/ai/audit?limit=1&verb=handover_ack&target=${encodeURIComponent(id ?? '')}`)
+      if (!r.ok) return null
+      const items = ((await r.json()) as { items: { ts: string; actor?: string }[] }).items
+      return items[0] ?? null
+    },
+    retry: 0,
+    enabled: !!doc,
+  })
+
   const ack = async () => {
     setAckState('busy')
     try {
       const r = await fetch('/ai/handover/ack', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ id, ...(localStorage.getItem('k8s-oncall') ? { actor: localStorage.getItem('k8s-oncall') } : {}) }),
+        body: JSON.stringify({ id, ...actorFields() }),
       })
       if (r.status === 409) {
         // 已被他人接下：不是失败，把真相刷出来（refetch 让 doc.ackedTs 上墙）
@@ -61,7 +80,7 @@ export function HandoverPage() {
       // 本人接班的时刻与署名在成功帧定格（此后 doc refetch 带 ackedTs 接管显示）
       setAckedNow({
         ts: new Date().toISOString(),
-        ...(localStorage.getItem('k8s-oncall') ? { actor: localStorage.getItem('k8s-oncall') ?? '' } : {}),
+        ...actorFields(),
       })
       void q.refetch()
     } catch {
@@ -93,21 +112,6 @@ export function HandoverPage() {
     )
   }
 
-  const doc = q.data
-  // 「接」的账：刷新后 ack 不再是本地私事——查审计 join（同人对同单可无限重按 = 假握手）
-  const [ackedNow, setAckedNow] = useState<{ ts: string; actor?: string } | null>(null)
-  const ackQ = useQuery({
-    queryKey: ['handover-ack', id, doc?.cluster],
-    queryFn: async () => {
-      // 旧档（ackedTs 回写上线前）兜底：谓词下推到服务端，账厚后不受 300 条窗口摆布
-      const r = await fetch(`/ai/audit?limit=1&verb=handover_ack&target=${encodeURIComponent(id ?? '')}`)
-      if (!r.ok) return null
-      const items = ((await r.json()) as { items: { ts: string; actor?: string }[] }).items
-      return items[0] ?? null
-    },
-    retry: 0,
-    enabled: !!doc,
-  })
   // 凭证首选文档本体（永久），审计 join 只兜旧档；服务端 409 是最终闸门
   // render 期不现造时间戳（重渲染=接班时刻漂移）；本人 ack 的时刻在成功分支定格
   const acked = doc?.ackedTs

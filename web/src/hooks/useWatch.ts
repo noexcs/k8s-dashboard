@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError, list, watchStream } from '@/api/client'
 import type { K8sObject, WatchEvent } from '@/api/types'
 
-export interface WatchState<T extends K8sObject> {
+interface WatchState<T extends K8sObject> {
   /** 当前全量（按 name 排序） */
   items: T[]
   /** uid → 对象 */

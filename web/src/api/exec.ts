@@ -18,7 +18,7 @@
 // tailnet 集群的代理拨号在 101 之前同步完成,可长达 60s+ → 30s 上限太紧,取 90s。
 import { t } from '@/i18n'
 
-export interface ExecOptions {
+interface ExecOptions {
   /** 是否分配 pty。默认 true。 */
   tty?: boolean
   /** exec 命令。默认 ['sh']。 */

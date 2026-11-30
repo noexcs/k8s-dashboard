@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Download, File as FileIcon, FileText, Folder, Home, Loader2, RefreshCw, Upload, X } from 'lucide-react'
 import { toast } from 'sonner'
-import { execCapture, execPod } from '@/api/exec'
+import { execCapture, execPod, type ExecHandle } from '@/api/exec'
 import { tf, useT } from '@/i18n'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -87,13 +87,23 @@ export function FilesTab({
   const [uploading, setUploading] = useState(false)
   const [jump, setJump] = useState<string | null>(null)
   const uploadRef = useRef<HTMLInputElement>(null)
+  // 世代门（Q1#7）：连点目录时旧目录的慢帧不得覆盖新目录列表；upload 完成后的 reload
+  // 沿用开始时刻的世代——期间用户已导航则作废
+  const loadGen = useRef(0)
+  // 上传的 exec handle 存 ref：切走页面时由 cleanup 关闭（Q1#7 exec WS 无取消路径）
+  const upExecRef = useRef<ExecHandle | null>(null)
+  useEffect(() => () => {
+    upExecRef.current?.close()
+    upExecRef.current = null
+  }, [])
 
   const load = useCallback(
-    async (p: string) => {
+    async (p: string, gen: number) => {
       setBusy(true)
       setError(null)
       try {
         const r = await execCapture(cluster, ns, pod, container, ['sh', '-c', `ls -lA ${q(p)} 2>&1`])
+        if (gen !== loadGen.current) return
         const text = new TextDecoder().decode(decode(r.chunks))
         if (r.code !== 0 || text.includes('No such file') || text.includes('Not a directory')) {
           setError(text.trim() || tf('pods:filesLsFailed', { code: r.code ?? -1 }))
@@ -108,16 +118,17 @@ export function FilesTab({
         es.sort((a, b) => (a.type === 'd' ? 0 : 1) - (b.type === 'd' ? 0 : 1) || a.name.localeCompare(b.name))
         setEntries(es)
       } catch (e) {
+        if (gen !== loadGen.current) return
         setError(e instanceof Error ? e.message : String(e))
       } finally {
-        setBusy(false)
+        if (gen === loadGen.current) setBusy(false)
       }
     },
     [cluster, ns, pod, container],
   )
 
   useEffect(() => {
-    void load(path)
+    void load(path, ++loadGen.current)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path, container])
 
@@ -166,6 +177,7 @@ export function FilesTab({
   const uploadFile = async (file: File) => {
     const target = joinPath(path, file.name)
     const tmp = `/tmp/.k8s-upload-${Math.random().toString(36).slice(2, 8)}.b64`
+    const uploadGen = loadGen.current
     setUploading(true)
     try {
       const b64: string = await new Promise((res, rej) => {
@@ -179,6 +191,7 @@ export function FilesTab({
         tty: false,
         command: ['sh', '-c', `head -c ${payload.length} | base64 -d > ${q(tmp)} && mv ${q(tmp)} ${q(target)}`],
       })
+      upExecRef.current = handle
       // holder 对象而非裸变量：闭包赋值不参与 TS 控制流窄化（属性窄化在函数调用处重置）
       const exitRef: { v: { code: number | null; reason: string } | null } = { v: null }
       handle.onExit((code, reason) => (exitRef.v = { code, reason }))
@@ -191,15 +204,19 @@ export function FilesTab({
       // head 收满 N 字节自行退出；等待收尾
       for (let w = 0; w < 100 && !exitRef.v; w++) await delay(200)
       handle.close()
+      upExecRef.current = null
       const exit = exitRef.v
       if (!exit || exit.code !== 0) {
         throw new Error(exit?.reason || tf('pods:filesUploadFailed', { code: exit?.code ?? -1 }))
       }
       toast.success(tf('pods:filesUploaded', { name: file.name }))
-      void load(path)
+      void load(path, uploadGen)
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e))
     } finally {
+      // 失败/中断路径同样释放 WS（成功路径已置 null，这里只兜漏网）
+      upExecRef.current?.close()
+      upExecRef.current = null
       setUploading(false)
     }
   }
@@ -244,7 +261,7 @@ export function FilesTab({
           <Button variant="outline" size="sm" onClick={() => setJump(jump === null ? path : null)}>
             {t('pods:filesGo')}
           </Button>
-          <Button variant="outline" size="icon" className="size-7" title={t('pods:filesRefresh')} onClick={() => void load(path)} disabled={busy}>
+          <Button variant="outline" size="icon" className="size-7" title={t('pods:filesRefresh')} onClick={() => void load(path, ++loadGen.current)} disabled={busy}>
             <RefreshCw className={busy ? 'size-3.5 animate-spin' : 'size-3.5'} />
           </Button>
           <Button

@@ -38,7 +38,7 @@ export function shortTime(ts?: string, sec = false): string {
 }
 
 /** podWaitingReason 消费的容器状态子集：Pod 的 ContainerStatus 与总览 WorkloadRowPods 的宽松行形状都兼容 */
-export interface CrashEvidence {
+interface CrashEvidence {
   restartCount?: number
   state?: { waiting?: { reason?: string } | null; running?: unknown; terminated?: { reason?: string; exitCode?: number } | null } | null
   lastState?: { terminated?: { reason?: string; exitCode?: number } | null } | null
@@ -63,7 +63,7 @@ export function podWaitingReason(cs: readonly CrashEvidence[]): string | null {
   return null
 }
 
-export interface PodHealth {
+interface PodHealth {
   key: 'running' | 'waiting' | 'crashed' | 'terminated' | 'pending'
   label: string
   dot: string // tailwind 背景色

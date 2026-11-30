@@ -335,7 +335,15 @@ function HelmDetailPage({ cluster, ns, name }: { cluster: string; ns: string; na
   const [busy, setBusy] = useState(false)
   // waitForAction 最长等 5 分钟：等待期间离开页面（卸载）后不得再 setBusy/toast/navigate
   const mounted = useRef(true)
-  useEffect(() => () => { mounted.current = false }, [])
+  // 卸载同时 abort 在途轮询本体（Q1#9）——mounted 门只拦 setState，拦不住 3s×100 的请求循环
+  const waitCtl = useRef<AbortController | null>(null)
+  useEffect(() => {
+    waitCtl.current = new AbortController()
+    return () => {
+      mounted.current = false
+      waitCtl.current?.abort()
+    }
+  }, [])
 
   const { data: release, isLoading, error, refetch } = useQuery({
     queryKey: ['helm-release', cluster, ns, name],
@@ -391,7 +399,7 @@ function HelmDetailPage({ cluster, ns, name }: { cluster: string; ns: string; na
       await uninstallRelease(cluster, ns, name)
       if (!mounted.current) return
       toast.info(tf('sys:uninstalling', { name }))
-      const s = await waitForAction(cluster, name, 'uninstall', 5 * 60_000)
+      const s = await waitForAction(cluster, name, 'uninstall', 5 * 60_000, undefined, waitCtl.current?.signal)
       if (!mounted.current) return
       if (s.status === 'success') {
         toast.success(tf('sys:uninstalled', { name }))
@@ -418,7 +426,7 @@ function HelmDetailPage({ cluster, ns, name }: { cluster: string; ns: string; na
       await rollbackRelease(cluster, ns, name, revision)
       if (!mounted.current) return
       toast.info(tf('sys:rollingBack', { name, rev: revision }))
-      const s = await waitForAction(cluster, name, 'rollback', 5 * 60_000)
+      const s = await waitForAction(cluster, name, 'rollback', 5 * 60_000, undefined, waitCtl.current?.signal)
       if (!mounted.current) return
       if (s.status === 'success') {
         toast.success(tf('sys:rolledBack', { rev: revision }))

@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Bell, Check, Eye, EyeOff, Info, Pencil, Plus, RefreshCw, RotateCcw, Send, Trash2, X } from 'lucide-react'
 import { tf, useT } from '@/i18n'
-import { readLs } from '@/lib/storage'
+import { actorFields } from '@/lib/storage'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -129,10 +129,7 @@ export function AIServiceCard() {
   // PUT 在途标记：双击保存/还原=并发双 PUT，后一个可能盖掉前一个的错误播报
   const [cfgBusy, setCfgBusy] = useState(false)
   // r8#2：裸 getItem 在禁存环境同步 throw 于 fetch 前——模型/Key/值班人三写路径点击全瘫
-  const actorPatch = () => {
-    const a = readLs('k8s-oncall')
-    return a ? { actor: a } : {}
-  }
+  const actorPatch = actorFields
   const saveCfg = async () => {
     if (!editKey || cfgBusy) return
     // Enter 路径也堵住「空密钥=静默清除」
@@ -150,14 +147,9 @@ export function AIServiceCard() {
         setEditKey(null)
         return
       }
-      const r = await fetch('/ai/config', {
-        method: 'PUT',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ [editKey]: draft, ...actorPatch() }),
-      })
-      const d = (await r.json()) as { ok?: boolean; error?: string }
-      if (!d.ok) {
-        setCfgErr(editKey, tf('settings:cfgSaveFail', { err: d.error ?? '' }))
+      const err = await putConfig({ [editKey]: draft })
+      if (err) {
+        setCfgErr(editKey, tf('settings:cfgSaveFail', { err }))
         return
       }
       // 乐观写缓存：refetch 要一个 RTT，期间展示瓦若回退 env 旧值+丢覆盖徽标=「保存失败」的假象
@@ -187,13 +179,8 @@ export function AIServiceCard() {
     setCfgBusy(true)
     setCfgErr(key, '')
     try {
-      const r = await fetch('/ai/config', {
-        method: 'PUT',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ [key]: null, ...actorPatch() }),
-      })
-      const d = (await r.json()) as { ok?: boolean; error?: string }
-      if (!d.ok) setCfgErr(key, tf('settings:cfgRevertFail', { err: d.error ?? '' }))
+      const err = await putConfig({ [key]: null })
+      if (err) setCfgErr(key, tf('settings:cfgRevertFail', { err }))
       else {
         // 同保存：还原成功瞬间就地回 env 底座，不空窗一个 RTT
         queryClient.setQueryData<AiConfig | undefined>(['ai-config'], old => {
@@ -331,14 +318,14 @@ export function AIServiceCard() {
     void testProvider({ id: f.id, baseUrl, api: f.api, apiKey: f.apiKey === '' && f.hasKey ? '__KEEP__' : f.apiKey }, f.id ?? 'new')
   }
   // 整表替换语义下,基于页面加载时的旧缓存写回会吞掉期间别的页面/操作加的条目
-  // （实锤:测试时一条新加 provider 被 stale 表单的保存覆盖丢失）——写前先拉最新
+  // （实锤:测试时一条新加 provider 被 stale 表单的保存覆盖丢失）——写前先拉最新。
+  // 拉失败必须中止本次写（Q1#3）：回退 stale 再 PUT = 本函数要防的静默删条目原样复活，
+  // 且 r.ok 未查时 500 的 JSON 错误体也伪装成「空列表」。
   const listItems = async (): Promise<ProviderItem[]> => {
-    try {
-      const d = (await (await fetch('/ai/config')).json()) as { llmProviders?: { items: ProviderItem[] } }
-      return d.llmProviders?.items ?? provs?.items ?? []
-    } catch {
-      return provs?.items ?? []
-    }
+    const r = await fetch('/ai/config')
+    if (!r.ok) throw new Error(`HTTP ${r.status}`)
+    const d = (await r.json()) as { llmProviders?: { items?: ProviderItem[] } }
+    return d.llmProviders?.items ?? []
   }
   const saveProvider = async () => {
     if (!provForm || provBusy) return
@@ -373,6 +360,9 @@ export function AIServiceCard() {
       }
       setProvForm(null)
       afterProvChange()
+    } catch (e) {
+      // 失败必须可见（Q1#4）：只 try/finally 时网络断=unhandled rejection，UI 零反馈
+      setProvErr(e instanceof Error ? e.message : String(e))
     } finally {
       setProvBusy(false)
     }
@@ -386,6 +376,8 @@ export function AIServiceCard() {
       const err = await putConfig({ llmProviders: rest.length ? rest : null })
       if (err) setProvErr(err)
       else afterProvChange()
+    } catch (e) {
+      setProvErr(e instanceof Error ? e.message : String(e))
     } finally {
       setProvBusy(false)
     }
@@ -397,6 +389,8 @@ export function AIServiceCard() {
       const err = await putConfig({ llmActiveProvider: id })
       if (err) setProvErr(err)
       else afterProvChange()
+    } catch (e) {
+      setProvErr(e instanceof Error ? e.message : String(e))
     } finally {
       setProvBusy(false)
     }
@@ -743,7 +737,7 @@ export function AIServiceCard() {
             <span className="shrink-0 text-xs text-muted-foreground">{t('settings:aiProviderDefaultModel')}</span>
             <Select
               value={String(cfgQ.data?.llmModel.value ?? '')}
-              onValueChange={v => { if (v) void putConfig({ llmModel: v }).then(e => (e ? setProvErr(e) : afterProvChange())) }}
+              onValueChange={v => { if (v) void putConfig({ llmModel: v }).then(e => (e ? setProvErr(e) : afterProvChange())).catch((e: unknown) => setProvErr(e instanceof Error ? e.message : String(e))) }}
               disabled={provBusy}
             >
               <SelectTrigger size="sm" className="max-w-[16rem] font-mono text-xs" aria-label={t('settings:aiProviderDefaultModel')}>

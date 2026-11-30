@@ -2,7 +2,7 @@
 // 版式：服务发现（ns/svc/port，浏览器经集群 API service-proxy，无需集群网络直连）为主面板
 // （inset 分组 + 双列字段）；显式 URL 为次级细节项，两者都填时 URL 优先（卡内即时提示）。
 // 卡头 action = 连通性徽标（探测中/已连接/不可达）；卡底 = 常驻实体按钮行（清除/保存）+ 脚注。
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
@@ -48,6 +48,10 @@ export function PromSettingsCard({ id }: { id?: string }) {
   const [saved, setSaved] = useState(() => !!readPromConfig(cluster))
   const [confirmClear, setConfirmClear] = useState(false)
   const clearTimer = useRef<number | undefined>(undefined)
+  // Q1#13：noStore 与卸载清理上移到早退之前——hook 数在单次挂载内恒定是本页不变量，
+  // 不再依赖「cluster 恒非空」的运行时巧合（原 :68 条件 useState 一并收口）
+  const [noStore, setNoStore] = useState(false)
+  useEffect(() => () => clearTimeout(clearTimer.current), [])
   const { reachable, checking } = usePrometheus(saved ? cluster : undefined)
 
   if (!cluster) return null
@@ -64,8 +68,6 @@ export function PromSettingsCard({ id }: { id?: string }) {
   // 四框全空 = 想清空：保存键语义切换为「清除」，走同一二段确认——否则空表单+保存=绕过确认的静默清除
   const allEmpty = !cfg.url.trim() && !cfg.ns.trim() && !cfg.svc.trim() && !port
   const saveActsAsClear = allEmpty && saved
-
-  const [noStore, setNoStore] = useState(false)
 
   const save = () => {
     const url = cfg.url.trim()

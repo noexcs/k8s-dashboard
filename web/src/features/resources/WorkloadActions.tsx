@@ -2,7 +2,7 @@
 // + 聚合日志（多 Pod 合流弹窗）。Scale 仅 Deployment/StatefulSet/ReplicaSet；重启仅前三种 workload。
 import { Loader2, MoreHorizontal, RotateCcw, Scaling, ScrollText } from 'lucide-react'
 import { WorkloadLogsDialog } from './WorkloadLogsDialog'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { ApiError, deleteObject, get, list, patchObject, podsPath } from '@/api/client'
@@ -169,7 +169,7 @@ export function ActionMenuItem({
 }
 
 /** 聚合日志门控的 SSAR 参数唯一来源：门控请求与禁用态点名文案共用一份事实 */
-export const AGG_LOGS_CHECK: PermissionCheck = { verb: 'get', group: '', version: 'v1', resource: 'pods/log' }
+const AGG_LOGS_CHECK: PermissionCheck = { verb: 'get', group: '', version: 'v1', resource: 'pods/log' }
 
 /**
  * 聚合日志「更多」菜单项（F10 头栏收敛的可复用件）：ghost GatedButton 门控与 outline 版一致——
@@ -246,10 +246,14 @@ export function WorkloadActions({ def, cluster, ns, name, currentReplicas, menuM
   const [restarting, setRestarting] = useState(false)
   const [logsOpen, setLogsOpen] = useState(false)
 
-  // 打开对话框时以最新 spec.replicas 为默认值
+  // 打开对话框时以最新 spec.replicas 为默认值。
+  // currentReplicas 不进依赖（Q1#10）：它来自 watch 实时值——对话框开着期间 HPA/他人一改
+  // 副本数，受控输入里用户刚敲的数字会被静默替换；ref 只供 scaleOpen 跃迁瞬间读最新值。
+  const replicasRef = useRef(currentReplicas)
+  useEffect(() => { replicasRef.current = currentReplicas }, [currentReplicas])
   useEffect(() => {
-    if (scaleOpen) setScaleVal(currentReplicas ?? 1)
-  }, [scaleOpen, currentReplicas])
+    if (scaleOpen) setScaleVal(replicasRef.current ?? 1)
+  }, [scaleOpen])
 
   // HPA 托管提示：直改 replicas 会被控制器按 min/max 抹掉（与行内弹层/AI scale 工具同口径）
   const hpaQ = useQuery({

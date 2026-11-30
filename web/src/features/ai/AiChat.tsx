@@ -238,6 +238,8 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
   )
   /** 挂载恢复闸门（低#3，restore effect 见下）：带会话 id 挂载即进恢复态 */
   const [restoring, setRestoring] = useState(() => sessionId != null)
+  // Q1#6：恢复/切换失败此前全静默——「没加载出来」被表演成「会话是空的」，且无任何补救入口提示
+  const [restoreErr, setRestoreErr] = useState('')
   /** r6 M2 世代闸：reset/切会话每次 ++，作废在途的挂载恢复/切换异步。两处异步的
    *  落地步（setMessages/setAutoAllowed/setSessionId）前必须比对捕获世代，晚到的旧
    *  结果就地丢弃——否则深链恢复期间点新建/切历史，晚到的 setMessages 覆写新会话，
@@ -389,8 +391,10 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
         if (cancelled || gen !== restoreGen.current) return
         if (sess.messages.length > 0) setMessages(sess.messages)
         if (sess.autoAllowed.length > 0) setAutoAllowed(sess.autoAllowed)
-      } catch {
-        // 服务暂不可达 / 网络抖动：保留 sessionId（下次发送在服务端续上），历史留空
+        setRestoreErr('')
+      } catch (e) {
+        // 服务暂不可达 / 网络抖动：保留 sessionId（下次发送在服务端续上），历史留空——但失败必须上墙
+        setRestoreErr(e instanceof Error ? e.message : String(e))
       } finally {
         // 世代已换 = 现任切换/reset 持有 restoring 闸门，本异步无权落闸
         if (!cancelled && gen === restoreGen.current) setRestoring(false)
@@ -398,6 +402,7 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
     })()
     return () => {
       cancelled = true
+      restoreGen.current += 1 // 卸载同样作废在途的切换/恢复异步（Q1#13，与后继切换同门）
     }
   }, []) // 仅挂载时（切集群由父层 key 重挂载，天然重置）
 
@@ -489,8 +494,10 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
         setInput('')
         setSessionId(id) // → effect 回写 URL ?session=（跨设备链接跟着变）
         setSessionKey(k => k + 1)
-      } catch {
-        // 服务暂不可达：保留当前会话
+        setRestoreErr('')
+      } catch (e) {
+        // 服务暂不可达：保留当前会话——但「点击像没生效」必须给出可见原因（Q1#6）
+        setRestoreErr(e instanceof Error ? e.message : String(e))
       } finally {
         if (gen === restoreGen.current) setRestoring(false)
       }
@@ -639,6 +646,14 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
                快加载不闪、换入历史零位移；孤 Spinner 一行读起来像卡死而非加载 */
             <MessageSkeleton className="h-full" compact={compact} label={t('ai:restoringSession')} />
           ) : messages.length === 0 ? (
+            <div className="flex h-full flex-col">
+            {restoreErr && (
+              <div role="alert" className="m-3 mb-0 flex items-start gap-2 self-center rounded-md border border-caution/40 bg-caution/10 px-3 py-2 text-[13px] text-caution">
+                <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                <span className="min-w-0 flex-1">{tf('ai:restoreFail', { err: restoreErr })}</span>
+                <Button variant="ghost" size="xs" className="text-[13px]" onClick={() => setRestoreErr('')}>{t('ai:close')}</Button>
+              </div>
+            )}
             <Empty className="h-full">
               <EmptyHeader className="max-w-md">
                 <EmptyMedia variant="icon" className="size-10 [&_svg]:size-5">
@@ -658,6 +673,7 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
                 })}
               </EmptyContent>
             </Empty>
+            </div>
           ) : (
             <MessageScroller className="h-full min-h-0">
               <MessageScrollerViewport>
@@ -920,6 +936,15 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
                     </MessageScrollerItem>
                   )}
 
+                  {restoreErr && (
+                    <MessageScrollerItem>
+                      <div role="alert" className="flex items-start gap-2 rounded-md border border-caution/40 bg-caution/10 px-3 py-2 text-[13px] text-caution">
+                        <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                        <span className="min-w-0 flex-1 break-words">{tf('ai:restoreFail', { err: restoreErr })}</span>
+                        <Button variant="ghost" size="xs" className="text-[13px]" onClick={() => setRestoreErr('')}>{t('ai:close')}</Button>
+                      </div>
+                    </MessageScrollerItem>
+                  )}
                   {error && (
                     <MessageScrollerItem>
                       <div role="alert" className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-[13px] text-destructive">

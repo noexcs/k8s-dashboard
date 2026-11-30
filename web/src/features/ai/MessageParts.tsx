@@ -1,6 +1,6 @@
 // AI 聊天的消息片段渲染层（与 AiChat 主体分离：主体只管 useChat 会话/输入/历史）。
 // 与服务端 UIMessageStream 的 part 形状同构：reasoning / tool-* / dynamic-tool。
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
   Check,
@@ -207,6 +207,9 @@ function JsonCode({ text, maxH, label }: { text: string; maxH?: string; label?: 
 export function CopyAnswer({ text }: { text: string }) {
   const t = useT()
   const [ok, setOk] = useState(false)
+  // 受控定时器（Q1#13，对照 SecretValues 先例）：卸载后不残留 setOk，快连点不叠加多个回退帧
+  const okT = useRef(0)
+  useEffect(() => () => clearTimeout(okT.current), [])
   return (
     <Button
       variant="ghost"
@@ -215,7 +218,8 @@ export function CopyAnswer({ text }: { text: string }) {
       onClick={() => {
         void clipboardWrite(text).then(() => {
           setOk(true)
-          setTimeout(() => setOk(false), 1200)
+          clearTimeout(okT.current)
+          okT.current = window.setTimeout(() => setOk(false), 1200)
         })
       }}
     >

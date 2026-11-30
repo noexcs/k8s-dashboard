@@ -32,3 +32,9 @@ export function removeLs(key: string): boolean {
     return false
   }
 }
+
+/** 值班人审计署名补丁（Q1#11 收口）：4 处手写 `getItem ? {actor} : {}` 中 2 处漏裸读守卫。 */
+export function actorFields(): { actor: string } | Record<string, never> {
+  const a = readLs('k8s-oncall')
+  return a ? { actor: a } : {}
+}

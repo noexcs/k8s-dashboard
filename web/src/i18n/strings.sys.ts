@@ -35,9 +35,6 @@ export const STRINGS_SYS: Record<string, Entry> = {
   'sys:loadFailed': { zh: '加载失败：{msg}', en: 'Failed to load: {msg}' },
   'sys:workloadsPartial': { zh: '部分工作负载不可见（拉取失败：{kinds}），通常为 RBAC 权限不足', en: 'Some workloads are hidden (failed: {kinds}); usually missing RBAC permissions' },
   'sys:mem': { zh: '内存', en: 'Memory' },
-  'sys:top8Nodes': { zh: '前 8 个节点', en: 'top 8 nodes' },
-  'sys:allNodes': { zh: '全部节点', en: 'all nodes' },
-  'sys:noPods': { zh: '暂无 Pod', en: 'No Pods' },
   'sys:metricsUnavailable': { zh: 'metrics.k8s.io 不可用', en: 'metrics.k8s.io unavailable' },
   'sys:metricsDownBanner': {
     zh: '指标服务不可用，用量暂不可见；下个刷新周期成功后自动恢复',
@@ -83,7 +80,6 @@ export const STRINGS_SYS: Record<string, Entry> = {
   'sys:scaleDown': { zh: '缩一', en: 'scale down' },
   'sys:scaleUp': { zh: '扩一', en: 'scale up' },
   'sys:colPods': { zh: 'Pod 下钻', en: 'Pods' },
-  'sys:podsOfTitle': { zh: '该负载的 Pod', en: 'Pods of this workload' },
   'sys:podsUnreadable': { zh: 'Pod 列表暂时读不到（非「没有 Pod」）', en: 'Pod list temporarily unreadable (not "no pods")' },
   'sys:podsNone': { zh: '该负载当前没有 Pod', en: 'No pods for this workload' },
   'sys:containerRestarts': { zh: '容器累计重启', en: 'Container restarts' },

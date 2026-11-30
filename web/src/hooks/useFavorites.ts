@@ -2,7 +2,7 @@
 // 全局搜索置顶展示 + 结果行星标切换。无后端依赖。
 import { useCallback, useSyncExternalStore } from 'react'
 
-export interface Fav {
+interface Fav {
   kind: string
   ns: string
   name: string

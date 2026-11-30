@@ -8,6 +8,7 @@ import { askAi } from '@/features/ai/askBus'
 import { useQuery } from '@tanstack/react-query'
 import { NavLink, useNavigate, useParams } from 'react-router-dom'
 import { list, namespacesPath } from '@/api/client'
+import { aiGet } from '@/api/ai'
 import { tf, useT } from '@/i18n'
 import type { Deployment, Event as K8sEvent, K8sObject, Node, Pod } from '@/api/types'
 import { age, shortTime } from '@/lib/format'
@@ -442,7 +443,7 @@ export function DashboardPage() {
   // 处置状态 join：巡检页标记过的异常在首页不再假装「没人管」
   const dispQ = useQuery({
     queryKey: ['dispositions', cluster],
-    queryFn: () => fetch(`/ai/disposition?cluster=${encodeURIComponent(cluster ?? '')}`).then((r) => r.json() as Promise<{ items: { key: string; state: string; ts?: string; note?: string }[] }>),
+    queryFn: () => aiGet<{ items: { key: string; state: string; ts?: string; note?: string }[] }>('/disposition', { cluster: cluster ?? '' }),
     retry: 0,
     staleTime: 15_000,
   })
@@ -450,7 +451,7 @@ export function DashboardPage() {
   // 上次巡检新增异常：diff 已随报告落盘，读最新一份即可——首页也能回答「断线/下班期间新出了什么」
   const reportsQ = useQuery({
     queryKey: ['inspect-reports', cluster],
-    queryFn: () => fetch(`/ai/reports?cluster=${encodeURIComponent(cluster ?? '')}`).then((r) => r.json() as Promise<{ items: { generatedAt: string; diff?: { hasPrev: boolean; added?: unknown[] } }[]; inspectIntervalMin?: number; nextScanAt?: number | null }>),
+    queryFn: () => aiGet<{ items: { generatedAt: string; diff?: { hasPrev: boolean; added?: unknown[] } }[]; inspectIntervalMin?: number; nextScanAt?: number | null }>('/reports', { cluster: cluster ?? '' }),
     retry: 0,
     // 后台定时扫描的可见成果必须随扫描节奏刷新；全局关掉了 focus 重取，值班常开一个标签页一整班
     refetchInterval: 60_000,

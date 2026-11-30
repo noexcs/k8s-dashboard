@@ -262,6 +262,7 @@ export const STRINGS_AI: Record<string, Entry> = {
   'ai:modeFloat': { zh: '悬浮（可拖动 / 缩放）', en: 'Float (drag & resize)' },
   'ai:modeDock': { zh: '停靠回右侧', en: 'Dock back to the right' },
   'ai:restoringSession': { zh: '恢复会话…', en: 'Restoring session…' },
+  'ai:restoreFail': { zh: '会话历史加载失败（{err}）。可直接发送在服务端续上，或稍后刷新重试', en: 'Session history failed to load ({err}). Sending continues the session server-side, or refresh later' },
   // ---- 加载 / 空态 ----
   'ai:loadingModels': { zh: '加载模型列表…', en: 'Loading models…' },
   'ai:serviceNotReady': { zh: 'AI 执行服务未就绪', en: 'AI exec service not ready' },

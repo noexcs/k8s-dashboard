@@ -84,7 +84,7 @@ export interface HelmRelease {
   hooks?: unknown[]
 }
 
-export interface HelmListParams {
+interface HelmListParams {
   /** 列全部命名空间（默认 true；false 时按 namespace 过滤） */
   allNamespaces?: boolean
   namespace?: string
@@ -278,7 +278,7 @@ export interface HelmChartSummary {
   repository: string
 }
 
-export interface HelmRepository {
+interface HelmRepository {
   name: string
   url: string
 }
@@ -325,7 +325,7 @@ export function removeRepo(cluster: string, name: string): Promise<void> {
   })
 }
 
-export type HelmAction = 'install' | 'upgrade' | 'uninstall' | 'rollback'
+type HelmAction = 'install' | 'upgrade' | 'uninstall' | 'rollback'
 
 export interface HelmActionStatus {
   /** processing | success | failed（无记录时后端 500） */
@@ -340,7 +340,8 @@ function actionStatus(cluster: string, name: string, action: HelmAction): Promis
 
 /**
  * 轮询 actionStatus 直到 success/failed（或超时）。
- * 3s 间隔；timeoutMs 内未完成 reject。
+ * 3s 间隔；timeoutMs 内未完成 reject；signal abort 即刻退出
+ * （Q1#9：此前无取消面——关页/关弹窗后仍 3s×100 打满 5 分钟）。
  */
 export async function waitForAction(
   cluster: string,
@@ -348,9 +349,12 @@ export async function waitForAction(
   action: HelmAction,
   timeoutMs = 5 * 60_000,
   onPoll?: (s: HelmActionStatus) => void,
+  signal?: AbortSignal,
 ): Promise<HelmActionStatus> {
+  const abortErr = () => new DOMException('helm waitForAction aborted', 'AbortError')
   const deadline = Date.now() + timeoutMs
   for (;;) {
+    if (signal?.aborted) throw abortErr()
     let s: HelmActionStatus
     try {
       s = await actionStatus(cluster, name, action)
@@ -367,8 +371,13 @@ export async function waitForAction(
     // 文案随实际 timeoutMs（默认 5 分钟）动态生成，避免文案与默认值漂移
     if (Date.now() > deadline) throw new Error(tf('sys:actionTimeout', { n: Math.round(timeoutMs / 60_000) }))
     const { promise, resolve } = Promise.withResolvers<void>()
-    setTimeout(resolve, 3000)
+    const t = setTimeout(resolve, 3000)
+    const onAbort = () => resolve()
+    signal?.addEventListener('abort', onAbort, { once: true })
     await promise
+    clearTimeout(t)
+    signal?.removeEventListener('abort', onAbort)
+    if (signal?.aborted) throw abortErr()
   }
 }
 

@@ -160,7 +160,7 @@ export function ChartCard({
 
 // ---------- 工作负载副本柱状图 ----------
 
-export interface ReplicaBar {
+interface ReplicaBar {
   label: string
   kind: string
   namespace?: string
@@ -217,7 +217,7 @@ export function WorkloadReplicaBars({ items, fill = false }: { items: ReplicaBar
 
 // ---------- Pod 重启次数柱状图 ----------
 
-export interface RestartBar {
+interface RestartBar {
   label: string
   kind: string
   namespace?: string

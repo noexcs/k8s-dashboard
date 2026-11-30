@@ -4,7 +4,7 @@
  * 而 Chrome 的 computed color / canvas fillStyle 都**保留 oklch() 原形式**（不转 rgb），
  * 所以下游要 hex 时只能自己做 oklch→sRGB。
  */
-export function cssVarColor(name: string, fallback = 'rgb(0,0,0)'): string {
+function cssVarColor(name: string, fallback = 'rgb(0,0,0)'): string {
   const el = document.createElement('span')
   el.style.color = `var(${name})`
   document.body.appendChild(el)

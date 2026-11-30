@@ -8,6 +8,7 @@
 import { MessageSquare, PanelRight, PictureInPicture2 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { NavLink } from 'react-router-dom'
+import { aiGet } from '@/api/ai'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -98,7 +99,7 @@ export function AiChatFab({ cluster }: { cluster: string }) {
   const pendingQRef = useRef({ refetch: () => void 0 })
   const pendingQ = useQuery({
     queryKey: ['ai-pending'],
-    queryFn: () => fetch('/ai/pending').then((r) => r.json() as Promise<{ items: { cluster?: string; toolName?: string; sessionId?: string; expiresAt?: number }[] }>),
+    queryFn: () => aiGet<{ items: { cluster?: string; toolName?: string; sessionId?: string; expiresAt?: number }[] }>('/pending'),
     refetchInterval: inbox ? 15_000 : 30_000,
     // 裁决动作即时失效（AiChat onRespond），轮询只兜「人在面板外」的场景
     refetchIntervalInBackground: false,

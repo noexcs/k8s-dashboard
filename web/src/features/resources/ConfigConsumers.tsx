@@ -25,7 +25,7 @@ export const CONFIG_CONSUMER_KINDS: Record<string, true> = {
 }
 
 /** 引用方式徽章：env / envFrom / 卷（volume）。SA 消费者无方式概念（methods 为空） */
-export type ConsumeMethod = 'env' | 'envFrom' | 'volume'
+type ConsumeMethod = 'env' | 'envFrom' | 'volume'
 const METHOD_ORDER: ConsumeMethod[] = ['env', 'envFrom', 'volume']
 
 /** env/envFrom 是 k8s 字段名不翻译；volume 走 res 字典 */

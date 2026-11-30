@@ -86,7 +86,15 @@ export function InstallChartDialog({
   const [status, setStatus] = useState<HelmActionStatus | null>(null)
   // waitForAction 最长 5 分钟：关闭/跳转卸载后不得再 setState/toast
   const mounted = useRef(true)
-  useEffect(() => () => { mounted.current = false }, [])
+  // 卸载同时 abort 轮询本体（Q1#9）——mounted 门只拦 setState，拦不住循环
+  const waitCtl = useRef<AbortController | null>(null)
+  useEffect(() => {
+    waitCtl.current = new AbortController()
+    return () => {
+      mounted.current = false
+      waitCtl.current?.abort()
+    }
+  }, [])
 
   // 升级需要 repo 坐标与可选版本：后端没有 release→repo 反查，用 chart 名过滤 listCharts 匹配。
   // 未加仓库/索引缺失时 listCharts 500 → 不裸抛，切手动输入坐标。
@@ -169,7 +177,7 @@ export function InstallChartDialog({
       }
       const s = await waitForAction(cluster, release, action, 5 * 60_000, next => {
         if (mounted.current) setStatus(next)
-      })
+      }, waitCtl.current?.signal)
       if (!mounted.current) return
       if (s.status === 'success') {
         toast.success(

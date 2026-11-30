@@ -119,8 +119,13 @@ export function TerminalView(props: {
           return
         }
         handle = h
-        h.onOutput(chunk => term.write(chunk))
+        // disposed 门（Q1#8）：deps 变化重建 pane 时旧会话的 exit/output 帧不得谎报新会话状态
+        h.onOutput(chunk => {
+          if (disposed) return
+          term.write(chunk)
+        })
         h.onExit((code, reason) => {
+          if (disposed) return
           const { shown, raw } = friendlyExit(code, reason)
           const exitLine =
             code !== null
