@@ -104,7 +104,10 @@ export function ChartsTab({
     staleTime: CHARTS_STALE_MS,
     retry: false,
   })
-  const noRepos = (repoData != null && repoData.repositories.length === 0) || reposProbeFailed
+  // F37-P2：refetch 失败时 v5 保留 data 同时置 isError——「确证空仓」与「有仓但这次
+  // 没探成」必须分岔：后者保留表格（曾把可用图表整表掀成「还没有添加仓库」引导页,
+  // 还关掉 charts 查询;:105-106 注释自述口径即如此）
+  const noRepos = repoData != null ? repoData.repositories.length === 0 : reposProbeFailed
 
   // 未加仓库（或索引缺失）时 /charts 会 500：等 repos 探测结果，空则不发必挂的请求
   const { data, isLoading, error, isFetching, refetch } = useQuery({

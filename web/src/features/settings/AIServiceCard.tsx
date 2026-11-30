@@ -101,8 +101,12 @@ export function AIServiceCard() {
     try {
       const r = await fetch('/ai/notify-test', { method: 'POST' })
       // F36-P3:反代 502 HTML 下裸 json() 抛 SyntaxError,红字「Unexpected token」
-      // 把「服务没起来」指认成「解析出错」(同文件 listItems/cfgQ 已是正确姿势)
-      if (!r.ok) throw new Error(`HTTP ${r.status}`)
+      // 把「服务没起来」指认成「解析出错」(同文件 listItems/cfgQ 已是正确姿势)。
+      // F37-P3:非 2xx 的 JSON 错误体里有服务端病因,优先它,HTML 才落 HTTP 码
+      if (!r.ok) {
+        const e = await r.json().catch(() => null) as { error?: string } | null
+        throw new Error(e?.error ?? `HTTP ${r.status}`)
+      }
       const d = (await r.json()) as { ok?: boolean; error?: string }
       if (gen !== testGenRef.current) return
       // ✗ 必须能指认原因：webhook 端错误在服务体 error 里，裸 ✗ 等于把人送回试错循环
@@ -124,6 +128,15 @@ export function AIServiceCard() {
     },
     retry: 0,
   })
+  // /ai/config 失败出口（F36-P3）：ai-exec 挂/overrides 坏时,7 枚瓦片曾恒「加载中」、
+  // 编辑钮灰死、retry:0 不自愈零出口——同屏 /ai/status 横幅诚实「不可达」两套矛盾叙述。
+  // 瓦片骨架门 loading→失败落「–」;顶部一条错误行点名病因+重试,不演永久加载。
+  // F37-P0：声明必须紧跟 cfgQ——providersBlock(:821) 在渲染期就调 field()/keyField(),
+  // 曾把本常量留在其后 → 首帧 data 必 undefined 读 TDZ 变量 ReferenceError,
+  // 整设置页冷开即崩进 ErrorBoundary(tsc/vitest/curl 全绿,真渲染才抓得到)
+  const cfgFail = cfgQ.isError && !cfgQ.data
+    ? `: ${cfgQ.error instanceof Error ? cfgQ.error.message.slice(0, 60) : String(cfgQ.error).slice(0, 60)}`
+    : ''
   const [editKey, setEditKey] = useState<'llmApiKey' | CfgKey | null>(null)
   const [draft, setDraft] = useState('')
   // 密钥明文可见开关（编辑面板/Provider 表单各一）：密文看不出粘贴带来的尾随空格/断行
@@ -279,7 +292,13 @@ export function AIServiceCard() {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ ...patch, ...actorPatch() }),
     })
-    if (!r.ok) return `HTTP ${r.status}`
+    // F37-P3:95da330 的 r.ok 门曾把非 2xx 一律压成「HTTP 400」——服务端 400 体内是
+    // 具体中文病因(「巡检间隔须为 0-1440…」「provider 数量上限 10」…),全被丢掉;
+    // 非 JSON 体(反代 502 HTML)才落 HTTP 码
+    if (!r.ok) {
+      const e = await r.json().catch(() => null) as { error?: string } | null
+      return e?.error ?? `HTTP ${r.status}`
+    }
     const d = (await r.json()) as { ok?: boolean; error?: string }
     return d.ok ? '' : (d.error ?? `HTTP ${r.status}`)
   }
@@ -916,13 +935,6 @@ export function AIServiceCard() {
       )}
     </div>
   )
-
-  // /ai/config 失败出口（F36-P3）：ai-exec 挂/overrides 坏时,7 枚瓦片曾恒「加载中」、
-  // 编辑钮灰死、retry:0 不自愈零出口——同屏 /ai/status 横幅诚实「不可达」两套矛盾叙述。
-  // 瓦片骨架门 loading→失败落「–」;顶部一条错误行点名病因+重试,不演永久加载
-  const cfgFail = cfgQ.isError && !cfgQ.data
-    ? `: ${cfgQ.error instanceof Error ? cfgQ.error.message.slice(0, 60) : String(cfgQ.error).slice(0, 60)}`
-    : ''
 
   // ---- 健康横幅：一眼状态。探活要回答「服务挂了、网关挂了还是没模型」----
   const modelCount = st?.modelCount ?? st?.models?.length ?? 0

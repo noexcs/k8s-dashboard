@@ -63,6 +63,7 @@ interface ConsumerPod extends K8sObject {
     serviceAccountName?: string
     containers?: ConsumerContainer[]
     initContainers?: ConsumerContainer[]
+    ephemeralContainers?: ConsumerContainer[]
     // F25-P3:imagePullSecrets 曾不扫——regcred 显示「0 个工作负载引用」,删除确认
     // 据假空放行,删后同 ns 新调度 Pod ImagePullBackOff;csi 盘 nodePublishSecretRef 同漏
     imagePullSecrets?: { name?: string }[]
@@ -96,7 +97,10 @@ function scanPod(pod: ConsumerPod, kind: string, name: string): ConsumeMethod[] 
     return used === name ? [] : undefined
   }
   const m = new Set<ConsumeMethod>()
-  for (const c of [...(spec.containers ?? []), ...(spec.initContainers ?? [])]) {
+  // F37-P3:ephemeralContainers(kubectl debug/本仓 DebugDialog 建的临时容器)同含
+  // env/envFrom——只扫 containers+initContainers 会假 0 引用,删除确认按 0 放行不加
+  // caution——:65 F25-P3 注释立的不变量(「引用藏在 Pod spec 里」全量)本就该含它
+  for (const c of [...(spec.containers ?? []), ...(spec.initContainers ?? []), ...(spec.ephemeralContainers ?? [])]) {
     for (const e of c.env ?? []) {
       const ref = kind === 'ConfigMap' ? e.valueFrom?.configMapKeyRef : e.valueFrom?.secretKeyRef
       if (ref?.name === name) m.add('env')

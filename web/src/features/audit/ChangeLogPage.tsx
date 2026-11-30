@@ -130,8 +130,11 @@ export function ChangeLogPage() {
     const all = [...new Set((q.data ?? []).map((e) => normVerb(e.verb) ?? ''))].filter(Boolean)
     const keep = ['deny', 'expired', 'acked', 'ignored', 'unack'].filter(v => all.includes(v))
     const list = [...keep, ...all.filter(v => !keep.includes(v)).slice(0, 12 - keep.length)].slice(0, 12)
+    // F37-P2：已选 verb 必须在 chip 行里——选「删除」后切时间窗只剩 1 个 verb 时
+    // 整行不渲染,verbFilter 仍生效、表空且全页无清除入口(换集群因重挂才顺带复位)
+    if (verbFilter && !list.includes(verbFilter)) list[0] = verbFilter
     return { list, hidden: all.length - list.length }
-  }, [q.data])
+  }, [q.data, verbFilter])
   const verbLabel = (v: string) => (VERB_LABELS[v] ? t(VERB_LABELS[v]) : v)
   // chip 选中态全站统一 primary（caution 在本页语义 = 破坏性动作，不作通用选中色）；focus 环对齐 ui/button
   const CHIP = 'rounded-md border px-2 py-1 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-hidden'
