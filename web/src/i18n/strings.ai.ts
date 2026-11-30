@@ -216,15 +216,6 @@ export const STRINGS_AI: Record<string, Entry> = {
   'ai:rawParamsHide': { zh: '收起原始参数', en: 'Hide raw parameters' },
   'ai:deny': { zh: '拒绝', en: 'Deny' },
   'ai:approve': { zh: '批准执行', en: 'Approve & run' },
-  // ---- 作答要求（每条消息尾行固定注入；目标用户=运维人员）----
-  // 原「简单模式」人话层已随产品定位调整移除（外行比喻/术语配解释）；诚实纪律保留——
-  // 查证范围/「没查到≠没发生」/归因区分（面板内批准 vs 面板外操作）/不定罪开场，
-  // 这些是审计轮验证过的防误导条款，对运维同样成立。前缀固定 [回答要求]/[Answer style]
-  // （气泡折叠附注按此前缀识别回显，见 AiChat.tsx splitInjected）
-  'ai:answerSuffix': {
-    zh: '[回答要求] 面向熟悉 K8S 的运维人员作答：直接使用标准术语与资源名原文，不比喻、不附名词解释；结论先行、依据随后，需要动手时给出具体命令或面板操作路径。不主动推销下一步操作，除非我问。结论必须注明查证范围（查了哪些资源/时间段/快照时刻）；没查到的不要断言未发生；不同来源、不同时点的结果可能不同，冲突时先对齐再下结论。描述变更来源时区分「通过本面板发起并批准」与「命令行等面板外操作」；审计记录只有会话号、没有人名时，直说对不到具体人；不要用「有人乱改/有人锁了机器」这类先定罪的表述。',
-    en: '[Answer style] Answer for a K8S-familiar operator: use standard terms and raw resource names, no metaphors or jargon glosses; lead with the conclusion, evidence after, and when action is needed give the exact command or panel path. Do not pitch next steps unless I ask. Every conclusion must state its evidence scope (which resources / time range / snapshot moment checked); never assert something did not happen just because it was not found; results may differ across sources or moments — reconcile before concluding. When describing who changed what, distinguish "initiated and approved through this panel" from "out-of-panel actions such as the command line"; if the audit trail shows only a session id and no name, say plainly it cannot be matched to a person; never frame findings as accusations like "someone messed with it / locked the server".',
-  },
   // busy 态输入区提示：流式期 Enter 不发送（回车会被提交守卫吞掉，提示必须变字说明原因）
   'ai:busyInputHint': {
     zh: '正在生成回答，Enter 暂不发送；点停止可中断',
@@ -240,12 +231,12 @@ export const STRINGS_AI: Record<string, Entry> = {
     zh: '回答中，可点击停止',
     en: 'Answering — click to stop',
   },
-  // 用户气泡下方折叠附注触发器：时间锚/资源上下文/回答要求行（默认收起，展开可见完整注入内容）。
+  // 用户气泡下方折叠附注触发器：时间锚/资源上下文（历史消息另含 [回答要求] 行，默认收起，展开可见完整注入内容）。
   // 新手B：「注入」是系统视角黑话，改口「附带信息」；r7 新手B 再修：「屏幕信息」被读成
-  // 偷截图——去掉「屏幕」，直接点名内容物（页面/时间/回答要求），展开区原样可查不变
+  // 偷截图——去掉「屏幕」，直接点名内容物（页面/时间），展开区原样可查不变
   'ai:injectedLines': {
-    zh: '随消息附带 {n} 行背景信息：当前页面、时间、回答要求（点开可查）',
-    en: '{n} context lines attached: current page, time, answer rules (tap to view)',
+    zh: '随消息附带 {n} 行背景信息：当前页面、时间（点开可查）',
+    en: '{n} context lines attached: current page, time (tap to view)',
   },
   // ---- M4 批准期间排队消息 ----
   'ai:queuedHint': { zh: '已排队 · 待当前待批准操作裁决后自动发送', en: 'Queued · sends once the pending approval is decided' },

@@ -155,7 +155,7 @@ function splitInjected(text: string, tFn: (key: string) => string) {
   return { header: lines.slice(0, i), body: lines.slice(i, j).join('\n'), tail: lines.slice(j) }
 }
 
-/** 用户消息气泡：正文 + 注入行折叠附注（时间锚/资源上下文/回答要求后缀，默认收起）。
+/** 用户消息气泡：正文 + 注入行折叠附注（时间锚/资源上下文/历史 [回答要求] 行，默认收起）。
  *  附件块（send() 拼进正文的 50KB 文本）拆成附件卡，防气泡被文件内容撑爆。 */
 function UserBubbleText({ text, dimmed = false }: { text: string; dimmed?: boolean }) {
   const t = useT()
@@ -425,8 +425,8 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
   // 上下文注入（诚实可见，非隐藏 system 注入；气泡折叠附注回显，上下文条 ✕ 忽略后不再拼接）：
   // - 自动上下文头 = [当前时间] 行（M7：每次发送现取 new Date()，修时间锚缺失的「昨天」幻觉）
   //   + 资源引用行（详情路由激活时）
-  // - 每条消息尾行固定追加「回答要求」指令后缀（面向运维人员的作答纪律，见 ai:answerSuffix；
-  //   气泡正文不显示、折叠附注可见——诚实可见原则不变）
+  // - 尾行「回答要求」指令后缀已整条移除（产品决定：不再向消息注入任何作答提示词；
+  //   历史消息里的 [回答要求] 行仍按折叠附注回显，见 splitInjected）
   const send = (raw: string, files: PromptInputFile[]) => {
     const text = raw.trim()
     if (!text || busy || restoring || !aiReady) return
@@ -442,7 +442,6 @@ export function AiChat({ cluster, showHeader = false, compact = false, className
           ? tf('ai:attachmentContent', { name: f.name, content: f.content })
           : tf('ai:attachmentBinary', { name: f.name })
     }
-    full += '\n' + tf('ai:answerSuffix')
     void sendMessage({ text: full })
   }
 
