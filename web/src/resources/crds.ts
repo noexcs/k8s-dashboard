@@ -18,7 +18,8 @@ interface ApiGroupList {
   groups: {
     name: string
     preferredVersion?: { groupVersion: string; version: string }
-    // F25-P3:发现要遍历全部 served 版本(served=false 的跳过),类型补 API 实有键
+    // meta/v1 APIGroupVersion 实际只回 groupVersion/version(served 键 1.24 起
+    // 不再出现在 /apis 响应);保留可选声明容忍旧集群手工过滤,现网等价于全版本遍历
     versions: { groupVersion: string; version: string; served?: boolean }[]
   }[]
 }
@@ -93,10 +94,10 @@ async function discoverCrds(cluster: string): Promise<{ defs: ResourceDef<K8sObj
   const c = encodeURIComponent(cluster)
   const ext = await fetchJson<ApiGroupList>(`/clusters/${c}/apis`)
 
-  // F25-P3:曾每组只取 preferredVersion 一份清单——同组其它 served 版本独服的
+  // F25-P3:曾每组只取 preferredVersion 一份清单——同组其它版本独服的
   // kind（Gateway API 型：preferred=v1、ReferenceGrant 只在 v1alpha2）永久漏发现,
-  // 且这种不完整被登记 lastGood 当完整成功。现拉组内全部 served 版本清单,
-  // preferred 排最前,kind 按「先到即优」去重
+  // 且这种不完整被登记 lastGood 当完整成功。现拉组内全部版本清单;
+  // kind 去重按下方既有的 versionScore 择优（非先到即优）
   const seen = new Set<string>()
   const groupVersions = (ext.groups ?? []).flatMap(g => {
     if (g.name === '' || BUILTIN_GROUPS[g.name] || seen.has(g.name)) return []

@@ -16,7 +16,7 @@ import { dispStale } from '@/lib/disp'
 import { LIST_GRID_ROW } from '@/lib/listGrid'
 import { cn } from '@/lib/utils'
 import { detailRoute, RESOURCE_MAP, type Col } from '@/resources/registry'
-import { DESTRUCTIVE, VERB_LABELS, type AuditEntry } from '@/features/audit/ChangeLogPage'
+import { DESTRUCTIVE, VERB_LABELS, normVerbOf, type AuditEntry } from '@/features/audit/ChangeLogPage'
 import { ClusterTrendChart } from '@/components/dashboard/chart-area-interactive'
 import { ResourceDataTable } from '@/components/ResourceDataTable'
 import { WorkloadRowPods } from '@/features/resources/WorkloadRowPods'
@@ -929,7 +929,10 @@ function RecentChangesCard({ cluster }: { cluster: string }) {
           // 账面可达且过滤后确无集群写才说「没有」；读不到走上分支
           <div className="px-3 py-3 text-sm text-muted-foreground">{t('dash:changesEmpty')}</div>
         )}
-        {rows.map(e => {
+        {rows.map(rw => {
+          // F26-P3:F25 的 verb 归一只落在审计页,首页「最近改动」卡仍对历史
+          // helm-连字符账显残串+漏破坏性上色——两卡共用同一字典就必须共用归一
+          const e = rw.verb ? { ...rw, verb: normVerbOf(rw.verb) } : rw
           const verb = VERB_LABELS[e.verb ?? ''] ? t(VERB_LABELS[e.verb ?? '']) : e.verb
           // 对象链接与账面同判据：kind 在注册表且有 name 才一跳详情，否则保持纯文本
           const def = e.kind ? RESOURCE_MAP[e.kind] : undefined

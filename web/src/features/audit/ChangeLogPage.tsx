@@ -64,6 +64,10 @@ export const VERB_LABELS: Record<string, string> = {
   config: 'audit:verbConfig',
 }
 /** 破坏性动作用 caution（与全站状态色一致）；其余中性。export 同 VERB_LABELS（首屏摘要卡共用） */
+/** F26-P3:F25 verb 归一唯一实现,审计页与首页「最近改动」卡共用
+ * （UI 历史连字符账 → AI 侧下划线形;export 先例同 VERB_LABELS） */
+export const normVerbOf = (v?: string) => (v && v.startsWith('helm-') ? v.replace(/-/g, '_') : v)
+
 export const DESTRUCTIVE: Record<string, true> = {
   // UI 侧 verb（client.ts reportWrite）
   delete: true,
@@ -109,7 +113,7 @@ export function ChangeLogPage() {
   // F25-P2:UI 侧 helm verb 曾上报连字符形(helm-uninstall),字典/破坏性表登记的
   // 是 AI 侧下划线形 → chip 分裂,选「Helm 卸载」漏掉全部 UI 侧账,卸载不按破坏性
   // 上色。写侧已统一( helm.ts ),读侧对历史连字符账同样归一
-  const normVerb = (v?: string) => (v && v.startsWith('helm-') ? v.replace(/-/g, '_') : v)
+  const normVerb = normVerbOf
   const rows = useMemo(() => {
     let items = (q.data ?? []).map((e) => { const v = normVerb(e.verb); return v !== e.verb ? { ...e, verb: v } : e })
     if (clusterOnly && cluster) items = items.filter((e) => e.cluster === cluster)
