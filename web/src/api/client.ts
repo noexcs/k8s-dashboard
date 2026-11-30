@@ -383,11 +383,12 @@ function reportWrite(cluster: string, verb: string, rawPath: string, summary?: s
   const nameSeg = isNamespaced ? seg[nsIdx + 3] : (isNsSelf ? seg[nsIdx + 1] : seg[resourceIdx + 1])
   const name = nameSeg ? decodeURIComponent(nameSeg) : ''
   const target = [ns || undefined, resource || undefined, name || undefined].filter(Boolean).join('/')
-  // Secret 载荷（data 为 base64、stringData 为明文）一律不落审计盘——名字可查，值不可存
-  // Secret 写不记内容，但固定意图（「UI 删除 Secret」这类 note，值在被截掉的 payload 半边）
-  // 仍可安全入账——整体丢弃会让审计页对 Secret 操作只剩 verb（质量审计18#8）。
+  // Secret 载荷（data 为 base64、stringData 为明文）一律不落审计盘——名字可查，值不可存。
+  // F19-P3:summary 形如「note｜payload」(withNote),取意图半边后按 JSON 起始判丢弃;
+  // 旧式 `includes('｜')` 判据把 note-only(DELETE 无 payload,如「UI 删除 Secret」)
+  // 整体误弃,而注释宣称该场景已入账——实跑 DELETE Secret summary 恒 undefined
   const safeSummary = /\/secrets(\/|$)/.test(rawPath)
-    ? (summary?.includes('｜') ? summary.split('｜')[0] : undefined)
+    ? ((s => (s && !s.startsWith('{') ? s : undefined))(summary?.split('｜')[0]))
     : summary
   // 守卫读（r7 L-2，同 auditExtra）：写请求已成功，这里 throw 会把成功的删除/更新
   // 报成失败——值班名读不到只降级为 actor 缺省

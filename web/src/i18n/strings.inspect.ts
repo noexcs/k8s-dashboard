@@ -77,6 +77,7 @@ export const STRINGS_INSPECT: Record<string, Entry> = {
   'inspect:resolvedTruncated': { zh: '本次扫描有段落被截断，恢复名单可能含未修复项', en: 'Some sections were truncated; resolved list may contain unfixed items' },
   'inspect:viewingHistory': { zh: '正在查看历史报告（只读快照，diff 仅对最新一次有效）', en: 'Viewing a historical report (read-only snapshot; diffs apply to the latest run only)' },
   'inspect:secOk': { zh: '正常', en: 'all clear' },
+  'inspect:secDegraded': { zh: '本段本次不可读（维度请求失败），不计新增/恢复', en: 'section unreadable this run (dimension fetch failed); added/resolved skipped' },
   'inspect:secHidden': { zh: '{n} 项已隐藏（已处置）', en: '{n} hidden (handled)' },
   'inspect:histLabel': { zh: '历史报告', en: 'History report' },
   'inspect:dispLoadFail': { zh: '处置状态未加载：徽章与隐藏暂不可用，处置操作已冻结', en: 'Dispositions unavailable: badges and hiding are off, marking is frozen' },

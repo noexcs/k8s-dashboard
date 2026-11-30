@@ -47,6 +47,7 @@ interface Report {
   findings: Finding[]
   notes: string[]
   truncatedSections?: string[]
+  degradedSections?: string[]
   diff?: { hasPrev: boolean; added: string[]; resolved: string[]; prevGeneratedAt?: string | null }
 }
 interface ReportResp {
@@ -295,6 +296,10 @@ export function InspectPage() {
       ...(snapGap > 2 * 60_000 ? [`> ${tf('inspect:mdSnapshot', { time: shortTime(report.generatedAt) })}`] : []),
       '',
     ]
+    // F19-A:降级维度声明必须随文档带走——缺段声明缺席=残缺快照被接收方当完整账
+    // (mdAuditFail/mdSnapshot 同款纪律;degraded 段 entries 恒空,findings 循环不显示)
+    for (const n of report.notes ?? []) lines.push(`> ⚠ ${n}`)
+    if ((report.notes ?? []).length > 0) lines.push('')
     for (const f of report.findings) {
       if ((f.entries ?? []).length === 0) continue
       lines.push(`## ${t(SECTIONS[f.id]?.title ?? f.id)} (${(f.entries ?? []).length})`)
@@ -479,7 +484,10 @@ export function InspectPage() {
                 <DiffList keys={diff.resolved ?? []} cluster={cluster ?? ''} audit={auditRel.data?.items ?? []} generatedAt={report?.generatedAt} prevGeneratedAt={attrSince} truncated={(report?.truncatedSections?.length ?? 0) > 0} />
               </Popover>
             )}
-            {(diff.added ?? []).length === 0 && (diff.resolved ?? []).length === 0 && <span className="text-muted-foreground">{t('inspect:sameAsLast')}</span>}
+            {(diff.added ?? []).length === 0 && (diff.resolved ?? []).length === 0 && (report?.degradedSections?.length ?? 0) === 0 && (
+              // F19-B:有降级段时「与上次一致」覆盖没读到的维度——假安心,不说
+              <span className="text-muted-foreground">{t('inspect:sameAsLast')}</span>
+            )}
           </span>
         )}
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
@@ -743,10 +751,14 @@ export function InspectPage() {
                 </CardHeader>
                 <CardContent className="max-h-64 space-y-1 overflow-auto">
                   {clean.length === 0 && (
-                    // 「全部被隐藏」≠「本来无异常」：值班语义相反，不许把 30 项已处置显示成正常
+                    // 「全部被隐藏」≠「本来无异常」：值班语义相反,不许把 30 项已处置显示成正常
+                    // F19-B:降级段同理「读不到」≠「正常」——后端 degradedSections 点名,
+                    // 空条目渲染 caution 而非 secOk(与页底「部分维度不可用」脚注同口径)
                     entries.length > 0
                       ? <div className="text-[13px] text-muted-foreground">{tf('inspect:secHidden', { n: entries.length - clean.length })}</div>
-                      : <div className="text-[13px] text-muted-foreground">{t('inspect:secOk')}</div>
+                      : (report.degradedSections ?? []).includes(f.id)
+                        ? <div className="text-[13px] text-caution-on-primary">{t('inspect:secDegraded')}</div>
+                        : <div className="text-[13px] text-muted-foreground">{t('inspect:secOk')}</div>
                   )}
                   {clean.map((e, ei) => {
                     // 处置接缝：详情链接 + 处置状态 + 问 AI；键与后端 findingKey 同构

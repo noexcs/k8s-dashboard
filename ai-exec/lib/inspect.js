@@ -100,7 +100,7 @@ export async function buildClusterReport(cluster, signal) {
     ds: ['unready-workloads'],
     jobs: ['failed-jobs', 'running-jobs'],
     cron: ['suspended-crons'],
-    pods: ['abnormal-pods', 'running-jobs'],
+    pods: ['abnormal-pods'], // F19-P2:running-jobs 纯由 jobs 数据计算(inspect.js runningJobsAll),不吃 pods——曾挂 pods 使数据完好的段被双向假报
     nodes: ['node-issues'],
     events: ['warning-events'],
     quotas: ['quota-pressure'],
@@ -365,12 +365,16 @@ function diffWithLast(/** @type {any} */ report) {
   }
   const nowDeg = new Set(report.degradedSections ?? [])
   const nowKeys = new Set(report.findings.filter((/** @type {any} */ f) => !nowDeg.has(f.id)).flatMap((/** @type {any} */ f) => f.entries.map((/** @type {any} */ e) => findingKey(f, e))))
+  // F19-P2:真降级段 entries 必空,nowKeys 侧过滤对它是 no-op——「本轮读不到的段」
+  // 必须直接挡在 resolved 外:上轮存量不许因本轮 429 判「恢复」,否则恢复轮再计
+  // added 触发 webhook,同键每轮假叫人（假恢复→假叫修链路）
+  const inNowDeg = (/** @type {string} */ k) => [...nowDeg].some((/** @type {string} */ d) => k.startsWith(`${d}/`))
   // prevGeneratedAt：「疑似关联变更」归因下界——只有两次巡检之间的写才可能是恢复原因
   return {
     hasPrev,
     prevGeneratedAt,
     added: [...nowKeys].filter((k) => !prevKeys.has(k)),
-    resolved: [...prevKeys].filter((k) => !nowKeys.has(k)),
+    resolved: [...prevKeys].filter((k) => !nowKeys.has(k) && !inNowDeg(k)),
   }
 }
 

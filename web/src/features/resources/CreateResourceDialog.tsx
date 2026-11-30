@@ -249,12 +249,12 @@ export function CreateResourceDialog({
 
   const submit = async () => {
     setBusy(true)
-    // 声明在 try 外：catch 分支要报已建条数（作用域必须覆盖）
+    // 声明在 try 外：catch 分支要报已建/已覆盖条数（作用域必须覆盖,F19-C 同 createdN）
     let createdN = 0
+    let updatedN = 0
     try {
       const docs = parseDocs(text)
       let firstHref: string | null = null
-      let updatedN = 0
       for (const doc of docs) {
         const def = allDefs[doc.kind]
         if (!def) throw new Error(tf('res:createUnknownKind', { kind: doc.kind }))
@@ -282,9 +282,11 @@ export function CreateResourceDialog({
       if (firstHref) navigate(firstHref)
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
-      // 中途失败不许谎报「整批未建」（F2Web P3）：前面成功的文档已落地，只报最后一条错误
-      // 会让用户以为零副作用而直接重跑→409；如实报已建条数（drainPartial 同款口径）
-      toast.error(createdN > 0 ? tf('res:createPartialFail', { n: createdN, msg }) : msg)
+      // 中途失败不许谎报「整批未建」（F2Web P3）：前面成功的文档已落地,只报最后一条错误
+      // 会让用户以为零副作用而直接重跑→409;如实报已建条数（drainPartial 同款口径）。
+      // F19-C:updated 半边同罪——409→PUT 整体覆盖也是已落地副作用(replicas 等字段
+      // 可能已被打回),旧式只数 createdN,「全更新后失败」被报成零副作用
+      toast.error(createdN + updatedN > 0 ? tf('res:applyPartialFail', { c: createdN, m: updatedN, msg }) : msg)
     } finally {
       setBusy(false)
     }
