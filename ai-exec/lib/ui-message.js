@@ -30,6 +30,8 @@
  * @property {unknown} [input]
  * @property {unknown} [output]
  * @property {string} [errorText]
+ * @property {boolean} [stale]
+ * @property {{ id: string }} [approval]
  */
 
 /**
@@ -69,7 +71,7 @@ export function toUIMessages(messages, pendingIds = new Set(), staleUnresolved =
           // approval.id === toolCallId），前端 hasUnsentApprovalResponse 据此重挂审批卡
           const awaiting = pendingIds.has(block.id)
           // 会话已不在执行（重启/淘汰/中断） yet 此调用无结果 = 待审批或执行随断线失效；
-          // 有结果的 part 随后会被 toolResult 回填覆盖，误标不存在
+          // 有结果的 part 由下方回填清 stale（F22-P1:此前谎称「误标不存在」实为永不清除）
           const stale = staleUnresolved && !awaiting
           parts.push({
             type: `tool-${block.name}`,
@@ -101,7 +103,14 @@ export function toUIMessages(messages, pendingIds = new Set(), staleUnresolved =
         } else {
           part.state = 'output-available'
           part.output = m.details !== undefined && m.details !== null ? m.details : text
+          delete part.errorText
         }
+        // F22-P1:结果已落账=「中断未生效」断言作废——曾只覆写 state/output/
+        // errorText 不清 stale:完成会话刷新后每步谎报「未作用于集群」诱导重复写,
+        // 且前端按 stale 归账使真失败从失败账消失。approval 同理:有结果即
+        // 不再待审,残留审批卡必须退场。
+        delete part.stale
+        delete part.approval
         break
       }
     }

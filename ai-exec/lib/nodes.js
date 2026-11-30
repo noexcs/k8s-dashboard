@@ -275,16 +275,13 @@ export function buildNodeTools(clusterRef) {
           ])
           const allocCpu = parseQty(node.status?.allocatable?.cpu)
           const allocMem = parseQty(node.status?.allocatable?.memory)
-          const nodeNotes = /** @type {string[]} */ ([])
-          const c = (await committedByNode(cluster(), signal, nodeNotes))[name]
-          /** @type {{ requests: { cpu: number; memory: number }, limits: { cpu: number; memory: number } }} */
-          const agg = { requests: { cpu: 0, memory: 0 }, limits: { cpu: 0, memory: 0 } }
+          // F22-P2:曾再经 committedByNode 拉满整集群 Pod(80×500 分页)只为索引
+          // [name],与上面 fieldSelector 已拿到的本节点 podsRes 重复——node_list
+          // 路径(F4-P3)同款迁移本支漏网;本节点 podsRes 直接喂同一聚合。
+          // 原 agg 累加为半截重构死变量(全文件零读取),一并删
+          const c = committedFromPods(/** @type {K8sPod[]} */ (/** @type {unknown} */ (podsRes.items)))[name]
           const podRows = podsRes.items.map((p) => {
             const r = podRequests(p)
-            agg.requests.cpu += r.requests.cpu ?? 0
-            agg.requests.memory += r.requests.memory ?? 0
-            agg.limits.cpu += r.limits.cpu ?? 0
-            agg.limits.memory += r.limits.memory ?? 0
             const cs = /** @type {Array<{ ready?: boolean; restartCount?: number }>} */ (
               /** @type {any} */ (p.status)?.containerStatuses ?? []
             )
@@ -333,7 +330,8 @@ export function buildNodeTools(clusterRef) {
           const readyCond = (node.status?.conditions ?? []).find((cd) => cd.type === 'Ready')
           // F6-P3:曾两处各写一个 note 键——metrics 缺失分支后写覆盖前写,
           // 「截断集冒充全量」最需要告警的组合(无 metrics-server + Pod 触分页上限)反而静默
-          const viewNotes = [...nodeNotes]
+          /** @type {string[]} */
+          const viewNotes = []
           if (!metricBlock) viewNotes.push('metrics-server 不可用，已用承诺水位')
           return {
             name,
