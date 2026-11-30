@@ -291,6 +291,10 @@ export function RevisionsTab({
       toast.success(tf('res:rollbackDone', { rev: confirmRev.revision }))
       void queryClient.invalidateQueries({ queryKey: ['revisions', cluster, ns, def.kind, name] })
       void queryClient.invalidateQueries({ queryKey: ['yaml', cluster, itemPath(def, ns, name)] })
+      // 回滚改了 status.updateRevision，「待替换 Pod」卡必须跟着重算（F4-P2）：
+      // 不失效则 staleTime 内名单仍按旧 revision，行内「替换」是真删 Pod——
+      // 用户按陈旧名单无谓删 Pod（同文件 doReplace 对该 key 的失效是正确先例）
+      void queryClient.invalidateQueries({ queryKey: ['sts-pending', cluster, ns, name] })
       setConfirmRev(null)
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e))

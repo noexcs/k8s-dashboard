@@ -28,6 +28,8 @@ import { askAi } from '@/features/ai/askBus'
 interface Entry {
   ns?: string
   name?: string
+  /** CronJob 派生 Job 的实例名；name 已归一到 owner CronJob 名（F4-P2 键归一，逐实例 ack 追不上排程） */
+  instance?: string
   kind?: string
   /** 后端 findingKey 产出的处置键单一真源（前端 dispKey 仅为旧报告兜底） */
   key?: string
@@ -762,11 +764,14 @@ export function InspectPage() {
                             <NavLink to={link} className="min-w-0 truncate font-mono text-xs hover:underline" title={`${e.ns ?? ''}/${e.name}`}>
                               {e.ns ? <span className="text-muted-foreground">{e.ns}/</span> : null}
                               {e.name}
+                              {/* CronJob 归一键旁注实例名：处置跟 CronJob 走，取证要看得见具体哪次跑挂（F4 双域同步） */}
+                              {e.instance ? <span className="text-muted-foreground"> · {e.instance}</span> : null}
                             </NavLink>
                           ) : (
                             <span className="min-w-0 truncate font-mono text-xs" title={`${e.ns ?? ''}/${e.name}`}>
                               {e.ns ? <span className="text-muted-foreground">{e.ns}/</span> : null}
                               {e.name}
+                              {e.instance ? <span className="text-muted-foreground"> · {e.instance}</span> : null}
                             </span>
                           )}
                           {hasCause && !!e.cause && (

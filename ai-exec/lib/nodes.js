@@ -5,7 +5,7 @@
  * 导出 committedByNode 供 tools.js 的 top 在 metrics-server 缺失时退化用。
  */
 import { Type } from 'typebox'
-import { list, get, request, BackendError } from './k8s.js'
+import { list, get, request, listAllPaged, BackendError } from './k8s.js'
 import { result, safe, parseQty, sleep } from './tools-helpers.js'
 
 /** @param {number | null} v @returns {string} */
@@ -123,13 +123,25 @@ function podRequests(p) {
       }
     }
     for (const c of spec.containers ?? []) add(c.resources)
-    // init 容器取各资源维度的最大值（restart=Always 的 sidecar 已由 kubelet 并入 containers 口径，跳过）
+    // init 容器语义（F4-P3/F4-P2 两半都补齐）：restartPolicy=Always 的 native sidecar
+    // 常驻运行，requests 计入 Σcontainers 总和（spec.containers 永不含 init 容器，此前
+    // 两条路径同时跳过 = sidecar 资源凭空消失）；普通 init 串行执行，取各维度最大值
     let ic = 0
     let im = 0
     for (const c of spec.initContainers ?? []) {
-      if (c.restartPolicy === 'Always') continue
       const c1 = parseQty(c.resources?.[kind]?.cpu)
       const m1 = parseQty(c.resources?.[kind]?.memory)
+      if (c.restartPolicy === 'Always') {
+        if (c1 != null) {
+          cpu += c1
+          anyCpu = true
+        }
+        if (m1 != null) {
+          mem += m1
+          anyMem = true
+        }
+        continue
+      }
       if (c1 != null) ic = Math.max(ic, c1)
       if (m1 != null) im = Math.max(im, m1)
     }
@@ -148,7 +160,13 @@ function podRequests(p) {
  * @returns {Promise<Record<string, {pods: number, requestsCpu: number, requestsMem: number, limitsCpu: number, limitsMem: number}>>}
  */
 export async function committedByNode(cluster, signal) {
-  const { items } = /** @type {{ items: K8sPod[] }} */ (await list(cluster, '/api/v1/pods', {}, signal))
+  // 分页拉取（F4-P3）：无界全量 /api/v1/pods 在数千 Pod 集群是数百 MB 瞬时响应
+  const { items } = await listAllPaged(cluster, '/api/v1/pods', {}, signal)
+  return committedFromPods(/** @type {K8sPod[]} */ (/** @type {unknown} */ (items)))
+}
+
+/** @param {K8sPod[]} items */
+export function committedFromPods(items) {
   /** @type {Record<string, {pods: number, requestsCpu: number, requestsMem: number, limitsCpu: number, limitsMem: number}>} */
   const out = {}
   for (const p of items) {
@@ -189,17 +207,18 @@ export function buildNodeTools(clusterRef) {
       async execute(_toolCallId, params, signal) {
         const data = await safe(async () => {
           if (!params.name) {
-            const [nodesRes, podsRes, committed] = await Promise.all([
+            // 一份分页 Pod 列表喂两件事（F4-P3）：曾并发 committedByNode(全量) + podsRes(全量)
+            // 拉两遍 /api/v1/pods；字段过滤与服务端同集合（排除 Succeeded/Failed），聚合复用
+            const [nodesRes, podsRes] = await Promise.all([
               /** @type {Promise<{ items: K8sNode[] }>} */ (list(cluster(), '/api/v1/nodes', {}, signal)),
-              /** @type {Promise<{ items: K8sPod[] }>} */ (
-                list(cluster(), '/api/v1/pods', { fieldSelector: 'status.phase!=Succeeded,status.phase!=Failed' }, signal)
-              ),
-              committedByNode(cluster(), signal),
+              listAllPaged(cluster(), '/api/v1/pods', { fieldSelector: 'status.phase!=Succeeded,status.phase!=Failed' }, signal),
             ])
+            const committed = committedFromPods(/** @type {any} */ (podsRes.items))
             // DS pod 数：ownerReferences kind=DaemonSet（从上面已拉的 pods 里筛，不再发一次全量 list）
             /** @type {Record<string, number>} */
             const dsByNode = {}
-            for (const p of podsRes.items) {
+            const pods = /** @type {K8sPod[]} */ (/** @type {unknown} */ (podsRes.items))
+            for (const p of pods) {
               const node = p.spec?.nodeName
               if (!node) continue
               if ((p.metadata.ownerReferences ?? []).some((o) => o.kind === 'DaemonSet')) {
@@ -387,7 +406,7 @@ export function buildNodeTools(clusterRef) {
             targets.push(p)
           }
           // 每 ns 拉一次 PDB（list 不支持跨 ns 按 selector 匹配 pod，只能在候选 PDB 里逐个 match）
-          /** @type {Array<{ ns: string; name: string; selector: Record<string, string> | null; allowed: number }>} */
+          /** @type {Array<{ ns: string; name: string; selector: Record<string, string> | null; expressions: Array<{ key: string; operator: string; values?: string[] }>; allowed: number }>} */
           const pdbs = []
           /** @param {K8sPod} p @returns {{ name: string; allowed: number } | null} */
           const blockingPdb = (p) => {
@@ -396,10 +415,24 @@ export function buildNodeTools(clusterRef) {
             )
             for (const pdb of pdbs) {
               if (pdb.ns !== p.metadata.namespace) continue
-              // selector null = 空选择器（labelSelector 为 '' 已过滤），不匹配任何 pod
-              if (!pdb.selector) continue
-              const hit = Object.entries(pdb.selector).every(([k, v]) => labels[k] === v)
-              if (hit && pdb.allowed <= 0) return { name: pdb.name, allowed: pdb.allowed }
+              // k8s LabelSelector 语义（F4-P3）：selector 缺失/空对象=匹配本 ns 全部 Pod
+              // （此前当「不匹配」，drain dryRun 把必被挡的 Pod 列进 wouldEvict）；
+              // matchExpressions 必须求值，只有 matchLabels 的 PDB 不再被忽略
+              // matchLabels 部分：空/缺失 selector 不在此判（下面 expressions 一并处理）
+              const matchLabels = !pdb.selector || Object.entries(pdb.selector).every(([k, v]) => labels[k] === v)
+              if (!matchLabels) continue
+              const exprHit = pdb.expressions.every((e) => {
+                const lv = labels[e.key]
+                const vals = e.values ?? []
+                switch (e.operator) {
+                  case 'In': return lv !== undefined && vals.includes(lv)
+                  case 'NotIn': return lv === undefined || !vals.includes(lv)
+                  case 'Exists': return lv !== undefined
+                  case 'DoesNotExist': return lv === undefined
+                  default: return true
+                }
+              })
+              if (exprHit && pdb.allowed <= 0) return { name: pdb.name, allowed: pdb.allowed }
             }
             return null
           }
@@ -409,7 +442,7 @@ export function buildNodeTools(clusterRef) {
           await Promise.all(
             nsScope.map(async (ns) => {
               try {
-                const r = /** @type {{ items: Array<{ metadata: { name: string; namespace?: string }; spec?: { selector?: { matchLabels?: Record<string, string> } }; status?: { disruptionsAllowed?: number } }> }} */ (
+                const r = /** @type {{ items: Array<{ metadata: { name: string; namespace?: string }; spec?: { selector?: { matchLabels?: Record<string, string>; matchExpressions?: Array<{ key: string; operator: string; values?: string[] }> } }; status?: { disruptionsAllowed?: number } }> }} */ (
                   await list(cluster(), `/apis/policy/v1/namespaces/${encodeURIComponent(ns)}/poddisruptionbudgets`, {}, signal)
                 )
                 for (const b of r.items) {
@@ -417,6 +450,7 @@ export function buildNodeTools(clusterRef) {
                     ns: b.metadata.namespace ?? ns,
                     name: b.metadata.name,
                     selector: b.spec?.selector?.matchLabels ?? null,
+                    expressions: b.spec?.selector?.matchExpressions ?? [],
                     allowed: b.status?.disruptionsAllowed ?? 0,
                   })
                 }
@@ -494,11 +528,15 @@ export function buildNodeTools(clusterRef) {
               const msg = body && typeof body === 'object' ? /** @type {{ message?: string }} */ (body).message : undefined
               blocked.push({ pod, reason: typeof msg === 'string' ? msg.slice(0, 200) : 'Eviction API 拒绝（PDB 预算不足）' })
             } else if (status === 404) {
-              // 只有「该 Pod 不存在」才算驱逐成功（F3-P3）：未注册 policy/v1 的旧集群上
-              // eviction 端点本身 404，一律算成功等于零驱逐报全成功
-              const r = body && typeof body === 'object' ? /** @type {{ reason?: string }} */ (body).reason : undefined
-              if (r === 'NotFound') evicted.push(pod)
-              else failed.push({ pod, reason: 'Eviction API 404 且非 Pod 不存在（集群可能未注册 policy/v1），未执行驱逐' })
+              // 404 不许直接下结论（F4-P3）：policy/v1 未注册的 404 也带 reason:'NotFound'，
+              // 与「该 Pod 不存在」同形——GET 复核 Pod 真没了才算驱逐成功
+              try {
+                await get(cluster(), `/api/v1/namespaces/${encodeURIComponent(p.metadata.namespace ?? '')}/pods/${encodeURIComponent(p.metadata.name)}`, signal)
+                failed.push({ pod, reason: 'Eviction 404 但 Pod 仍存在（集群可能未注册 policy/v1），未执行驱逐' })
+              } catch (e) {
+                if (e instanceof BackendError && e.status === 404) evicted.push(pod)
+                else failed.push({ pod, reason: `Eviction 404 且复核 Pod 状态失败：${e instanceof Error ? e.message.slice(0, 160) : String(e)}` })
+              }
             }
             else {
               const msg = body && typeof body === 'object' ? /** @type {{ message?: string }} */ (body).message : undefined

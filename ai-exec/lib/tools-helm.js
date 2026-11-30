@@ -45,8 +45,10 @@ export function buildHelmTools(clusterRef) {
               signal,
             )
           )
-          const rows = (releases ?? [])
-            .filter((r) => !ns || r.namespace === ns)
+          // total 取截断前长度（F2-P2/F4-P3 两次被点，前次漏落地）：>20 release 时
+          // 模型不再转述「共 20 个」
+          const scoped = (releases ?? []).filter((r) => !ns || r.namespace === ns)
+          const rows = scoped
             .slice(0, MAX_ITEMS)
             .map((r) => ({
               name: r.name,
@@ -58,7 +60,7 @@ export function buildHelmTools(clusterRef) {
               revision: r.version,
               lastDeployed: r.info?.last_deployed ?? null,
             }))
-          return { total: rows.length, releases: rows }
+          return { total: scoped.length, ...(scoped.length > rows.length ? { truncated: true, returned: rows.length } : {}), releases: rows }
         })
         return result(data)
       },

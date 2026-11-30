@@ -152,7 +152,7 @@ export function buildDeployTools(clusterRef) {
           if (params.gracePeriodSeconds != null) q.gracePeriodSeconds = String(params.gracePeriodSeconds)
           /** @type {Array<{ ns: string | null; name: string }>} */
           const targets = []
-          /** @type {Array<{ kind: string; name: string; namespace: string | null }>} */
+          /** @type {Array<{ kind: string; name: string; namespace: string | null; message?: string }>} */
           const skipped = []
           if (params.name) {
             if (namespaced && !params.ns) throw new Error('namespaced 资源删除需要 ns')
@@ -170,12 +170,22 @@ export function buildDeployTools(clusterRef) {
           /** @type {Array<{ kind: string; name: string; namespace: string | null }>} */
           const deleted = []
           for (const t of targets) {
-            const path = resourcePath(params.apiVersion, plural, t.ns, t.name)
-            const { status, body } = await request(cluster(), 'DELETE', path, { params: q, signal })
-            if (status < 300) deleted.push({ kind: params.kind, name: t.name, namespace: t.ns })
-            else {
-              const b = body && typeof body === 'object' ? /** @type {{ message?: string }} */ (body) : {}
-              skipped.push({ kind: params.kind, name: t.name, namespace: t.ns, ...(typeof b.message === 'string' ? { message: b.message } : {}) })
+            // per-target 容错（F4-P2，与 drain 同口径）：中途取消/断网时已删的 k 个
+            // 必须留在 deleted 里可入账，不许整包逃成 {error} 谎报「什么都没删」
+            if (signal?.aborted) {
+              skipped.push({ kind: params.kind, name: t.name, namespace: t.ns, message: '已取消，未执行删除' })
+              continue
+            }
+            try {
+              const path = resourcePath(params.apiVersion, plural, t.ns, t.name)
+              const { status, body } = await request(cluster(), 'DELETE', path, { params: q, signal })
+              if (status < 300) deleted.push({ kind: params.kind, name: t.name, namespace: t.ns })
+              else {
+                const b = body && typeof body === 'object' ? /** @type {{ message?: string }} */ (body) : {}
+                skipped.push({ kind: params.kind, name: t.name, namespace: t.ns, ...(typeof b.message === 'string' ? { message: b.message } : {}) })
+              }
+            } catch (e) {
+              skipped.push({ kind: params.kind, name: t.name, namespace: t.ns, message: e instanceof Error ? e.message.slice(0, 200) : String(e) })
             }
           }
           return { dryRun: params.dryRun ?? false, deleted, skipped }
@@ -402,6 +412,15 @@ export function buildDeployTools(clusterRef) {
             if (status >= 300) {
               const b = body && typeof body === 'object' ? /** @type {{ message?: string }} */ (body) : {}
               throw new Error(typeof b.message === 'string' ? b.message : `restart 失败（HTTP ${status}）`)
+            }
+            // paused Deployment 的注解 PATCH 也返回 200，但 RS 不会滚动（F4-P3）：
+            // note 必须如实，否则 wait_rollout 秒回 converged 拼成「已重启并收敛」假闭环
+            if (/** @type {{ spec?: { paused?: boolean } }} */ (body ?? {})?.spec?.paused === true) {
+              return {
+                dryRun: params.dryRun ?? false,
+                restartedAt,
+                note: 'Deployment 处于 paused：restartedAt 注解已写但不会下发 Pod，需先 rollout pause=false 才会真正滚动',
+              }
             }
             return {
               name: params.name,

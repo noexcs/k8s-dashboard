@@ -3,7 +3,7 @@
  * tools 域：cluster_overview / top（集群级只读）（自 tools.js buildTools 拆出；聚合注册见 tools.js）。
  */
 import { Type } from 'typebox'
-import { list } from './k8s.js'
+import { list, listAllPaged } from './k8s.js'
 import { listReports, findingKey } from './inspect.js'
 import { listLatest, record as dispRecord } from './disposition.js'
 import { record as auditRecord } from './audit.js'
@@ -29,10 +29,11 @@ export function buildOverviewTools(clusterRef, sessionId, permRef) {
       async execute(_toolCallId, _params, signal) {
         const data = await safe(async () => {
           const [nodes, pods, deps, nss, metrics] = await Promise.all([
-            /** @type {Promise<{ items: Node[] }>} */ (list(cluster(), '/api/v1/nodes', {}, signal)),
-            /** @type {Promise<{ items: Pod[] }>} */ (list(cluster(), '/api/v1/pods', {}, signal)),
-            /** @type {Promise<{ items: Deployment[] }>} */ (list(cluster(), '/apis/apps/v1/deployments', {}, signal)),
-            /** @type {Promise<{ items: K8sMeta[] }>} */ (list(cluster(), '/api/v1/namespaces', {}, signal)),
+            // 分页拉全量（F4-P3）：无界 list 在数千 Pod 集群是数百 MB 瞬时响应
+            listAllPaged(cluster(), '/api/v1/nodes', {}, signal),
+            listAllPaged(cluster(), '/api/v1/pods', {}, signal),
+            listAllPaged(cluster(), '/apis/apps/v1/deployments', {}, signal),
+            listAllPaged(cluster(), '/api/v1/namespaces', {}, signal),
             listNodeMetrics(cluster(), signal),
           ])
           /** @type {Record<string, number>} */

@@ -214,6 +214,8 @@ export function RelatedTab({
   // workloadKind/workloadName——TopologyTab 恒以当前 kind/name 传入
   const roleBinds = useRoleBindingRefs(cluster, workloadKind, ns, workloadName)
   const isWl = workloadKind === 'Deployment' || workloadKind === 'StatefulSet' || workloadKind === 'DaemonSet'
+  // enabled 与骨架共用一条闸（useQuery 结果不回传 enabled，F4-P2）
+  const ctrlEnabled = isWl && !!workloadName && !!matchLabels && Object.keys(matchLabels ?? {}).length > 0
   const ctrlQ = useQuery({
     queryKey: ['wl-control-plane', cluster, ns, workloadName, workloadKind],
     queryFn: async () => {
@@ -224,8 +226,10 @@ export function RelatedTab({
       } catch (e) {
         if (e instanceof ApiError && e.status === 404) hpas = (await hpaAt('v1')).items
       }
-      const pdbs = (await list<K8sObject>(cluster, `/apis/policy/v1/namespaces/${ns}/poddisruptionbudgets`)).items
-      const svcs = (await list<K8sObject>(cluster, `/api/v1/namespaces/${ns}/services`)).items
+      // 三源各自容错（F4-P2/P3）：403（受限账号无 pdbs/svcs list 权限）或 policy/v1
+      // 未注册曾让整个 queryFn reject——本可列出的 HPA/Service 一起无声蒸发
+      const pdbs = (await list<K8sObject>(cluster, `/apis/policy/v1/namespaces/${ns}/poddisruptionbudgets`).catch(() => ({ items: [] as K8sObject[] }))).items
+      const svcs = (await list<K8sObject>(cluster, `/api/v1/namespaces/${ns}/services`).catch(() => ({ items: [] as K8sObject[] }))).items
       const sup = (sel: Record<string, string> | undefined) =>
         !!sel && !!matchLabels && Object.entries(matchLabels).every(([k, v]) => sel[k] === v)
       return {
@@ -237,7 +241,7 @@ export function RelatedTab({
         svc: svcs.filter(sv => sup((sv as unknown as { spec?: { selector?: Record<string, string> } }).spec?.selector)),
       }
     },
-    enabled: isWl && !!workloadName && !!matchLabels && Object.keys(matchLabels ?? {}).length > 0,
+    enabled: ctrlEnabled,
     staleTime: 15_000,
     retry: 0,
   })
@@ -327,7 +331,9 @@ export function RelatedTab({
           </CardContent>
         </Card>
       )}
-      {isWl && ctrlQ.isPending && <Skeleton className="h-24 w-full" />}
+      {/* disabled 的 query isPending 恒真（同文件 chainQ 注释同款陷阱）：
+          selector 只写 matchExpressions 时 enabled 永假，骨架必须与 enabled 同闸否则永久转圈（F4-P2） */}
+      {ctrlEnabled && ctrlQ.isPending && <Skeleton className="h-24 w-full" />}
       {isWl && ctrlQ.data && (ctrlQ.data.hpa.length > 0 || ctrlQ.data.pdb.length > 0 || ctrlQ.data.svc.length > 0) && (
         <Card>
           <CardContent className="pt-3">

@@ -111,6 +111,29 @@ export async function list(cluster, path, params = {}, signal) {
 }
 
 /**
+ * 分页全量 list（limit=500 + continue 轮转；inspect.js:49 同款口径的通用版）。
+ * 大集群全量 /api/v1/pods 是数百 MB 响应（10k pods × managedFields），聚合类只读
+ * 工具曾无界 list 直接把容器推近 OOM（F4-P3）。PAGE_CAP=80 防 continue 死循环，
+ * 触顶仍有 continue → truncated=true，调用方不许把截断结果当全量。
+ * @template T
+ * @param {string} cluster @param {string} path @param {QueryParams} [extra] @param {AbortSignal | undefined} [signal]
+ * @returns {Promise<{ items: T[], truncated: boolean }>}
+ */
+export async function listAllPaged(cluster, path, extra = {}, signal) {
+  /** @type {T[]} */
+  const out = []
+  /** @type {string|undefined} */
+  let cont
+  for (let i = 0; i < 80; i++) {
+    const res = await list(cluster, path, { limit: '500', ...(cont ? { continue: cont } : {}), ...extra }, signal)
+    out.push(...(res.items ?? []))
+    cont = /** @type {{ metadata?: { continue?: string } }} */ (/** @type {unknown} */ (res))?.metadata?.continue || undefined
+    if (!cont) break
+  }
+  return { items: out, truncated: Boolean(cont) }
+}
+
+/**
  * 取单个资源。
  * @template T
  * @param {string} cluster @param {string} path @param {AbortSignal | undefined} [signal]

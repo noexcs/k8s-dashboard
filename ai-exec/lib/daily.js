@@ -17,7 +17,11 @@ const KEEP_DAYS = 14
  */
 export function recordDaily(report, diff) {
   if (!report.cluster || !report.generatedAt) return
-  const day = String(report.generatedAt).slice(0, 10)
+  // 日键按本地时区（F4-P3）：toISOString 的 UTC 日切会把 UTC+8 凌晨 0-8 点的扫描
+  // 记进昨天——全站时间展示为本地时区（77a25bc 先例），口径必须一致
+  const d0 = new Date(report.generatedAt)
+  const day = Number.isNaN(d0.getTime()) ? '' : d0.toLocaleDateString('en-CA')
+  if (!day) return
   try {
     const lines = existsSync(FILE) ? readFileSync(FILE, 'utf8').split('\n').filter(Boolean) : []
     /** @type {Map<string, { date: string; cluster: string; ts: string; findings: number; added: string[]; resolved: string[]; worst?: string[]; water?: { pctCpu: number | null, pctMem: number | null } }>} */
@@ -35,7 +39,9 @@ export function recordDaily(report, diff) {
     const worst = (report.findings ?? [])
       .flatMap(f => (f.entries ?? []).map(e => `${e.key ?? `${f.id}/${e.ns ?? ''}/${e.name ?? ''}`}${e.cause || e.reason ? ` · ${e.cause || e.reason}` : ''}`))
       .slice(0, 20)
-    const prevWorst = (report.findings ?? []).length > 0 && findings >= (prev?.findings ?? 0) ? worst : (prev?.worst ?? worst)
+    // 保 worst 用「快照条数」比较（F4-P2）：prev.findings 每轮被最新扫描覆写，
+    // 同日第三次零异常扫描 0>=0 成立会把当日最重一轮的快照清空（模块头承诺失守）
+    const prevWorst = (report.findings ?? []).length > 0 && worst.length >= (prev?.worst?.length ?? 0) ? worst : (prev?.worst ?? worst)
     byDay.set(k, {
       date: day,
       cluster: report.cluster,

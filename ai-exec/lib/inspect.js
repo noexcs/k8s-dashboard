@@ -212,11 +212,12 @@ export async function buildClusterReport(cluster, signal) {
   const warnings = warningsAll.slice(0, 12)
 
   // CronJob 派生的 Job 键归一到 owner CronJob 名：实例名每小时全新，逐实例 ack 永远追不上排程（「认领」沦为摆设）
+  // （F4-P2：曾只加前缀键仍含实例名，归一承诺没落地——每轮新键重新计 added 重新叫人）
   /** @param {any} j */
   const jobMeta = (/** @type {any} */ j) => {
     const owner = (j.metadata?.ownerReferences ?? []).find((/** @type {any} */ o) => o.kind === 'CronJob')
     const m0 = meta(j)
-    return owner ? { ...m0, name: `${owner.name}/${m0.name}`, kind: 'Job' } : m0
+    return owner ? { ...m0, name: owner.name, instance: m0.name, kind: 'Job' } : m0
   }
   const failedJobsAll = (jobs.ok ? items(jobs.data) : [])
     .filter((/** @type {any} */ j) => (j.status?.failed ?? 0) > 0 && !(j.status?.succeeded ?? 0))
@@ -280,6 +281,9 @@ export async function buildClusterReport(cluster, signal) {
       if (hot.length > 0) quotaPressure.push({ ...meta(q), kind: 'ResourceQuota', ready: hot.join(', ') })
     }
   }
+  // 截断前必须稳定排序（F4-P3，:189 自立的不变量）：API 返回序漂移会让 diff 把
+  // 窗口抖动读成 added/resolved，首页「+N」与处置键跟着抖
+  quotaPressure.sort((a, b) => `${a.ns}/${a.name}`.localeCompare(`${b.ns}/${b.name}`))
   unready.sort((a, b) => `${a.ns}/${a.kind}/${a.name}`.localeCompare(`${b.ns}/${b.kind}/${b.name}`))
   const findings = [
     { id: 'unready-workloads', entries: (truncNote('unready-workloads', unready.length, 60), unready.slice(0, 60)) },
@@ -289,8 +293,8 @@ export async function buildClusterReport(cluster, signal) {
     { id: 'failed-jobs', entries: failedJobs },
     { id: 'running-jobs', entries: runningJobs },
     { id: 'suspended-crons', entries: suspendedCrons },
-    { id: 'tls-certs-expiring', entries: tlsCerts.slice(0, 30).map((x) => x.e) },
-    { id: 'quota-pressure', entries: quotaPressure.slice(0, 30) },
+    { id: 'tls-certs-expiring', entries: (truncNote('tls-certs-expiring', tlsCerts.length, 30), tlsCerts.slice(0, 30).map((x) => x.e)) },
+    { id: 'quota-pressure', entries: (truncNote('quota-pressure', quotaPressure.length, 30), quotaPressure.slice(0, 30)) },
   ]
   // 处置键挂回条目：前端（巡检行/首页 join）消费 e.key，不再各自镜像 findingKey 格式
   for (const f of findings) {

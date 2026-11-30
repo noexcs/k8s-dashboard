@@ -113,9 +113,9 @@ export function createK8sExtension(clusterRef, permRef, sessionId, sseRef) {
             !(typeof d.status === 'number' && d.status >= 300) &&
             !(Array.isArray(d.results) && d.results.length > 0 &&
               d.results.every((r) => r == null || typeof r !== 'object' || (typeof /** @type {any} */ (r).status === 'number' && /** @type {any} */ (r).status >= 300) || /** @type {any} */ (r).error !== undefined)) &&
-            // helm 结果 unknown/pending = 没确认落地，不许记「已变更」（F2-P2：端点持续
-            // 报错时账上写「已卸载」而工具原文写「无法确认结果」，两处口径打架）
-            !(/failed|unknown|pending/i.test(String(/** @type {any} */ (d).actionStatus?.status ?? '')))
+            // helm 结果 unknown/pending/processing = 没确认落地，不许记「已变更」（F2-P2/F4-P2：
+            // processing 是主要中间态——chart 拉取 >7.5s 轮询窗口是常态，动作随后失败即幽灵条目）
+            !(/failed|unknown|pending|processing/i.test(String(/** @type {any} */ (d).actionStatus?.status ?? '')))
           const brief =
             name === 'scale' && d?.before !== undefined
               ? `副本 ${d.before}→${d.after}`

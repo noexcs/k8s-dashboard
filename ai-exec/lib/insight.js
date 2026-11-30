@@ -814,7 +814,9 @@ export function buildInsightTools(clusterRef) {
             const o = asObj(raw)
             if (!o) continue
             const name = asStr(at(o, 'metadata', 'name')) ?? '?'
-            const kids = jobItems.filter((j) => (asStr(at(j, 'metadata', 'name')) ?? '').startsWith(`${name}-`))
+            // 归属按 ownerReferences 而非名字前缀（F4-P3）：`etl` 会把兄弟 CronJob
+            // `etl-nightly-xxx` 的失败算到自己头上（假异常 + 与 job 条目双计）
+            const kids = jobItems.filter((j) => (/** @type {any[]} */ (at(j, 'metadata', 'ownerReferences') ?? [])).some((/** @type {any} */ o) => o?.kind === 'CronJob' && o?.name === name))
             const failed = kids.reduce((/** @type {number} */ n, j) => n + (asNum(at(j, 'status', 'failed')) ?? 0), 0)
             const neverOk = at(o, 'status', 'lastSuccessfulTime') === undefined && at(o, 'status', 'lastScheduleTime') !== undefined
             if (failed > 0) {

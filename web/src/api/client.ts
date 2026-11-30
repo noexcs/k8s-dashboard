@@ -182,19 +182,18 @@ export async function streamLogs(
 
   try {
     const res = await fetch(`/clusters/${encodeURIComponent(cluster)}${path}`, { signal: ctrl.signal })
+    // 响应头一到即撤定时器（F4-P2）：拨号挂死的表现是无响应头；headers 已到、
+    // 首块迟迟不来是 follow 流的正常态（安静容器 90s 不产日志），旧口径把正常态
+    // 掐死并谎报「连接超时」，LogsView/聚合日志对话框双双红框且流只能手动重开
+    clearTimeout(connectTimer)
     if (!res.ok) throw await parseError(res)
     if (!res.body) throw new Error(t('sys:logsNoBody'))
 
     const reader = res.body.getReader()
     const decoder = new TextDecoder()
-    let first = true
     for (;;) {
       const { done, value } = await reader.read()
       if (done) break
-      if (first) {
-        first = false
-        clearTimeout(connectTimer) // 首 chunk 到达 → 超时使命完成
-      }
       onChunk(decoder.decode(value, { stream: true }))
     }
   } catch (err) {

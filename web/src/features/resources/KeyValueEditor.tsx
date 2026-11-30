@@ -113,13 +113,17 @@ function decodeText(raw: string): { text: string; bytes: number } | { bytes: num
     // U+FFFD（非法 UTF-8 序列）+ 除 \t\n\r 外的 C0/C1 控制字符
     if (cp === 0xfffd || (cp < 32 && cp !== 9 && cp !== 10 && cp !== 13) || (cp >= 0x7f && cp <= 0x9f)) bad++
   }
-  // 双条件：少量 U+FFFD 不算二进制（正常文本里也可能混一个），成规模的乱码才判二进制
-  if (bad >= 3 && bad / text.length > 0.1) return { bytes: buf.length }
   // 往返校验兜底（F3-P3）：1-2 个坏字节的短值过得了双条件，但解码已损失——
   // 保存走 stringData 重新编码，原字节被 U+FFFD 改写（下次以 Pod 拉取认证失败才暴露）。
   // 重新编码与原 base64 不一致 ⇒ 有损 ⇒ 转只读行（raw 原样带过，绝不重新编码）。
-  const reB64 = btoa(String.fromCharCode(...new TextEncoder().encode(text)))
-  if (reB64 !== raw) return { bytes: buf.length }
+  // 分块累积（F4-P2）：整体 String.fromCharCode(...bytes) 在 >~120KB 值上爆
+  // RangeError（实参上限），点「编辑」直接静默失效；分块口径同 api/exec.ts:107
+  const bytes = new TextEncoder().encode(text)
+  let bin2 = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    bin2 += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  }
+  if (btoa(bin2) !== raw) return { bytes: buf.length }
   return { text, bytes: buf.length }
 }
 

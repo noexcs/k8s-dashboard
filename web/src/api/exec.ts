@@ -60,6 +60,9 @@ export function execCapture(
       const timer = setTimeout(() => {
         if (settled) return
         settled = true
+        // 超时路径同样摘监听（F4-P3）：{once:true} 只在事件真触发时自摘，
+        // 反复超时会把 onAbort 闭包（持 handle+chunks）挂满 signal 直到切页
+        signal?.removeEventListener('abort', onAbort)
         handle.close()
         reject(new Error(t('pods:execTimeout')))
       }, timeoutMs)

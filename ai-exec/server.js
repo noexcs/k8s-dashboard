@@ -262,6 +262,12 @@ async function handleChat(req, res) {
     // 正在收尾的流会把同时投递给其它订阅者的 user message_end 从别人那里"偷走"，
     // 导致排队请求的 adapter 永远收不到激活事件。
     queueMicrotask(unsubscribe)
+    // 排队方从未激活而流被 agent_settled 收尾（归属方 abort 连累）：消息既没落盘
+    // 也留在 pi 队列，会在未来任意 run 末尾复活执行（F4-P2，F3-P2 断连路径的补集）
+    if (myPromptQueued && rec.session.pendingMessageCount === 1) {
+      try { rec.session.clearQueue() } catch { /* 队列状态竞态 */ }
+    }
+    myPromptQueued = false
     if (rec.owner === reqId) rec.owner = null
     if (rec.sseRef.write === write) {
       rec.sseRef.write = null
@@ -418,12 +424,14 @@ async function handleApprovalContinuation(res, write, finishResponse, rec, appro
     // 先放行门（false = 门已裁决/已超时/归属不符：忽略，run 已自行推进）——
     // 审计与回帧都必须以放行结果为准（F2-P3）：旧卡重复点「拒绝」或自动拒后再按，
     // decideApproval 已返回 false 却先写了 deny 账，账面出现没发生过的「人拒绝了」
+    // toolName 反查必须在裁决前（F4-P2）：decideApproval 内 settle 已 pending.delete，
+    // 裁决后再 find 恒 undefined，deny 账的「对象」列永远退化成 toolCallId 前 8 位
+    const metaItem = pendingItems().find((it) => it.toolCallId === a.toolCallId)
     const decided = decideApproval(a.toolCallId, a.approved, rec.id, typeof a.note === 'string' ? a.note.slice(0, 200) : undefined)
     if (!decided) continue
     anyDecided = true
     if (!a.approved) {
       // 否决 AI 建议=值班决策：进审计（含理由），与「忽略一条巡检」同等待遇
-      const metaItem = pendingItems().find((it) => it.toolCallId === a.toolCallId)
       auditRecord({
         source: 'ai',
         actor: rec.id,
@@ -603,8 +611,12 @@ try {
   const scanAll = () => {
       for (const c of recentClusters.keys()) {
       if (inspectInflight.has(c)) continue
-      const run = inspectCluster(c, AbortSignal.timeout(90_000))
-        .then(({ diff }) => {
+      // 通知副作用必须另挂一条链（F4-P2）：曾把 .then(取 diff 通知).catch(()=>{}) 直接存进
+      // inspectInflight——链尾值被吞成 undefined，用户手动巡检撞上在途后台扫描时
+      // sendJson(res,200,undefined) 抛 ERR_INVALID_ARG_TYPE，必 502 且真实失败原因一起被抹平
+      const base = inspectCluster(c, AbortSignal.timeout(90_000))
+      base.then(
+        ({ diff }) => {
           // 后台扫描发现节点/负载级新异常必须能叫回离屏的值班（webhook 未配则 no-op）
           // 叫人判据按段枚举（CrashLoop 在 abnormal-pods、批量失败在 failed-jobs——前缀猜会漏叫人）
           const CRIT_SECTIONS = ['node-issues/', 'unready-workloads/', 'abnormal-pods/', 'failed-jobs/']
@@ -613,9 +625,10 @@ try {
             // 深链直达首键行（?focus 机制早已存在，此前却只链到报告页让人眼对行）
             notify(`[K8S] ${c} 巡检新增 ${crit.length} 项严重异常：${crit.slice(0, 3).map(String).join('；')}${crit.length > 3 ? ' …' : ''}`, effective('panelBaseUrl') ? `${effective('panelBaseUrl')}/c/${encodeURIComponent(c)}/inspect?view=latest&focus=${encodeURIComponent(String(crit[0]))}` : undefined)
           }
-        })
-        .catch(() => {})
-        .finally(() => inspectInflight.delete(c))
+        },
+        () => { /* 后台轮失败静默，与旧 .catch(()=>{}) 同口径；不得再挂回共享链 */ },
+      )
+      const run = base.finally(() => inspectInflight.delete(c))
       inspectInflight.set(c, run)
     }
   }

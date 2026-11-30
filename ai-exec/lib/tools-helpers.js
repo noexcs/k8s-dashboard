@@ -500,6 +500,9 @@ export async function helmActionStatus(cluster, name, action, namespace, signal)
     }
     if (signal?.aborted) break
   }
+  // abort 与「读不到」语义分开（F4-P3，与 drain 等待循环同口径）：首轮就被取消
+  // 不许转述成「后端连续报错」
+  if (signal?.aborted && !last) return { status: 'unknown', message: `已取消 ${action} 状态查询，动作结果未确认，请用 helm_releases 复查` }
   // 6 轮一次都没读到状态 ≠ processing（F1-P3）：端点持续报错也报「进行中」是谎报，
   // 模型会转述「还在跑」然后什么都不等。unknown + 原因让失败可见。
   return last ?? { status: 'unknown', message: `连续 6 次读取 ${action} 状态失败（端点报错或一直 404），无法确认结果，请用 helm_releases 复查` }
