@@ -400,14 +400,16 @@ export function DashboardPage() {
             desiredN = desired
             readyN = rdy
             ready = `${rdy}/${desired}`
-            readyOk = rdy >= desired
+            // F14-P3:0/0 不判绿——与列表页 registry readyRatio 的 total>0 守卫同口径
+            // (两页同色纪律):无匹配节点的 DaemonSet 首页绿/列表页琥珀曾是口径分裂
+            readyOk = desired > 0 && rdy >= desired
           } else {
             const desired = spec.replicas ?? 0
             const rdy = status.readyReplicas ?? 0
             desiredN = desired
             readyN = rdy
             ready = `${rdy}/${desired}`
-            readyOk = rdy >= desired
+            readyOk = desired > 0 && rdy >= desired
           }
           rows.push({
             // 行对象就是 k8s 对象（ResourceDataTable 的 T extends K8sObject 约束）；
