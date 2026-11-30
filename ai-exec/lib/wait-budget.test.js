@@ -56,7 +56,16 @@ test('末拍探测黑洞 → exhausted+末次快照收口，不折裸 error（~7
     n++
     if (n === 1) return new Response(JSON.stringify(dep), { status: 200 })
     const sig = opts?.signal
-    return new Promise((_, rej) => sig?.addEventListener('abort', () => rej(sig.reason)))
+    return new Promise((_, rej) => {
+      // AbortSignal.timeout 的计时器不锚住事件循环——纯 signal 桩在 node 22
+      // 「loop 排空仍有 pending」直接掐死测试（生产有真 socket 不受此影响）。
+      // ref'd 看门狗远大于 tick 预算：真实到点的永远是 tickSig 而非它。
+      const watchdog = setTimeout(() => rej(new Error('stub watchdog（不应先到点）')), 30_000)
+      sig?.addEventListener('abort', () => {
+        clearTimeout(watchdog)
+        rej(sig.reason)
+      })
+    })
   }
   const t0 = Date.now()
   const r = await buildDeployTools({ value: 'c1' }).wait_rollout

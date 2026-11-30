@@ -17,7 +17,7 @@
     "tokens:build": "node design-tokens/scripts/build.mjs",
     "tokens:validate": "node design-tokens/scripts/validate.mjs",
     "tokens:clean": "node design-tokens/scripts/clean.mjs",
-    "tokens:test": "node --test design-tokens/tests",
+    "tokens:test": "node --test design-tokens/tests/*.test.mjs",
     "predev": "npm run tokens:build",
     "prebuild": "npm run tokens:validate && npm run tokens:build"
   },

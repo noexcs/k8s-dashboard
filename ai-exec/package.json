@@ -12,8 +12,8 @@
     "start": "node server.js",
     "typecheck": "tsc -p tsconfig.json",
     "lint": "oxlint lib server.js",
-    "test": "node --test lib/",
-    "test:cov": "node --test --experimental-test-coverage --test-coverage-lines=45 lib/"
+    "test": "node --test lib/*.test.js",
+    "test:cov": "node --test --experimental-test-coverage --test-coverage-lines=55 lib/*.test.js"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "1.6.0",
