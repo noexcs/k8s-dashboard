@@ -453,7 +453,13 @@ function eventIndex(events) {
   }
   /** @param {string} kind @param {string} name @returns {Record<string, unknown> | null} */
   const lookup = (kind, name) => byKindName.get(`${kind.toLowerCase()}/${name}`) ?? byName.get(name) ?? null
-  return { lookup }
+  /**
+   * 严格 kind 版(F37-P3):工作负载事件归属专用——byName 兜底会让 SS 异常挂上同名
+   * Deployment 的事件,根因指错负载
+   * @param {string} kind @param {string} name @returns {Record<string, unknown> | null}
+   */
+  const lookupKind = (kind, name) => byKindName.get(`${kind.toLowerCase()}/${name}`) ?? null
+  return { lookup, lookupKind }
 }
 
 /** @param {unknown} e @returns {string} */
@@ -547,16 +553,22 @@ export function buildInsightTools(clusterRef) {
       warnings.push(`apiVersion=${apiVersion} 下没发现 kind=${kindRaw}，已按 discovery 命中的 ${info.apiVersion} 比较（apply 请用该 apiVersion）`)
     }
     walkDiff(input, current, '', diffs, warnings)
-    if (isSecret && diffs.some(d => /^(data|stringData)(\.|$)/.test(String(d.path)))) {
+    // F37-P1(ddfdf24 守卫外带洞):kubectl/GitOps apply 过的 Secret 必带
+    // last-applied-configuration 注解——现值 data 的完整 JSON 就住在注解里,旧谓词
+    // 只匹配 data/stringData,annotation 行 brief() 整段回显(200 字符够盖全 data map),
+    // 免批零审计外带原路复活。键名保留(存在性可用),值双侧抹除
+    const secretPath = (/** @type {string} */ p) =>
+      /^(data|stringData)(\.|$)/.test(p) || /(^|\.)metadata\.annotations(\.|$)/.test(p)
+    if (isSecret && diffs.some(d => secretPath(String(d.path)))) {
       for (const d of diffs) {
-        if (/^(data|stringData)(\.|$)/.test(String(d.path))) {
+        if (secretPath(String(d.path))) {
           // 键名保留(差异存在性可用),两侧值全部不回显——from 是集群现值(免批外带),
           // to 虽是 patch 自带,同屏出现仍会教模型「键名↔旧值」配对,一刀切
           d.from = undefined
           d.to = undefined
         }
       }
-      warnings.push('Secret 的 data/stringData 变更只回字段路径不回值:本工具免批准运行,base64 等价明文;需比对现值请经 k8s_get decodeSecret=true 批准门')
+      warnings.push('Secret 的 data/stringData/metadata.annotations 变更只回字段路径不回值:本工具免批准运行,base64 与 last-applied 注解皆等价明文;需比对现值请经 k8s_get decodeSecret=true 批准门')
     }
     return { ...base, change: diffs.length === 0 ? 'same' : 'modify', diffs, warnings }
   }
@@ -757,8 +769,10 @@ export function buildInsightTools(clusterRef) {
               if (stuck) bits.push(`Progressing=False${prog?.reason ? `(${prog.reason})` : ''}`)
               else if (avFalse) bits.push(`Available=False${avail?.reason ? `(${avail.reason})` : ''}`)
               // F35-P3:kind 就在作用域里却硬编码查 deployment→statefulset——同名的
-              // SS 异常会挂上同名 Deployment 的事件，根因张冠李戴(两负载同时存在时必错)
-              const own = evs.lookup(kind, name) ?? evs.lookup('deployment', name) ?? evs.lookup('statefulset', name)
+              // SS 异常会挂上同名 Deployment 的事件，根因张冠李戴(两负载同时存在时必错)。
+              // F37-P3:F35 修法是加了显式跨 kind 回退=同一张冠李戴换了写法,改严格
+              // kind 查找:查不到就不挂事件,宁缺勿错
+              const own = evs.lookupKind(kind, name)
               bad(kind, name, bits.join('，'), own)
             }
             if (items.length === 0) return
