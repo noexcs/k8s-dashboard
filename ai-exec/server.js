@@ -629,6 +629,10 @@ try {
         () => { /* 后台轮失败静默，与旧 .catch(()=>{}) 同口径；不得再挂回共享链 */ },
       )
       const run = base.finally(() => inspectInflight.delete(c))
+      // finally 派生链是独立 Promise：base 拒绝时 run 同样拒绝，容器 node:22 默认
+      // unhandled-rejections=throw，后台轮失败会整进程崩溃（F5-P1，F4 拆链引入的回归）。
+      // 挂空 catch 只为封顶拒绝；await 方仍从 base 语义拿到拒绝（run 值不变）。
+      run.catch(() => {})
       inspectInflight.set(c, run)
     }
   }

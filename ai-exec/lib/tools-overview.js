@@ -46,7 +46,12 @@ export function buildOverviewTools(clusterRef, sessionId, permRef) {
           const isReady = (n) =>
             (n.status?.conditions ?? []).some((c) => c.type === 'Ready' && c.status === 'True')
           const byName = new Map((metrics ?? []).map((m) => [m.metadata.name, m]))
+          // 任一维度触分页上限 = 总数是下限（F5-P3，listAllPaged 契约不许把截断当全量）
+          const trunc = Object.entries({ nodes, pods, deployments: deps, namespaces: nss })
+            .filter(([, r]) => r.truncated)
+            .map(([k]) => k)
           return {
+            ...(trunc.length ? { note: `以下清单触分页上限（80×500），总数为下限：${trunc.join('/')}` } : {}),
             nodes: {
               total: nodes.items.length,
               ready: nodes.items.filter(isReady).length,
@@ -106,7 +111,8 @@ export function buildOverviewTools(clusterRef, sessionId, permRef) {
             if (!metrics) {
               // metrics-server 缺失不再报错：退化为承诺水位（requests/limits ÷ allocatable），
               // 调度是否还塞得进去看这个口径，和实时用量是两个概念
-              const committed = await committedByNode(cluster(), signal)
+              const committedNotes = /** @type {string[]} */ ([])
+              const committed = await committedByNode(cluster(), signal, committedNotes)
               /** @type {Array<Record<string, unknown>>} */
               const rows = nodes.items.map((n) => {
                 const c = committed[n.metadata.name]
@@ -136,7 +142,7 @@ export function buildOverviewTools(clusterRef, sessionId, permRef) {
                 }
               })
               out.nodes = rows
-              out.note = 'metrics-server 不可用：nodes 为 requests/limits 承诺水位（committed），非实时用量'
+              out.note = ['metrics-server 不可用：nodes 为 requests/limits 承诺水位（committed），非实时用量', ...committedNotes].join('；')
             } else {
               const byName = new Map(metrics.map((m) => [m.metadata.name, m]))
               /** @type {Array<Record<string, unknown>>} */

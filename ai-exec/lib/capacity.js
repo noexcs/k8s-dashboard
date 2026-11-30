@@ -32,9 +32,11 @@ function parseQty(v) {
  */
 export async function clusterCapacity(cluster, signal) {
   try {
+    /** @type {string[]} */
+    const notes = []
     const [{ items }, byNode] = await Promise.all([
       /** @type {Promise<{ items: { status?: { allocatable?: Record<string, string> } }[]}>} */ (list(cluster, '/api/v1/nodes', {}, signal)),
-      committedByNode(cluster, signal),
+      committedByNode(cluster, signal, notes),
     ])
     let allocCpu = 0
     let allocMem = 0
@@ -58,6 +60,8 @@ export async function clusterCapacity(cluster, signal) {
       // 分母 0（空集群）= 没有水位概念，null 显示 '-'，别冒充 0%
       pctCpu: allocCpu > 0 ? Math.round((reqCpu / allocCpu) * 100) : null,
       pctMem: allocMem > 0 ? Math.round((reqMem / allocMem) * 100) : null,
+      // 口径告警随结果走（F5-P3）：截断集算出的水位必须让消费方与模型可见
+      ...(notes.length ? { notes } : {}),
     }
   } catch {
     return null

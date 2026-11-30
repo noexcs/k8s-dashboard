@@ -157,11 +157,14 @@ function podRequests(p) {
  * 按节点聚合 Pod requests/limits 承诺水位（cpu 核、内存字节）。
  * 排除 Succeeded/Failed——已终结的 Pod 不占调度容量（与 kubectl describe node 的 Allocated resources 同口径）。
  * @param {string} cluster @param {AbortSignal | undefined} [signal]
+ * @param {string[]} [notes] 可选告警收集器：分页触顶等口径告警 push 于此（F5-P3）
  * @returns {Promise<Record<string, {pods: number, requestsCpu: number, requestsMem: number, limitsCpu: number, limitsMem: number}>>}
  */
-export async function committedByNode(cluster, signal) {
+export async function committedByNode(cluster, signal, notes) {
   // 分页拉取（F4-P3）：无界全量 /api/v1/pods 在数千 Pod 集群是数百 MB 瞬时响应
-  const { items } = await listAllPaged(cluster, '/api/v1/pods', {}, signal)
+  const { items, truncated } = await listAllPaged(cluster, '/api/v1/pods', {}, signal)
+  // 触顶不许静默当全量（F5-P3，k8s.js listAllPaged 契约）：水位按截断集会系统性偏小
+  if (truncated) notes?.push('Pod 清单触分页上限（80×500），承诺水位按截断集计算，实际更高')
   return committedFromPods(/** @type {K8sPod[]} */ (/** @type {unknown} */ (items)))
 }
 
@@ -251,6 +254,8 @@ export function buildNodeTools(clusterRef) {
                   pods: c?.pods ?? 0,
                 }
               }),
+              // 触顶时明示口径（F5-P3）：committed/dsPods 按截断集算，不报等于谎称全量
+              ...(podsRes.truncated ? { note: 'Pod 清单触分页上限（80×500），committed/DS 计数按截断集计算，实际更高' } : {}),
             }
           }
           const name = params.name
@@ -269,7 +274,8 @@ export function buildNodeTools(clusterRef) {
           ])
           const allocCpu = parseQty(node.status?.allocatable?.cpu)
           const allocMem = parseQty(node.status?.allocatable?.memory)
-          const c = (await committedByNode(cluster(), signal))[name]
+          const nodeNotes = /** @type {string[]} */ ([])
+          const c = (await committedByNode(cluster(), signal, nodeNotes))[name]
           /** @type {{ requests: { cpu: number; memory: number }, limits: { cpu: number; memory: number } }} */
           const agg = { requests: { cpu: 0, memory: 0 }, limits: { cpu: 0, memory: 0 } }
           const podRows = podsRes.items.map((p) => {
@@ -326,6 +332,7 @@ export function buildNodeTools(clusterRef) {
           const readyCond = (node.status?.conditions ?? []).find((cd) => cd.type === 'Ready')
           return {
             name,
+            ...(nodeNotes.length ? { note: nodeNotes.join('；') } : {}),
             ready: readyCond?.status === 'True',
             conditions: (node.status?.conditions ?? []).map((cd) => ({
               type: cd.type,
