@@ -31,7 +31,7 @@ import { config } from './lib/config.js'
 import { listModels, modelRuntime, providerSpecs, refreshLlmRuntime, resolveModel, runtimeBaseUrl } from './lib/model.js'
 import { SessionRegistry, readMeta } from './lib/sessions.js'
 import { toUIMessages } from './lib/ui-message.js'
-import { PERMISSION_MODES, decideApproval, pendingToolCallIds, pendingItems, allowToolForSession, autoAllowedTools, clearAutoAllowForSession } from './lib/permissions.js'
+import { PERMISSION_MODES, decideApproval, pendingToolCallIds, pendingItems, allowToolForSession, autoAllowedTools, clearAutoAllowForSession, noteApprovalOwner, approvalOwnerOf } from './lib/permissions.js'
 import { record as auditRecord, list as auditList } from './lib/audit.js'
 import { notify, lastNotify } from './lib/notify.js'
 import { activeLlm, ALLOW, effective, normalizeModelEntry, PROVIDER_APIS, readOverrides, writeOverrides } from './lib/overrides.js'
@@ -235,6 +235,10 @@ async function handleChat(req, res) {
   res.write(': connected\n\n')
 
   const write = /** @param {Record<string, unknown>} chunk */ (chunk) => {
+    // F30-P2:发卡即记归属（toolCallId→本请求的 assistant messageId）——审批续流
+    // 回写 tool-output-denied 前据此判陈卡是否属于目标消息，别消息的卡不回写
+    //（SDK getToolInvocation 对陌生 id 直接 throw，会把同批活卡一起掐死）
+    if (chunk.type === 'tool-approval-request') noteApprovalOwner(String(chunk.approvalId ?? chunk.toolCallId ?? ''), messageId)
     res.write(`data: ${JSON.stringify(chunk)}\n\n`)
   }
 
@@ -385,6 +389,18 @@ async function handleChat(req, res) {
  * 并发语义 = observer：本请求退订/断开不中止 run（结果已落 session JSONL 可恢复）。
  */
 /**
+ * F30-P2:陈卡归属判定——只给归属本请求目标消息的卡回写终态帧。
+ * 归属未知（账本溢出/服务重启）或目标消息未知（messageId 缺省）按同消息放行：
+ * 主路径「点自己消息里的卡」必须保通（F28/F29 修复语义）。
+ * @param {string} toolCallId @param {string | null} messageId
+ */
+function sameTurnApproval(toolCallId, messageId) {
+  if (messageId == null) return true
+  const owner = approvalOwnerOf(toolCallId)
+  return owner === undefined || owner === messageId
+}
+
+/**
  * @param {import('node:http').ServerResponse} res
  * @param {(chunk: Record<string, unknown>) => void} write
  * @param {() => void} finishResponse
@@ -439,7 +455,8 @@ async function handleApprovalContinuation(res, write, finishResponse, rec, appro
     // approval-responded、transport 从全部消息重组 approvals,此后新消息按陈旧
     // 续流路由、用户文本整体丢弃,刷新前不可用(真 server+桩网关实跑帧序
     // start→error→finish 无终态帧)。c9835c9 只修了 parked 分支,早退前先补帧
-    for (const a of approvals) write({ type: 'tool-output-denied', toolCallId: a.toolCallId })
+    // F30-P2:跨消息的陈卡跳过——它的 part 不在本请求目标消息里，回帧必 throw
+    for (const a of approvals) if (sameTurnApproval(a.toolCallId, messageId)) write({ type: 'tool-output-denied', toolCallId: a.toolCallId })
     adapter.fail('会话已停止，无法继续执行')
     return
   }
@@ -457,8 +474,11 @@ async function handleApprovalContinuation(res, write, finishResponse, rec, appro
       // F29-P3:不可裁决的陈旧卡在循环内逐条补终态帧——终态帧只挂 !anyDecided 时,
       // 混合批 [陈旧卡,新卡] 里新卡裁决成 anyDecided=true,冻结卡永远无帧、
       // 每条新请求继续混批,瘫痪固化(实跑: bogus 卡全程无 denied)。
-      // 代价同 F28-P2:他页已批准执行的卡本页显示「已拒绝」,比冻结瘫痪诚实
-      write({ type: 'tool-output-denied', toolCallId: a.toolCallId })
+      // 代价同 F28-P2:他页已批准执行的卡本页显示「已拒绝」,比冻结瘫痪诚实。
+      // F30-P2:仅限归属本请求目标消息的卡——别条消息的陈卡回写 tool-output-denied
+      // 会让 SDK getToolInvocation throw,连同一批里真该裁决的活卡一起掐死;
+      // 跨消息陈卡留给 GET /sessions/:id 重置(本页冻结到刷新,小于全聊天死亡)
+      if (sameTurnApproval(a.toolCallId, messageId)) write({ type: 'tool-output-denied', toolCallId: a.toolCallId })
       continue
     }
     anyDecided = true
@@ -1038,7 +1058,11 @@ async function route(req, res) {
     if (typeof body.key !== 'string' || !body.key) throw new HttpError(400, 'key 必填')
     const cluster = typeof body.cluster === 'string' ? body.cluster : 'default'
     const note = typeof body.note === 'string' ? body.note.slice(0, 200) : undefined
-    dispRecord({ cluster, key: body.key.slice(0, 300), state, note })
+    // F30-P3:落盘失败如实 500——恒 200 时 UI 弹「已忽略」但重启后处置复活，
+    // 且下面的审计行会替一次没发生的处置背书
+    if (!dispRecord({ cluster, key: body.key.slice(0, 300), state, note })) {
+      throw new HttpError(500, '处置记录落盘失败（dataDir 只读/磁盘满），处置未生效')
+    }
     // 值班决策也是变更：意图层时间线必须查得到「谁把这条异常判成忽略」
     // kind/ns/name 从处置键解析：审计行可跳详情（与 AI disposition_set 路径同构）
     const [, aNs, aKind, ...aRest] = String(body.key).split('/')

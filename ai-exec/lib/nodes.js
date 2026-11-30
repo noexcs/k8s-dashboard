@@ -57,22 +57,29 @@ function pct(part, whole) {
  */
 
 /**
- * 本集群 metricsserver 只暴露 v1beta1（k3s）；v1 优先失败回退，全失败 null。
+ * 节点实时用量（v1 优先）。F30-P3:仅双 404（API 组未注册=真没装）返回 null；
+ * 403/429/5xx/超时原样抛——调用方拿得到原因，「RBAC 未授权」不再被伪装成「metrics-server 不可用」。
  * @param {string} cluster @param {AbortSignal | undefined} [signal]
  */
 async function listNodeMetrics(cluster, signal) {
+  let firstErr
   try {
-    return /** @type {{ items: Array<{ metadata: { name: string }; usage?: { cpu?: string; memory?: string } }> }} */ (
+    return /** @type {{ items: Array<{ metadata: { name: string }; usage?: { cpu?: string; memory: string } }> }} */ (
       await list(cluster, '/apis/metrics.k8s.io/v1/nodes', {}, signal)
     ).items
-  } catch {
-    try {
-      return /** @type {{ items: Array<{ metadata: { name: string }; usage?: { cpu?: string; memory?: string } }> }} */ (
-        await list(cluster, '/apis/metrics.k8s.io/v1beta1/nodes', {}, signal)
-      ).items
-    } catch {
-      return null
-    }
+  } catch (e) {
+    firstErr = e
+  }
+  const s1 = firstErr && typeof firstErr === 'object' && 'status' in firstErr ? /** @type {{ status?: number }} */ (firstErr).status : undefined
+  if (s1 !== 404) throw firstErr
+  try {
+    return /** @type {{ items: Array<{ metadata: { name: string }; usage?: { cpu?: string; memory: string } }> }} */ (
+      await list(cluster, '/apis/metrics.k8s.io/v1beta1/nodes', {}, signal)
+    ).items
+  } catch (e2) {
+    const s2 = e2 && typeof e2 === 'object' && 'status' in e2 ? /** @type {{ status?: number }} */ (e2).status : undefined
+    if (s2 === 404) return null
+    throw e2
   }
 }
 
@@ -261,6 +268,7 @@ export function buildNodeTools(clusterRef) {
           }
           const name = params.name
           const base = `/api/v1/nodes/${encodeURIComponent(name)}`
+          let nodeMetricsErr = ''
           const [node, podsRes, eventsRes, metrics, podMetrics] = await Promise.all([
             /** @type {Promise<K8sNode>} */ (get(cluster(), base, signal)),
             /** @type {Promise<{ items: K8sPod[] }>} */ (
@@ -269,8 +277,13 @@ export function buildNodeTools(clusterRef) {
             /** @type {Promise<{ items: Array<{ type?: string; reason?: string; message?: string; lastTimestamp?: string; eventTime?: string; count?: number }> }>} */ (
               list(cluster(), '/api/v1/events', { fieldSelector: `involvedObject.kind=Node,involvedObject.name=${name}` }, signal)
             ),
-            // metrics 缺失是常态（metrics-server 未装）：失败置 null，不让整个 view 失败
-            listNodeMetrics(cluster(), signal).catch(() => null),
+            // metrics 缺失是常态（metrics-server 未装）：失败置 null，不让整个 view 失败；
+            // F30-P3:非 404 失败原因记下，note 区分「未安装」与「RBAC/网络失败」
+            listNodeMetrics(cluster(), signal).catch((e) => {
+              if (signal?.aborted) throw e
+              nodeMetricsErr = e instanceof Error ? e.message : String(e)
+              return null
+            }),
             listPodMetrics(cluster(), undefined, signal).catch(() => null),
           ])
           const allocCpu = parseQty(node.status?.allocatable?.cpu)
@@ -335,9 +348,17 @@ export function buildNodeTools(clusterRef) {
           // F26-P3:「metrics-server 不可用」与「服务端正常但本节点无采样」是两个
           // 病因——后者（刚 join/kubelet 未上报,恰是 NotReady 关键信号）曾被统一定性
           // 成前者,指错了处方
-          if (!metricBlock) viewNotes.push(metrics === null
-            ? 'metrics-server 不可用，已用承诺水位'
-            : 'metrics-server 无本节点采样（未上报/刚加入），已用承诺水位')
+          if (!metricBlock)
+            viewNotes.push(
+              nodeMetricsErr
+                ? `metrics.k8s.io 读取失败（${nodeMetricsErr.slice(0, 100)}）——可能是 RBAC/网络而非未安装，已用承诺水位`
+                : metrics === null
+                  ? 'metrics-server 未注册（API 组 404），已用承诺水位'
+                  : 'metrics-server 无本节点采样（未上报/刚加入），已用承诺水位',
+            )
+          // F30-P3:node 级有采样但 pod 级整表缺失曾是静默空洞——topPods 空数组
+          // 被读成「本节点没有 Pod」；缺失必须自报
+          if (metricBlock && podMetrics === null) viewNotes.push('Pod 级实时用量不可得（metrics.k8s.io pods），topPods 缺省——不代表本节点无 Pod')
           return {
             name,
             ...(viewNotes.length ? { note: viewNotes.join('；') } : {}),
@@ -453,6 +474,8 @@ export function buildNodeTools(clusterRef) {
           const nsScope = params.namespaces?.length
             ? params.namespaces
             : [...new Set(targets.flatMap((p) => (p.metadata.namespace ? [p.metadata.namespace] : [])))]
+          /** F30-P2:PDB 读取失败的 ns——403/429/500/超时 ≠「无 PDB」，dryRun 不许据缺数放行 @type {string[]} */
+          const pdbFailedNs = []
           await Promise.all(
             nsScope.map(async (ns) => {
               try {
@@ -468,8 +491,11 @@ export function buildNodeTools(clusterRef) {
                     allowed: b.status?.disruptionsAllowed ?? 0,
                   })
                 }
-              } catch {
-                // policy/v1 不可用（极老集群）：视为无 PDB，Eviction API 429 仍会兜底拦截
+              } catch (e) {
+                if (signal?.aborted) throw e
+                // policy/v1 整 ns 读失败：404=老集群无此 API（Eviction 429 兜底，可当无 PDB）；
+                // 403/429/5xx 是缺数——记账并在结果点名，「PDB 通过」不许覆盖没证明的 ns
+                if (!(e instanceof BackendError && e.status === 404)) pdbFailedNs.push(ns)
               }
             }),
           )
@@ -490,7 +516,14 @@ export function buildNodeTools(clusterRef) {
               wouldEvict,
               blocked,
               skippedDs: skippedDs.map((p) => `${p.metadata.namespace}/${p.metadata.name}`),
-              note: 'dryRun：未 cordon 未驱逐。PDB 尊重是默认行为：blocked 中的 Pod 驱逐会被拒。执行时节点会先被 cordon 且不自动 uncordon（kubectl drain 语义），恢复调度需 patch unschedulable=false。',
+              // F30-P2:403/429/5xx 读不到 PDB 的 ns 显式落字段——wouldEvict 含「PDB 未核」
+              // 的 Pod 时模型曾据「blocked 空」断言驱逐全安全，实际 Eviction 429 当场被拒
+              ...(pdbFailedNs.length ? { pdbUnverifiedNamespaces: pdbFailedNs } : {}),
+              note:
+                'dryRun：未 cordon 未驱逐。PDB 尊重是默认行为：blocked 中的 Pod 驱逐会被拒。执行时节点会先被 cordon 且不自动 uncordon（kubectl drain 语义），恢复调度需 patch unschedulable=false。' +
+                (pdbFailedNs.length
+                  ? `注意：${pdbFailedNs.join('、')} 的 PDB 读取失败（RBAC/限流/超时），这些 ns 未做 PDB 预检——wouldEvict 不代表驱逐一定成功，真实驱逐仍由 Eviction API 按 PDB 拦截。`
+                  : ''),
             }
           }
 

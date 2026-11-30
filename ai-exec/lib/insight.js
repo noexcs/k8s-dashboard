@@ -10,7 +10,7 @@
 import { Type } from 'typebox'
 import { parse as yamlParse } from 'yaml'
 import { get, listAllPaged, BackendError } from './k8s.js'
-import { safe, result } from './tools-helpers.js'
+import { safe, result, parseQty } from './tools-helpers.js'
 
 /** diff 里单个值序列化上限（字符） */
 const VALUE_LIMIT = 200
@@ -390,6 +390,12 @@ function walkDiff(patch, base, path, diffs, warnings) {
       }
       continue
     }
+    // F30-P3:'500m' 与 0.5、'1Gi' 与 '1024Mi' 是同值的字符串/数字两副面孔，
+    // 严格字符串比对报假 change（模型据此告诉用户「CPU 变了」）。同维数量先归一再比
+    const q = (/** @type {unknown} */ v) => (typeof v === 'string' || typeof v === 'number' ? parseQty(String(v)) : null)
+    const bq = q(bv)
+    const pq = q(pv)
+    if (bq !== null && pq !== null && bq === pq) continue
     if (bv !== pv) diffs.push({ path: p, op: 'change', from: brief(bv), to: brief(pv) })
   }
 }
@@ -774,12 +780,18 @@ export function buildInsightTools(clusterRef) {
           // Service / Endpoints：selector 命中不到地址＝后端空
           const runningPods = podItems.filter((p) => at(p, 'status', 'phase') === 'Running').length
           let svcEmpty = 0
+          // F30-P3:ExternalName 无端点语义，此前 continue 前不进任何计数——聚合行
+          // 「共 X，其中 X-svcEmpty 个有可用端点」把它们算进「有可用端点」，虚报健康面
+          let svcExternal = 0
           for (const raw of svcItems) {
             const o = asObj(raw)
             if (!o) continue
             const name = asStr(at(o, 'metadata', 'name')) ?? '?'
             const type = asStr(at(o, 'spec', 'type')) ?? 'ClusterIP'
-            if (type === 'ExternalName') continue // 不依赖端点，无健康语义
+            if (type === 'ExternalName') {
+              svcExternal++
+              continue // 不依赖端点，无健康语义
+            }
             const selector = asObj(at(o, 'spec', 'selector'))
             const st = epStat(name)
             const addresses = st?.addresses ?? 0
@@ -789,7 +801,10 @@ export function buildInsightTools(clusterRef) {
               bad('service', name, `可用端点 0（type=${type}${st === null ? '，无 Endpoints 对象' : `，端点组 ${groups}`}）——后端没有可路由的 Pod（命名空间 Running pod ${runningPods} 个）`)
             }
           }
-          if (svcItems.length > 0) summary.push(`services 共 ${svcItems.length}，其中 ${svcItems.length - svcEmpty} 个有可用端点`)
+          if (svcItems.length > 0)
+            summary.push(
+              `services 共 ${svcItems.length}${svcExternal ? `（含 ${svcExternal} 个 external-name，不参与端点健康）` : ''}，其中 ${svcItems.length - svcEmpty - svcExternal} 个有可用端点`,
+            )
 
           // Ingress：后端 service 存在性与端点数（DNS 通但 503 的根因常在这里）
           const svcNames = nameSet(svcItems)

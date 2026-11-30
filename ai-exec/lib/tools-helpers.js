@@ -515,8 +515,17 @@ export async function helmActionStatus(cluster, name, action, namespace, signal)
  */
 export function helmTriggered(status, body) {
   if (status >= 300) {
-    const b = body && typeof body === 'object' ? /** @type {{ message?: string }} */ (body) : {}
-    throw new Error(typeof b.message === 'string' ? b.message : `helm 请求失败（HTTP ${status}）`)
+    // F30-P3:Go 端多数错误走 http.Error 明文（"release: not found"、"404 page not
+    // found"），只认 JSON {message} 时同步失败全被报成裸「HTTP nnn」——helm_upgrade
+    // 描述明确让模型拿错误文本判「release 不存在=未落库」，明文必须进错误。
+    // 先试 JSON（后端若哪天回结构化消息优先它），否则取可打印明文
+    let msg = ''
+    if (typeof body === 'string') msg = body.trim().slice(0, 300)
+    else if (body && typeof body === 'object') {
+      const m = /** @type {{ message?: unknown }} */ (body).message
+      if (typeof m === 'string') msg = m.trim().slice(0, 300)
+    }
+    throw new Error(msg || `helm 请求失败（HTTP ${status}）`)
   }
   return { triggered: true }
 }
@@ -558,16 +567,23 @@ export function parseQty(v) {
  * @returns {Promise<NodeMetric[] | null>}
  */
 export async function listNodeMetrics(cluster, signal) {
+  // F30-P3:此前任意失败(403 RBAC/429/5xx/超时)一律塌成 null,上层据此宣称
+  // 「metrics-server 不可用」——RBAC 受限集群被开「重装监控」的错误处方。
+  // 现契约:双 404=API 组未注册→null;其余错误上抛,由调用方按错误文本降级并区分口径
+  let firstErr
   try {
     const r = /** @type {{ items: NodeMetric[] }} */ (await list(cluster, '/apis/metrics.k8s.io/v1/nodes', {}, signal))
     return r.items
-  } catch {
-    try {
-      const r = /** @type {{ items: NodeMetric[] }} */ (await list(cluster, '/apis/metrics.k8s.io/v1beta1/nodes', {}, signal))
-      return r.items
-    } catch {
-      return null
-    }
+  } catch (e) {
+    firstErr = e
+  }
+  if (!(firstErr instanceof BackendError) || firstErr.status !== 404) throw firstErr
+  try {
+    const r = /** @type {{ items: NodeMetric[] }} */ (await list(cluster, '/apis/metrics.k8s.io/v1beta1/nodes', {}, signal))
+    return r.items
+  } catch (e2) {
+    if (e2 instanceof BackendError && e2.status === 404) return null
+    throw e2
   }
 }
 

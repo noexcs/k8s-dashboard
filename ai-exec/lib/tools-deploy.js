@@ -299,7 +299,20 @@ export function buildDeployTools(clusterRef) {
           if (lag) return false
           if (kind === 'DaemonSet') {
             const d = o.status?.desiredNumberScheduled ?? 0
-            return (o.status?.updatedNumberScheduled ?? 0) >= d && (o.status?.numberReady ?? 0) >= d
+            const ready = (o.status?.numberReady ?? 0) >= d
+            // F30-P2:OnDelete 策略 updatedNumberScheduled 只有手动删 Pod 才追平——
+            // 等它=等一个永远不会自己发生的事件，超时假报「未收敛」。只判就绪，口径附 note
+            if ((o.spec?.updateStrategy?.type ?? '') === 'OnDelete') return ready
+            return (o.status?.updatedNumberScheduled ?? 0) >= d && ready
+          }
+          if (kind === 'StatefulSet') {
+            // F30-P2:partition 金丝雀只滚动 ordinal≥partition 的 Pod，上方旧 ordinal 副本
+            // 永久滞留：Deployment 的「总副本≤更新数」尾删项恒假，健康分批被误判未收敛。
+            // 改核未分区段：updated/ready/available 均 ≥（replicas−partition）
+            const want = (o.spec?.replicas ?? 0) - (o.spec?.updateStrategy?.rollingUpdate?.partition ?? 0)
+            return (o.status?.updatedReplicas ?? 0) >= want
+              && (o.status?.readyReplicas ?? 0) >= want
+              && (o.status?.availableReplicas ?? 0) >= want
           }
           const want = o.spec?.replicas ?? 0
           // updatedReplicas=新 RS 的 Pod 数（不要求 Ready），readyReplicas=全部 RS 汇总——
@@ -348,7 +361,15 @@ export function buildDeployTools(clusterRef) {
             // 曾返回 converged:true + stuck:[DeploymentPaused]，两头都能引）
             if (converged(o)) {
               const { stuck: _sk, ...restLast } = last
-              return { ...restLast, converged: true, waitedSec: Math.round((Date.now() - started) / 1000) }
+              return {
+                ...restLast,
+                converged: true,
+                waitedSec: Math.round((Date.now() - started) / 1000),
+                // F30-P2:OnDelete 口径显式声明，模型不许把「updated 没动」当异常转述
+                ...(kind === 'DaemonSet' && (o.spec?.updateStrategy?.type ?? '') === 'OnDelete'
+                  ? { note: 'OnDelete 更新策略：updated 计数只在手动删除 Pod 后追平，本判定只核就绪数达标' }
+                  : {}),
+              }
             }
             if (paused)
               return {
@@ -521,6 +542,15 @@ export function buildDeployTools(clusterRef) {
                   revisions,
                 }
               }
+              // F30-P3:undo 到当前修订 = 零 diff。此前照发一次同模板 patch 还报
+              // 「已按 revision N 的模板下发」——模型转述成做了一次回滚，实际集群没动
+              if (params.revision != null && params.revision === currentRev) {
+                return {
+                  error: `revision ${params.revision} 已是当前修订，undo 不产生任何变更；如需重新触发滚动用 rollout restart`,
+                  currentRevision: currentRev,
+                  revisions,
+                }
+              }
               // 整份替换 PUT（与 UI 历史 tab/kubectl 同语义）：strategic-merge 写回旧模板
               // 不会删 revision N 之后新增的容器/卷（merge-key 列表「未提及≠删除」），
               // 「回滚」实为旧新嵌合体而账面宣称按旧版下发——功能实测19 实测坐实。
@@ -590,7 +620,11 @@ export function buildDeployTools(clusterRef) {
                 error:
                   params.revision == null
                     ? 'no older revision found'
-                    : `no ReplicaSet found for revision ${params.revision}`,
+                    : params.revision === currentRevision
+                      // F30-P3:当前版被候选排除（:596），报「找不到 revision N」是误导——
+                      // RS 明明存在；undo 到当前版=零 diff，如实拒绝
+                      ? `revision ${params.revision} 已是当前修订，undo 不产生任何变更；如需重新触发滚动用 rollout restart`
+                      : `no ReplicaSet found for revision ${params.revision}`,
                 currentRevision,
                 revisions,
               }

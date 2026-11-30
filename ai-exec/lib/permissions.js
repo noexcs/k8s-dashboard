@@ -396,6 +396,28 @@ export function gateWriteTool(toolName, ctx) {
 }
 
 /**
+ * F30-P2:审批卡归属账本——toolCallId → 发卡的 assistant messageId（有界 FIFO）。
+ * SDK 续流只认请求目标消息里的 toolCall:对**别条消息**的陈卡回写 tool-output-denied
+ * 会让 state.getToolInvocation 直接 throw,整条续流掐死(连本次真该裁决的活卡一起挂)。
+ * 续流据此判「这张卡是否属于本次合并目标消息」;未知(服务重启/账本溢出)按同消息放行,
+ * 维持 F28 修复的主路径(点自己的超时候补卡必须能解冻)。
+ */
+const approvalOwner = new Map()
+const OWNER_CAP = 500
+/** @param {string} toolCallId @param {string | null} messageId */
+export function noteApprovalOwner(toolCallId, messageId) {
+  if (!toolCallId || !messageId) return
+  if (!approvalOwner.has(toolCallId) && approvalOwner.size >= OWNER_CAP) {
+    approvalOwner.delete(approvalOwner.keys().next().value)
+  }
+  approvalOwner.set(toolCallId, messageId)
+}
+/** 归属未知返回 undefined;同消息判定见 server.js sameTurnApproval @param {string} toolCallId */
+export function approvalOwnerOf(toolCallId) {
+  return approvalOwner.get(toolCallId)
+}
+
+/**
  * 裁决入口（由审批续流请求触发：POST /chat body.approvals[]）。
  * sessionId 必须与挂起项归属一致——toolCallId 可经 GET /ai/sessions* 枚举获得，
  * 不校验归属等于任何能达 /ai 的客户端都能批准他人会话的写操作。

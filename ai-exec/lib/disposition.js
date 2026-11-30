@@ -11,7 +11,12 @@ import { config } from './config.js'
 const FILE = join(config.dataDir, 'dispositions.jsonl')
 const MAX_BYTES = 512 * 1024
 
-/** @param {Record<string, unknown>} entry */
+/**
+ * 追加一条处置。返回是否真正落盘——F30-P3:曾吞尽一切异常恒成功，
+ * dataDir 只读/满盘时 UI 照弹「已忽略」、审计照记，处置决定实际没发生。
+ * @param {Record<string, unknown>} entry
+ * @returns {boolean}
+ */
 export function record(entry) {
   try {
     if (existsSync(FILE) && statSync(FILE).size > MAX_BYTES) {
@@ -23,8 +28,10 @@ export function record(entry) {
       writeFileSync(FILE, tail)
     }
     appendFileSync(FILE, JSON.stringify({ ts: new Date().toISOString(), ...entry }) + '\n')
+    return true
   } catch {
-    // 处置记录是旁路：失败不反噬巡检/处置操作本身
+    // 失败不再反噬调用栈，但必须让 HTTP 层有机会如实报错（旁路语义留给返回值表达）
+    return false
   }
 }
 

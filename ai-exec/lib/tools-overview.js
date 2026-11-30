@@ -87,7 +87,7 @@ export function buildOverviewTools(clusterRef, sessionId, permRef) {
     top: {
       label: '资源水位',
       description:
-        'kubectl top 等价：节点/Pod 实时 CPU 与内存用量（metrics-server），只回答「用了多少/谁最热」。排查「起不来、不健康、部署卡住」请用 diagnose，本工具给不了原因；单个节点深挖（原因/taint/事件/承诺水位）用 node_view。nodes 附 capacity 百分比与热点标记；pods 按用量降序（≤20 条），ns 可限定命名空间（只问某命名空间的 Pod 用量就传 ns，此时默认只返回 pods，别顺带扫全集群 nodes）。metrics-server 不可用时 nodes 退化为 requests/limits 承诺水位（committed，基于 Pod 资源请求聚合，非实时用量），如实向用户区分口径。',
+        'kubectl top 等价：节点/Pod 实时 CPU 与内存用量（metrics-server），只回答「用了多少/谁最热」。排查「起不来、不健康、部署卡住」请用 diagnose，本工具给不了原因；单个节点深挖（原因/taint/事件/承诺水位）用 node_view。nodes 附 allocatable 百分比与热点标记（分母为可调度 allocatable，与 node_view 承诺水位同口径）；pods 按用量降序（≤20 条），ns 可限定命名空间（只问某命名空间的 Pod 用量就传 ns，此时默认只返回 pods，别顺带扫全集群 nodes）。metrics-server 不可用时 nodes 退化为 requests/limits 承诺水位（committed，基于 Pod 资源请求聚合，非实时用量），如实向用户区分口径。',
       parameters: Type.Object({
         scope: Type.Optional(
           Type.Union([Type.Literal('nodes'), Type.Literal('pods'), Type.Literal('both')], {
@@ -107,9 +107,16 @@ export function buildOverviewTools(clusterRef, sessionId, permRef) {
           /** @type {Record<string, unknown>} */
           const out = {}
           if (scope === 'nodes' || scope === 'both') {
+            let metricsErr = ''
             const [nodes, metrics] = await Promise.all([
               /** @type {Promise<{ items: Node[] }>} */ (list(cluster(), '/api/v1/nodes', {}, signal)),
-              listNodeMetrics(cluster(), signal),
+              listNodeMetrics(cluster(), signal).catch((e) => {
+                if (signal?.aborted) throw e
+                // F30-P3:失败原因入注——403 被折叠成「不可用」时 RBAC 受限集群
+                // 会收到「重装 metrics-server」的错误处方
+                metricsErr = e instanceof Error ? e.message : String(e)
+                return null
+              }),
             ])
             if (!metrics) {
               // metrics-server 缺失不再报错：退化为承诺水位（requests/limits ÷ allocatable），
@@ -145,7 +152,9 @@ export function buildOverviewTools(clusterRef, sessionId, permRef) {
                 }
               })
               out.nodes = rows
-              out.note = ['metrics-server 不可用：nodes 为 requests/limits 承诺水位（committed），非实时用量', ...committedNotes].join('；')
+              out.note = [metricsErr
+                ? `metrics.k8s.io 读取失败（${metricsErr.slice(0, 100)}）——可能是 RBAC/限流而非未安装，nodes 退为 requests/limits 承诺水位（committed），非实时用量`
+                : 'metrics-server 未注册（API 组 404）：nodes 为 requests/limits 承诺水位（committed），非实时用量', ...committedNotes].join('；')
             } else {
               const byName = new Map(metrics.map((m) => [m.metadata.name, m]))
               /** @type {Array<Record<string, unknown>>} */
@@ -234,7 +243,12 @@ export function buildOverviewTools(clusterRef, sessionId, permRef) {
       async execute(_toolCallId, params, _signal) {
         const key = params.key.slice(0, 300)
         const note = params.note ? params.note.slice(0, 200) : undefined
-        dispRecord({ cluster: clusterRef.value, key, state: params.state, ...(note ? { note } : {}) })
+        // F30-P3:落盘失败不许对模型报 ok——它会转述「已忽略」而处置实际没生效
+        const persisted = dispRecord({ cluster: clusterRef.value, key, state: params.state, ...(note ? { note } : {}) })
+        if (!persisted) {
+          // 审计也不记——不给一次没落盘的处置在「谁改了什么」流里背书
+          return { error: `处置记录落盘失败（dataDir 只读/磁盘满），${params.state} 未生效；请如实告知用户并排查服务端数据目录` }
+        }
         // 与 UI 路径同汇审计流（这里不经 /disposition 路由，须自行兼报）：
         // actor=会话（审计页据此回链对话），kind/ns/name 从处置键解析（跳详情可用）
         const [, dNs, dKind, ...dRest] = key.split('/')

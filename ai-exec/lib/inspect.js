@@ -50,15 +50,18 @@ export async function buildClusterReport(cluster, signal) {
    */
   const PAGE = '500'
   const PAGE_CAP = 80
-  /** @param {string} path @param {Record<string,string>} [extra] */
-  const listAll = async (path, extra) => {
+  /** @param {string} path @param {Record<string,string>} [extra] @param {(item: any) => any} [mapItem] 页内即时投影：大对象（如 secrets 全表 data）不许整页驻留 */
+  const listAll = async (path, extra, mapItem) => {
     /** @type {any[]} */
     const out = []
     /** @type {string|undefined} */
     let cont
     for (let i = 0; i < PAGE_CAP; i++) {
-      const res = await list(cluster, path, { limit: PAGE, ...(cont ? { continue: cont } : {}), ...(extra ?? {}) }, signal)
-      out.push(...items(res))
+      const res = await list(cluster, path, { limit: PAGE, ...(extra ?? {}), ...(cont ? { continue: cont } : {}) }, signal)
+      const page = items(res)
+      // F30-P3:mapItem 在 push 前逐页瘦身——secrets 全量表（dockerconfig/bundle/对象 blob
+      // 的 base64 data）整份驻留只为筛 5% 的 tls 证书，大集群内存峰值×N 维交叠
+      out.push(...(mapItem ? page.map(mapItem) : page))
       cont = /** @type {{ metadata?: { continue?: string } }} */ (/** @type {unknown} */ (res))?.metadata?.continue || undefined
       if (!cont) break
     }
@@ -84,7 +87,12 @@ export async function buildClusterReport(cluster, signal) {
     // 合规面两段：安全周检此前只能口头问 AI（答案不 diff/不可处置/不进交接）
     attemptAll('resourcequotas', () => listAll('/api/v1/resourcequotas')),
     // secrets 的 type 不在服务端可过滤字段集：客户端筛；RBAC 不给 list 时 attempt 降级 note（无权限≠没证书）
-    attemptAll('tls-secrets', () => listAll('/api/v1/secrets')),
+    attemptAll('tls-secrets', () =>
+      listAll('/api/v1/secrets', undefined, (s) => ({
+        metadata: s.metadata,
+        type: s.type,
+        ...(s.type === 'kubernetes.io/tls' && s.data?.['tls.crt'] ? { data: { 'tls.crt': s.data['tls.crt'] } } : {}),
+      }))),
   ])
   /** @type {string[]} */
   const notes = []
