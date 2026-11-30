@@ -355,17 +355,19 @@ function diffWithLast(/** @type {any} */ report) {
   /** @type {string|null} */
   let prevGeneratedAt = null
   // F20-P2:提到循环外供 added 侧共用——上一份的降级段基线残缺(entries 必空),
-  // 其键不得参与「新增」判定,否则恢复轮把从未消失的存量报成新增:
-  // webhook 第二次假叫修 + 前端「复发」角标作废处置(recurKeys=added∩已处置)。
-  // 代价与 resolved 侧同型:降级窗口内该段真新增保守一轮不叫人(宁保守不漏报)。
+  // 其键不得参与「新增」判定的对象是残缺基线本身;F21-P2:抑制只该有一轮——
+  // 深基线回看最近一份该段未降级的报告,窗口期真新增延迟一轮照常叫人,
+  // 否则 diff.added(叫修唯一判据)对窗口期新异常永久静默。
   /** @type {Set<string>} */
   let prevDeg = new Set()
+  let prevIdx = -1
   for (let i = lines.length - 1; i >= 0; i--) {
     try {
       const prev = JSON.parse(lines[i] ?? '')
       if (prev.cluster !== report.cluster) continue
       // 命中同集群上一份才算 hasPrev（他集群/坏行不算——否则首次巡检谎称「与上次对比」）
       hasPrev = true
+      prevIdx = i
       prevGeneratedAt = prev.generatedAt ?? null
       // F18-P2:上一份的降级段不参与 resolved（读不到≠恢复了）
       prevDeg = new Set(prev.degradedSections ?? [])
@@ -373,18 +375,47 @@ function diffWithLast(/** @type {any} */ report) {
       break
     } catch { /* 半行跳过 */ }
   }
+  // F21-P2:prevDeg 各段回看深基线（最近一份该段未降级的旧报告键集）。
+  // 按段不按维:unready-workloads 由 3 维共享,单维 429 也整段标降级,健康维
+  // 真新增照样被段级排除——深基线让它在恢复轮补叫。
+  /** @type {Map<string, Set<string>>} */
+  const deepBase = new Map()
+  if (prevIdx > 0) {
+    for (let i = prevIdx - 1; i >= 0 && deepBase.size < prevDeg.size; i--) {
+      try {
+        const older = JSON.parse(lines[i] ?? '')
+        if (older.cluster !== report.cluster) continue
+        const oldDeg = new Set(older.degradedSections ?? [])
+        for (const f of older.findings ?? []) {
+          if (prevDeg.has(f.id) && !oldDeg.has(f.id) && !deepBase.has(f.id)) {
+            deepBase.set(f.id, new Set((f.entries ?? []).map((/** @type {any} */ e) => findingKey(f, e))))
+          }
+        }
+      } catch { /* 半行跳过 */ }
+    }
+  }
   const nowDeg = new Set(report.degradedSections ?? [])
   const nowKeys = new Set(report.findings.filter((/** @type {any} */ f) => !nowDeg.has(f.id)).flatMap((/** @type {any} */ f) => f.entries.map((/** @type {any} */ e) => findingKey(f, e))))
   // F19-P2:真降级段 entries 必空,nowKeys 侧过滤对它是 no-op——「本轮读不到的段」
   // 必须直接挡在 resolved 外:上轮存量不许因本轮 429 判「恢复」,否则恢复轮再计
   // added 触发 webhook,同键每轮假叫人（假恢复→假叫修链路）
   const inNowDeg = (/** @type {string} */ k) => [...nowDeg].some((/** @type {string} */ d) => k.startsWith(`${d}/`))
-  const inPrevDeg = (/** @type {string} */ k) => [...prevDeg].some((/** @type {string} */ d) => k.startsWith(`${d}/`))
+  const segOf = (/** @type {string} */ k) => k.slice(0, k.indexOf('/'))
   // prevGeneratedAt：「疑似关联变更」归因下界——只有两次巡检之间的写才可能是恢复原因
   return {
     hasPrev,
     prevGeneratedAt,
-    added: [...nowKeys].filter((k) => !prevKeys.has(k) && !inPrevDeg(k)),
+    added: [...nowKeys].filter((k) => {
+      if (prevKeys.has(k)) return false
+      // 上一份该段降级:基线残缺不能直接判新增——深基线里有→存量(假新增,
+      // d9cb9a5 封的就是这条);深基线里没有→窗口期真新增,恢复轮延迟补叫;
+      // 无深基线(窗口内全降级)→维持抑制
+      if (prevDeg.has(segOf(k))) {
+        const base = deepBase.get(segOf(k))
+        return base ? !base.has(k) : false
+      }
+      return true
+    }),
     resolved: [...prevKeys].filter((k) => !nowKeys.has(k) && !inNowDeg(k)),
   }
 }

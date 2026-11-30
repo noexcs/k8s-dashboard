@@ -85,3 +85,26 @@ test('F20-P2:降级轮不假恢复、恢复轮不假新增（单维 429→恢复
   assert.ok(!r3.diff.added.includes(key), `R3 恢复轮 added 不得含 ${key}（上一份该段降级，基线残缺）`)
   assert.ok(!r3.diff.resolved.includes(key), `R3 该异常仍在，不得报恢复`)
 })
+
+test('F21-P2:降级窗内真新增延迟一轮补叫（深基线），存量仍不假新增', async () => {
+  const cluster = 'd21'
+  const depKey = findingKey({ id: 'unready-workloads' }, { ns: 'ns', kind: 'Deployment', name: 'web' })
+  const stsKey = findingKey({ id: 'unready-workloads' }, { ns: 'ns', kind: 'StatefulSet', name: 'db' })
+  const stsOnly = (/** @type {any[]} */ extraSts) => ({
+    ...healthy(),
+    '/apis/apps/v1/statefulsets': listRes(extraSts),
+  })
+  // R1 基线全健康
+  stubFetch(healthy(), [])
+  await inspectCluster(cluster, undefined)
+  // R2 降级窗：deployments 429 且窗内新增 sts db——段级排除,本轮保守不叫
+  stubFetch(stsOnly([obj('StatefulSet', 'ns', 'db', { spec: { replicas: 1 }, status: { readyReplicas: 0 } })]), ['/apis/apps/v1/deployments'])
+  const r2 = await inspectCluster(cluster, undefined)
+  assert.ok((r2.report.degradedSections ?? []).includes('unready-workloads'))
+  assert.ok(!r2.diff.added.includes(stsKey), 'R2 窗内真新增当轮抑制（保守一轮）')
+  // R3 恢复：sts db 是真新增——深基线（R1 无 db）判新增，延迟一轮补叫
+  stubFetch(stsOnly([obj('StatefulSet', 'ns', 'db', { spec: { replicas: 1 }, status: { readyReplicas: 0 } })]), [])
+  const r3 = await inspectCluster(cluster, undefined)
+  assert.ok(r3.diff.added.includes(stsKey), 'R3 恢复轮必须补叫窗内真新增（不得永久静默）')
+  assert.ok(!r3.diff.added.includes(depKey), 'R3 存量 web 不在恢复轮假新增（深基线已有）')
+})
